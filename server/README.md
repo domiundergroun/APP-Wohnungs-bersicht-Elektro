@@ -35,4 +35,4 @@ Backups enthalten alle Projekte und Benutzer. Zugangsdaten zu NAS und Server sin
 - Node ab 22.13, keine Abhängigkeiten. `node --test server/test/*.test.mjs`, starten mit `DATA_DIR=/tmp/rm node server/src/index.js`
 - `src/sync.js` Abgleich und Rechte, `src/app.js` Schnittstelle, `src/backup.js` Backup, `admin/` Verwaltung. Die gemeinsamen Regeln mit der App stehen in `web/src/abgleich.js`.
 - Schnittstelle: [docs/SCHNITTSTELLE.md](docs/SCHNITTSTELLE.md)
-- Neue Version veröffentlichen: Tag `server-vX.Y.Z` setzen. Der Workflow testet, baut das Image für amd64 und arm64 und legt es unter `ghcr.io` ab, die Server holen es sich dann selbst. Datenbankänderungen in `src/db.js` nur anhängen, nie bestehende Spalten entfernen.
+- Neue Version veröffentlichen: `version` in `server/package.json` erhöhen und auf `main` bringen. Der Workflow testet, baut das Image für amd64 und arm64 und legt es unter `ghcr.io` ab, die Server holen es sich dann selbst. Datenbankänderungen in `src/db.js` nur anhängen, nie bestehende Spalten entfernen.

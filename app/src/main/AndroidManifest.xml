@@ -12,7 +12,11 @@
     <application
         android:label="Raumader"
         android:icon="@mipmap/ic_launcher"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/sicherung"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/netz"
         android:supportsRtl="false"
         android:theme="@style/App">
         <meta-data android:name="com.google.ar.core" android:value="optional" />

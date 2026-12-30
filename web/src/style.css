@@ -58,3 +58,4 @@ html:not(.wide) .bar [data-b=undo],html:not(.wide) .bar [data-b=redo]{display:no
 .lic{color:var(--mut);font-weight:500;font-size:14px}.lt{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 monospace;color:var(--mut)}
 .upd{display:flex;align-items:center;gap:12px;background:#fff;border:1.5px solid var(--or);border-radius:16px;padding:12px 12px 12px 16px;margin-bottom:12px}.upd div{flex:1;min-width:0}.upd b{display:block;font-weight:600;font-size:17px}.upd small{color:var(--mut);font-size:14px}.notes{white-space:pre-wrap;background:var(--bg);border-radius:12px;padding:12px 14px;margin-bottom:12px;max-height:34vh;overflow-y:auto}progress{width:100%;height:10px;accent-color:var(--or2)}
 .btn.wide+.tg{margin-top:10px}.bd h3:first-child{margin-top:0}
+.pws .f{margin-bottom:10px}.pws{padding-bottom:10px;border-bottom:1px solid #E3EAE8}

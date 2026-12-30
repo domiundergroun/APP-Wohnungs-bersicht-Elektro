@@ -9,6 +9,7 @@ export function fakeServer() {
     const path = new URL(url).pathname.slice(4), b = o.body && JSON.parse(o.body); S.calls.push([o.method, path, b]); let m;
     const done = (st, j) => { if (S.lose > 0) { S.lose--; throw new TypeError('Antwort verloren'); } return answer(st, j); };
     if (path === '/info') return answer(200, { name: 'Raumader', version: '1', api: 1, registration: true, setup: false });
+    if (path === '/login' && S.otp && b.password === 'geheim-geheim' && b.otp !== S.otp) return answer(403, b.otp ? { error: 'otp_wrong', message: 'Der Code stimmt nicht.' } : { error: 'otp', message: 'Bitte gib den Code aus deiner Code-App ein.' });
     if (path === '/login') return b.password === 'geheim-geheim' ? answer(200, { token: 'T', user: { id: 'u1', user: b.user, name: 'Test', role: 'user', canCreate: true } }) : answer(401, { error: 'login', message: 'Name oder Passwort stimmt nicht.' });
     if (o.headers.Authorization !== 'Bearer T') return answer(401, { error: 'auth', message: 'Bitte neu anmelden.' });
     if (path === '/me') return answer(200, { user: { id: 'u1', name: 'Test', canCreate: true } });

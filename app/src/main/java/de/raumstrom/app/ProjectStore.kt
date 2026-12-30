@@ -2,22 +2,31 @@ package de.raumstrom.app
 
 import org.json.JSONArray
 import java.io.File
-import java.io.FileOutputStream
 
-/** Ein Projekt = eine JSON-Datei im privaten App-Speicher. */
-class ProjectStore(private val dir: File) {
-    init { dir.mkdirs() }
+/** Ein Projekt = eine verschlüsselte Datei im privaten App-Speicher. */
+class ProjectStore(private val dir: File, private val vault: Vault) {
+    init { dir.mkdirs(); dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() } }
 
+    /** Dateien, die sich nicht entschlüsseln ließen. Sie bleiben liegen. */
+    private val locked = HashSet<String>()
+    val unreadable @Synchronized get() = locked.size
     private fun file(id: String): File? = if (ID.matches(id)) File(dir, "$id.json") else null
 
-    fun loadAll(): String = JSONArray(dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f -> runCatching { f.readText() }.getOrNull() }).toString()
+    /** Liest alle Projekte und verschlüsselt dabei die, die noch aus einer älteren Version stammen. */
+    @Synchronized fun loadAll(): String {
+        locked.clear()
+        return JSONArray(dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
+            val id = f.name.removeSuffix(".json")
+            try { val data = f.readBytes(); vault.open(id, data).also { if (vault.works && !vault.sealed(data)) upgrade(f, id, it) } } catch (_: Exception) { locked += id; null }
+        }).toString()
+    }
+    /** Die lesbare Datei wird erst ersetzt, wenn sich die verschlüsselte fehlerfrei öffnen lässt. */
+    private fun upgrade(f: File, id: String, text: String) { runCatching { val s = vault.seal(id, text); if (vault.open(id, s) == text) writeSafe(f, s) } }
 
-    /** Erst vollständig schreiben, dann umbenennen: ein Absturz zerstört nie den alten Stand. */
     @Synchronized fun save(id: String, json: String): Boolean = runCatching {
         val target = file(id) ?: return false
-        val tmp = File(dir, "$id.tmp")
-        FileOutputStream(tmp).use { it.write(json.toByteArray()); it.fd.sync() }
-        tmp.renameTo(target)
+        if (id in locked && target.renameTo(File(dir, "$id.gesperrt"))) locked -= id
+        writeSafe(target, vault.seal(id, json))
     }.getOrDefault(false)
 
     @Synchronized fun remove(id: String) { file(id)?.delete() }

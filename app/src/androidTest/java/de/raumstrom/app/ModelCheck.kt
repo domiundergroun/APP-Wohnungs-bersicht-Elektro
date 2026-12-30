@@ -3,7 +3,7 @@ package de.raumstrom.app
 import android.app.Instrumentation
 import android.os.Bundle
 
-/** Prüft auf einem Gerät oder im Emulator, ob das Erkennungsmodell lädt und rechnet: `am instrument -w de.raumstrom.app.test/de.raumstrom.app.ModelCheck`. */
+/** Prüft auf einem Gerät oder im Emulator, ob das Erkennungsmodell rechnet und der Schlüsselspeicher arbeitet: `am instrument -w de.raumstrom.app.test/de.raumstrom.app.ModelCheck`. */
 class ModelCheck : Instrumentation() {
     override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
     override fun onStart() {
@@ -15,6 +15,17 @@ class ModelCheck : Instrumentation() {
             val c = 128 * 256 + 128; var sum = 0f; for (g in 0..5) sum += p.g[g * 65536 + c]
             out.putString("ergebnis", "Laden ${(t1 - t0) / 1000000} ms, Bild ${(t2 - t1) / 1000000} ms, ${p.g.size} Werte, Summe $sum, Glas ${p.g[65536 + c]}, Wand ${p.g[2 * 65536 + c]}")
         } catch (e: Throwable) { out.putString("fehler", e.stackTraceToString().take(900)) }
+        try { out.putString("tresor", vault()) } catch (e: Throwable) { out.putString("tresorfehler", e.stackTraceToString().take(900)) }
         finish(0, out)
+    }
+
+    /** Bestehende lesbare Projekte müssen mit dem echten Android-Schlüsselspeicher übernommen werden, auch über Neustarts der App hinweg. */
+    private fun vault(): String {
+        val root = java.io.File(targetContext.noBackupFilesDir, "pruefung").apply { mkdirs() }; val dir = java.io.File(root, "projects").apply { mkdirs() }; val old = java.io.File(dir, "alt.json")
+        val again = old.exists(); if (!again) old.writeText("{\"name\":\"Bestand\"}")
+        val t0 = System.nanoTime(); val v = Vault(root, DeviceKeys()); check(v.works) { "kein Schlüssel" }; val s = ProjectStore(dir, v); val all = s.loadAll(); val t1 = System.nanoTime()
+        check(all.contains("Bestand") && s.unreadable == 0) { all }; check(v.sealed(old.readBytes())) { "nicht verschlüsselt" }
+        val big = "x".repeat(2_000_000); val t2 = System.nanoTime(); check(s.save("gross", big)); val t3 = System.nanoTime(); check(ProjectStore(dir, Vault(root, DeviceKeys())).loadAll().contains(big.take(1000)))
+        return "${if (again) "nach Neustart gelesen" else "übernommen"}, Schlüssel und Laden ${(t1 - t0) / 1000000} ms, 2 MB speichern ${(t3 - t2) / 1000000} ms, Dateien ${root.list()!!.sorted()}"
     }
 }

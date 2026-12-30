@@ -70,6 +70,7 @@ export function setupOnline(app, ui) {
         const er = $('.err', f); (async () => { try { const r = await cloud.publish(p); ui.dropLocal(p.id); if (r && app.project === p) { app.rec = r; cloud.watch(r); badge(); } closeDialog(); ui.home(); toast(`„${p.name}“ ist jetzt online.`); } catch (e) { if (er.isConnected) er.textContent = e.code === 'exists' ? 'Dieses Projekt gibt es auf dem Server schon. Lege eine Kopie an und stelle sie online.' : e.message; else toast(e.message); } })(); return 'Wird hochgeladen …';
       }, 'Online stellen');
     },
+    loggedIn: () => cloud.loggedIn,
     account: () => (cloud.loggedIn ? account() : login()),
     settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
     setKeep: v => { try { localStorage[KEEP] = v ? '1' : '0'; } catch { /* egal */ } },
@@ -98,15 +99,17 @@ export function setupOnline(app, ui) {
   const pw = (n, l, extra = '') => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" type="password" autocomplete="${n === 'pw' ? 'current-password' : 'new-password'}" ${extra}></span></label>`;
   function login(then) {
     const a = cloud.account; let neu = false, busy = false;
-    const f = dialog('Mit Server verbinden', `${field('srv', 'Adresse des Servers', (a?.server || '').replace(/^https:\/\//, ''), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}<div class="nm" hidden>${field('nm', 'Dein Name', '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', a?.user?.user || '', '', 'autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<button type="button" class="btn ghost wide" data-neu>Noch kein Konto? Zugang beantragen</button>`, g => {
+    const f = dialog('Mit Server verbinden', `${field('srv', 'Adresse des Servers', (a?.server || '').replace(/^https:\/\//, ''), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}<div class="nm" hidden>${field('nm', 'Dein Name', '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', a?.user?.user || '', '', 'autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div><button type="button" class="btn ghost wide" data-neu>Noch kein Konto? Zugang beantragen</button>`, g => {
       if (busy) return 'Einen Moment …'; const v = n => g.elements[n].value.trim(), srv = serverUrl(v('srv')), er = $('.err', g), pass = g.elements.pw.value;
       if (!srv) return 'Bitte die Adresse des Servers eintragen, z. B. die IP-Adresse.'; if (!v('us') || !pass || (neu && !v('nm'))) return 'Bitte alle Felder ausfüllen.'; if (neu && pass.length < 10) return 'Das Passwort braucht mindestens 10 Zeichen.';
       busy = true; (async () => {
         try {
           const info = await cloud.info(srv); if (info.setup) throw new Error('Der Server ist noch nicht eingerichtet. Öffne die Adresse zuerst im Browser und lege den ersten Admin an.'); if (info.api > 1) throw new Error('Der Server ist neuer als die App. Bitte die App aktualisieren.');
           if (neu) { if (info.registration === false) throw new Error('Auf diesem Server legt nur ein Admin neue Konten an.'); await cloud.register(srv, { user: v('us'), name: v('nm'), password: pass }); if (er.isConnected) dialog('Zugang beantragt', '<p>Ein Admin muss dein Konto noch freischalten. Danach kannst du dich hier mit Benutzername und Passwort anmelden.</p>'); return; }
-          await cloud.login(srv, v('us'), pass, Br.device()); if (er.isConnected) closeDialog(); if (!app.project) ui.home(); if (app.rec && cloud.mine(app.rec)) cloud.watch(app.rec); if (typeof then === 'function') then(); else toast(`Angemeldet als ${cloud.account.user.name}`);
-        } catch (e) { if (er.isConnected) er.textContent = e.message; } finally { busy = false; }
+          await cloud.login(srv, v('us'), pass, Br.device(), $('.ot', g).hidden ? '' : v('otp').replace(/\s/g, '')); if (er.isConnected) closeDialog(); if (!app.project) ui.home(); if (app.rec && cloud.mine(app.rec)) cloud.watch(app.rec); if (typeof then === 'function') then(); else toast(`Angemeldet als ${cloud.account.user.name}`);
+        } catch (e) { // Konto mit Anmeldung in zwei Schritten: erst jetzt nach dem Code fragen
+          if (er.isConnected) { er.textContent = e.message; if (e.code === 'otp' || e.code === 'otp_wrong') { $('.ot', g).hidden = false; g.elements.otp.value = ''; g.elements.otp.focus(); } }
+        } finally { busy = false; }
       })(); return 'Verbindung wird aufgebaut …';
     }, 'Anmelden');
     f.parentNode.dataset.free = 1; $('[data-neu]', f).onclick = e => { neu = !neu; $('.nm', f).hidden = !neu; $('h2', f).textContent = neu ? 'Zugang beantragen' : 'Mit Server verbinden'; $('footer .pri', f).textContent = neu ? 'Beantragen' : 'Anmelden'; e.currentTarget.textContent = neu ? 'Ich habe schon ein Konto' : 'Noch kein Konto? Zugang beantragen'; $('.err', f).textContent = ''; };

@@ -68,8 +68,8 @@ export class Cloud {
   setNet(n) { if (this.net !== n) { this.net = n; this.on.change(); } }
   info(server) { return this.api('GET', '/info', null, { server, token: '', ms: 12000 }); }
   register(server, b) { return this.api('POST', '/register', b, { server, token: '' }); }
-  async login(server, user, password, device) {
-    const r = await this.api('POST', '/login', { user, password, device }, { server, token: '' });
+  async login(server, user, password, device, otp) {
+    const r = await this.api('POST', '/login', { user, password, device, ...(otp ? { otp } : {}) }, { server, token: '' });
     if (this.account?.server !== server || this.account?.user?.id !== r.user.id) this.list = [];
     this.account = { server, token: r.token, user: r.user }; this.net = 'online'; this.saveAccount(); this.on.change(); await this.refresh();
   }

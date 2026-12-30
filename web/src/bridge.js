@@ -28,6 +28,9 @@ export function pickFile(cb) {
 // Anmeldung am Server: in der App außerhalb der Android-Sicherung, im Browser im lokalen Speicher
 export function loadAccount() { try { return JSON.parse((N ? N.loadAccount() : localStorage['raumader.konto']) || 'null'); } catch { return null; } }
 export function saveAccount(a) { const t = a ? JSON.stringify(a) : ''; if (N) return N.saveAccount(t); try { localStorage['raumader.konto'] = t; } catch { /* egal */ } }
+/** Projekte, die sich nicht entschlüsseln ließen, und ob das Gerät verschlüsselt speichert (null: im Browser ohne Bedeutung). */
+export const unreadable = () => N?.unreadable?.() ?? 0;
+export const encrypts = () => N?.encrypts?.() ?? null;
 export const device = () => (N ? N.device() : 'Browser');
 export function browse(url) { if (N) N.browse(url); else window.open(url, '_blank', 'noopener'); }
 export function update(u, cb) { if (!N?.update) return false; globalThis.RS.onUpdate = cb; N.update(u.url, u.sha256); return true; }

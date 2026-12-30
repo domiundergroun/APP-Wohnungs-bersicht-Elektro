@@ -10,6 +10,7 @@ import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
 import { setupOnline } from './online.js';
 import { WRAP } from './cloud.js';
+import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import I from './icons.js';
 
 globalThis.RS = {};
@@ -85,12 +86,13 @@ function home() {
 // ---------- Einstellungen und Updates ----------
 const updBanner = () => { const u = U.known(); return u ? `<div class="upd"><div><b>Version ${esc(u.version)} ist da</b><small>Deine Projekte bleiben erhalten.</small></div><button class="btn pri" data-a="upd">Installieren</button></div>` : ''; };
 function licences() { const show = () => dialog('Lizenzen', `<pre class="lt">${esc(globalThis.LIZENZEN || '')}</pre>`), x = document.createElement('script'); if (globalThis.LIZENZEN) show(); else { x.src = 'lizenzen.js'; x.onload = show; document.head.append(x); } }
+const SAFE = { true: 'Projekte und Anmeldung liegen verschlüsselt auf diesem Handy. Den Schlüssel verwahrt Android, er verlässt das Handy nie.', false: 'Der Schlüsselspeicher dieses Handys antwortet nicht. Projekte liegen deshalb unverschlüsselt im geschützten Speicher der App.' };
 function settingsDialog() {
-  const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
+  const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><h3>Sicherheit</h3><p class="hint">${SAFE[Br.encrypts()] ?? 'Projekte liegen im Speicher dieses Browsers.'}</p><button type="button" class="btn wide" data-bak>${ic('save')}Alle Projekte sichern</button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
   $('[data-x]', f).textContent = 'Fertig'; const s = $('#ust', f), b = $('[data-u]', f);
   const draw = t => { const u = U.known(); s.textContent = t || (u ? `Version ${u.version} steht bereit.` : U.settings().at ? `Zuletzt geprüft am ${new Date(U.settings().at).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr. Du hast die neueste Version.` : 'Noch nicht nach Updates gesucht.'); b.textContent = u ? `Version ${u.version} installieren` : 'Jetzt nach Updates suchen'; };
   $('[data-acc]', f).onclick = online.account; if (f.elements.keep) f.elements.keep.onchange = e => online.setKeep(e.target.checked);
-  draw(); f.elements.auto.onchange = e => U.store({ auto: e.target.checked }); $('[data-l]', f).onclick = licences;
+  draw(); f.elements.auto.onchange = e => U.store({ auto: e.target.checked }); $('[data-l]', f).onclick = licences; $('[data-bak]', f).onclick = backupDialog;
   b.onclick = async () => { const u = U.known(); if (u) return installUpdate(u); b.disabled = true; s.textContent = 'Suche läuft …'; try { await U.check(); draw(); } catch (e) { draw(e.message); } b.disabled = false; };
 }
 function installUpdate(u) {
@@ -110,24 +112,50 @@ function projectMenu(p) {
     if (m === 'del') dialog('Projekt löschen?', `<p>„${esc(p.name)}“ wird endgültig vom Gerät gelöscht.</p>`, () => { app.projects.delete(p.id); Br.remove(p.id); home(); }, 'Löschen', true);
   };
 }
-function importProject() {
-  Br.pickFile(t => {
-    let p; try { p = M.parseProject(t); } catch (e) { return toast(e.message); }
-    const put = q => { app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); home(); toast(`„${q.name}“ importiert`); };
-    if (online.has(p.id)) { p.id = M.uid(); return put(p); }
-    if (!app.projects.has(p.id)) return put(p);
-    const f = dialog('Projekt ist schon vorhanden', `<p>„${esc(p.name)}“ gibt es bereits auf diesem Gerät.</p><button type="button" class="btn wide" data-n>Als Kopie importieren</button>`, () => put(p), 'Ersetzen', true);
-    $('[data-n]', f).onclick = () => { p.id = M.uid(); p.name += ' (Import)'; put(p); };
-  });
+const importProject = () => Br.pickFile(t => takeFile(t));
+/** Projektdatei, Sicherung oder Datei mit Passwort. ask: Die Datei kam von einer anderen App, dann erst nachfragen. */
+function takeFile(t, ask) {
+  let z, d; try { z = lockedFile(t); d = z || M.parseFile(t); } catch (e) { return toast(e.message); }
+  if (z) {
+    const f = dialog('Datei mit Passwort', pwField('pw', 'Passwort der Datei'), g => { const er = $('.err', g); unlock(z, g.elements.pw.value).then(x => { if (!er.isConnected) return; closeDialog(); if (lockedFile(x)) throw new Error('Die Datei ist beschädigt.'); takeFile(x); }).catch(e => (er.isConnected ? (er.textContent = e.message) : toast(e.message))); return 'Wird entschlüsselt …'; }, 'Öffnen');
+    return f.elements.pw.focus();
+  }
+  const has = p => app.projects.has(p.id) || online.has(p.id), put = q => { app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); }, copy = q => { q.id = M.uid(); q.name += ' (Import)'; put(q); };
+  if (d.backup) {
+    const same = p => { const q = app.projects.get(p.id); return q && JSON.stringify(M.parseProject(JSON.stringify(q))) === JSON.stringify(p); }, neu = d.projects.filter(p => !same(p)), n = neu.length;
+    if (!n) return toast('Alle Projekte aus der Sicherung sind schon da.');
+    return dialog('Sicherung einlesen?', `<p>${n === 1 ? 'Ein Projekt wird' : `${n} Projekte werden`} übernommen. Was du auf dem Handy schon hast, bleibt unverändert.</p>`, () => { for (const p of neu) has(p) ? copy(p) : put(p); home(); toast(n === 1 ? 'Ein Projekt übernommen' : `${n} Projekte übernommen`); }, 'Einlesen');
+  }
+  const p = d.projects[0], done = go => { go(p); home(); toast(`„${p.name}“ importiert`); };
+  if (!has(p)) return ask ? dialog('Projekt importieren?', `<p>„${esc(p.name)}“ wird zu deinen Projekten hinzugefügt.</p>`, () => done(put), 'Importieren') : done(put);
+  const own = app.projects.has(p.id), f = dialog('Projekt ist schon vorhanden', `<p>„${esc(p.name)}“ gibt es bereits auf diesem Gerät.</p>${own ? '<button type="button" class="btn wide" data-n>Als Kopie importieren</button>' : ''}`, () => done(own ? put : copy), own ? 'Ersetzen' : 'Als Kopie importieren', own);
+  if (own) $('[data-n]', f).onclick = () => done(copy);
+}
+// ---------- Export, auf Wunsch mit Passwort ----------
+const pwField = (n, l) => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></span></label>`;
+const secretFields = () => `<label class="tg"><span>Datei mit Passwort verschlüsseln</span><input type="checkbox" name="geheim"></label><div class="pws" hidden>${pwField('p1', `Passwort, mindestens ${MINPW} Zeichen`)}${pwField('p2', 'Passwort wiederholen')}<p class="hint">Merke dir das Passwort gut. Ohne lässt sich die Datei nicht mehr öffnen.</p></div>`;
+const wireSecret = f => (f.elements.geheim.onchange = e => { $('.pws', f).hidden = !e.target.checked; if (e.target.checked) f.elements.p1.focus(); });
+/** Inhalt der Datei, bei gewünschtem Passwort verschlüsselt; null, wenn die Eingabe noch nicht passt. */
+async function sealed(f, text) {
+  const er = $('.err', f), { geheim, p1, p2 } = f.elements; er.textContent = ''; if (!geheim.checked) return text;
+  if (p1.value.length < MINPW) return (er.textContent = `Das Passwort braucht mindestens ${MINPW} Zeichen.`), null; if (p1.value !== p2.value) return (er.textContent = 'Die beiden Passwörter sind verschieden.'), null;
+  er.textContent = 'Wird verschlüsselt …'; const t = await lock(text, p1.value); er.textContent = ''; return t;
+}
+function backupDialog() {
+  const list = [...app.projects.values()]; if (!list.length) return toast('Auf diesem Handy liegen noch keine eigenen Projekte.');
+  const f = dialog('Alle Projekte sichern', `<p>${list.length === 1 ? 'Ein Projekt kommt' : `${list.length} Projekte kommen`} in eine Datei. Auf einem neuen Handy liest du sie über „Importieren“ wieder ein.${online.loggedIn() ? ' Online-Projekte sind nicht dabei, die liegen auf dem Server.' : ''}</p>${secretFields()}`, g => { save(g, 'save'); return $('.err', g).textContent || 'Einen Moment …'; }, 'Speichern');
+  const save = async g => { const t = await sealed(g, M.backup(list)); if (t == null) return; closeDialog(); const d = new Date(); await Br.shareFile(`Raumader-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`, 'application/json', t, 'save'); };
+  wireSecret(f);
 }
 function exportDialog(p) {
   const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
   const it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
-  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  wireSecret(f);
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
     try {
-      if (b.dataset.e === 'json') await Br.shareFile(n + '.raumader.json', 'application/json', JSON.stringify(p), w);
+      if (b.dataset.e === 'json') { const t = await sealed(f, JSON.stringify(online.has(p.id) ? { ...p, id: M.uid() } : p)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
@@ -357,11 +385,10 @@ function joystick() {
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
 RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
-RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => { importText(t); };
-function importText(t) { try { const p = M.parseProject(t); if (app.projects.has(p.id) || online.has(p.id)) { p.id = M.uid(); p.name += ' (Import)'; } app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); home(); toast(`„${p.name}“ importiert`); } catch (e) { toast(e.message); } }
+RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => takeFile(t, true);
 
 let broken = 0;
 const wraps = [];
 for (const t of Br.loadAll()) try { const w = JSON.parse(t); if (w?.format === WRAP) { wraps.push(w); continue; } const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
-online.start(Br.loadAccount(), wraps); home(); autoUpdate(); if (broken) toast(`${broken} Projekt konnte nicht gelesen werden.`);
+online.start(Br.loadAccount(), wraps); home(); autoUpdate(); broken += Br.unreadable(); if (broken) toast(`${broken === 1 ? 'Ein Projekt konnte' : `${broken} Projekte konnten`} nicht gelesen werden. Die Dateien bleiben erhalten.`);
 

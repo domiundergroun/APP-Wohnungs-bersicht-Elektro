@@ -54,14 +54,15 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
 
     private fun check() {
         val pm = act.packageManager
-        @Suppress("DEPRECATION") val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        // Android 9 liest die Signatur einer Datei nur, wenn auch die alte Angabe mit angefordert wird
+        @Suppress("DEPRECATION") val flags = PackageManager.GET_SIGNATURES or if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
         val new = pm.getPackageArchiveInfo(file.path, flags) ?: throw Refused("Die Datei ist keine gültige App.")
         val own = pm.getPackageInfo(act.packageName, flags)
         if (new.packageName != own.packageName) throw Refused("Die Datei gehört zu einer anderen App.")
-        val a = signers(new); if (a.isNotEmpty() && a != signers(own)) throw Refused("Die Datei hat eine fremde Signatur und wird nicht installiert.")
+        val a = signers(new); if (a.isEmpty() || a != signers(own)) throw Refused("Die Datei hat eine fremde Signatur und wird nicht installiert.")
         if (code(new) <= code(own)) throw Refused("Diese Version ist schon installiert.")
     }
-    @Suppress("DEPRECATION") private fun signers(p: PackageInfo) = (if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else p.signatures).orEmpty().map { it.toCharsString() }.toSet()
+    @Suppress("DEPRECATION") private fun signers(p: PackageInfo) = ((if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else null) ?: p.signatures).orEmpty().map { it.toCharsString() }.toSet()
     @Suppress("DEPRECATION") private fun code(p: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
 
     /** Räumt eine schon installierte oder unbrauchbare Datei weg. */

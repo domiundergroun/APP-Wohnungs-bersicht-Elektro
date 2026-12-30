@@ -1,5 +1,6 @@
 import { area, clockwise, edge, onEdge, project, dist, bbox, centroid, clamp, inside, segDist, r1 } from './geom.js';
 import { DEV, OPEN, LINES, floorFor } from './catalog.js';
+import { clean } from './abgleich.js';
 
 export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
 // Weltweit eindeutige Kennungen, damit später mehrere Geräte dasselbe Projekt abgleichen können
@@ -310,12 +311,12 @@ export function importScan(f, scan, name) {
 }
 
 // ---- Online-Projekte ---------------------------------------------------------
-// Objekte, die diese App nicht zeichnen kann (Wand gibt es nicht mehr, unbekannte Bauart), werden beiseitegelegt statt gelöscht,
+// Objekte, die diese App nicht zeichnen kann (Wand gibt es nicht mehr, unbekannte Bauart, ungültige Werte), werden beiseitegelegt statt gelöscht,
 // sonst hielte der Abgleich sie für gelöscht und nähme sie allen anderen weg.
 export function takeHidden(p) {
   const out = [], num = v => Number.isFinite(v);
   for (const f of p.floors) {
-    const cut = (k, ok) => { f[k] = f[k].filter(o => ok(o) || (out.push({ k, f: f.id, o }), false)); };
+    const cut = (k, ok) => { f[k] = f[k].filter(o => (clean(k.slice(0, -1), o) && ok(o)) || (out.push({ k, f: f.id, o }), false)); };
     cut('rooms', r => Array.isArray(r.pts) && r.pts.length > 2 && r.pts.every(q => num(q.x) && num(q.y)) && num(r.height));
     const wall = o => { const r = byId(f.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
     cut('openings', o => Object.hasOwn(OPEN, o.type) && wall(o) && num(o.w) && num(o.h) && num(o.sill));
@@ -336,32 +337,44 @@ export function parseProject(text) {
   let p; try { p = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Projektdatei.'); }
   if (p?.format !== FORMAT || !Array.isArray(p.floors)) throw new Error('Das ist keine Raumader-Projektdatei.');
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
-  const num = v => Number.isFinite(v), str = v => (typeof v === 'string' ? v.slice(0, 500) : '');
-  const ID = /^[\w-]{1,40}$/;
+  const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []);
+  const ID = { test: v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) }, seen = new Set(), once = id => (seen.has(id) ? uid() : (seen.add(id), id)); // doppelte Kennungen bekommen eine neue
+  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
+  if (size > 40000) throw new Error('Die Datei ist zu groß für die App.');
   if (!ID.test(p.id)) p.id = uid();
-  p.name = str(p.name) || 'Import'; p.updated = num(p.updated) ? p.updated : Date.now();
+  p.name = str(p.name) || 'Import'; p.updated = Number.isFinite(p.updated) ? p.updated : Date.now();
   p.floors = p.floors.filter(f => f && Array.isArray(f.rooms)).map(f => {
-    const g = { id: ID.test(f.id) ? f.id : uid(), name: str(f.name) || 'Etage' };
+    const g = { id: ID.test(f.id) ? once(f.id) : uid(), name: str(f.name) || 'Etage' };
     g.rooms = f.rooms.filter(r => ID.test(r?.id) && Array.isArray(r.pts) && r.pts.length > 2 && r.pts.every(q => num(q?.x) && num(q?.y)))
-      .map(r => ({ id: r.id, name: str(r.name), pts: clockwise(r.pts.map(q => ({ x: q.x, y: q.y }))), height: num(r.height) ? clamp(r.height, 100, 1000) : 250, floor: str(r.floor) || 'parkett', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#F6F3EC' }));
+      .map(r => ({ id: once(r.id), name: str(r.name), pts: clockwise(r.pts.map(q => ({ x: q.x, y: q.y }))), height: num(r.height) ? clamp(r.height, 100, 1000) : 250, floor: str(r.floor) || 'parkett', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#F6F3EC' }));
     const okWall = o => { const r = byId(g.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
-    g.openings = (f.openings || []).filter(o => ID.test(o?.id) && Object.hasOwn(OPEN, o.type) && okWall(o) && num(o.w) && num(o.h) && num(o.sill))
-      .map(o => ({ id: o.id, type: o.type, room: o.room, edge: o.edge, off: o.off, w: o.w, h: o.h, sill: o.sill, hinge: o.hinge ? 1 : 0, side: o.side ? 1 : 0 }));
-    g.devices = (f.devices || []).filter(d => ID.test(d?.id) && Object.hasOwn(DEV, d.type) && (d.edge != null ? okWall(d) : num(d.x) && num(d.y))).map(d => {
-      const o = { id: d.id, type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
+    g.openings = arr(f.openings).filter(o => ID.test(o?.id) && Object.hasOwn(OPEN, o.type) && okWall(o) && num(o.w) && num(o.h) && num(o.sill) && o.w > 0 && o.h > 0)
+      .map(o => ({ id: once(o.id), type: o.type, room: o.room, edge: o.edge, off: o.off, w: o.w, h: o.h, sill: o.sill, hinge: o.hinge ? 1 : 0, side: o.side ? 1 : 0 }));
+    g.devices = arr(f.devices).filter(d => ID.test(d?.id) && Object.hasOwn(DEV, d.type) && (d.edge != null ? okWall(d) : num(d.x) && num(d.y))).map(d => {
+      const o = { id: once(d.id), type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
       if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
       for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
       // Dateien aus Version 1.0 kennen die Höhenart noch nicht
       const hz = p.std ? d.hz : Object.keys(HZ).find(k => STD[k] === o.z); if (o.edge != null && hzOf(o.type) && typeof hz === 'string' && Object.hasOwn(HZ, hz)) o.hz = hz;
       return o;
     });
-    g.lines = (f.lines || []).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
-      .map(l => ({ id: l.id, type: l.type, note: str(l.note), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
+    g.lines = arr(f.lines).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
+      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
     return g;
   });
   if (!p.floors.length) p.floors = [newFloor('Erdgeschoss')];
   const std = { ...STD }; for (const k in std) if (num(p.std?.[k])) std[k] = clamp(p.std[k], k === 'tuer' || k === 'ecke' ? 5 : 0, 250);
-  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: num(p.created) ? p.created : Date.now(), updated: p.updated, std, floors: p.floors };
+  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: Number.isFinite(p.created) ? p.created : Date.now(), updated: p.updated, std, floors: p.floors };
+}
+// Sicherung aller Projekte in einer Datei
+export const BACKUP = 'raumader-sicherung';
+export const backup = list => JSON.stringify({ format: BACKUP, v: 1, at: Date.now(), projects: list });
+/** Eine Projektdatei oder eine Sicherung: liefert immer eine Liste. */
+export function parseFile(text) {
+  let j; try { j = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Projektdatei.'); }
+  if (j?.format !== BACKUP) return { projects: [parseProject(text)], backup: false };
+  if (j.v !== 1 || !Array.isArray(j.projects)) throw new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
+  return { projects: j.projects.map(p => parseProject(JSON.stringify(p))), backup: true };
 }
 export function materials(p) {
   const dev = {}, line = {}, open = {};

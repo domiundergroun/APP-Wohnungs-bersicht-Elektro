@@ -15,8 +15,15 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 - Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
-## Datenschutz
+## Datenschutz und Sicherheit
 Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Die App spricht mit genau zwei Gegenstellen: dem selbst eingetragenen Server und GitHub für die Suche nach Updates.
+
+- **Auf dem Handy:** Projekte und Anmeldung liegen mit AES-256-GCM verschlüsselt im privaten Speicher der App (`Vault.kt`). Der Datenschlüssel ist mit einem Schlüssel aus dem Android Keystore verpackt, der das Gerät nicht verlassen kann. Das Passwort wird nie gespeichert. Projekte aus Versionen vor 2.1 werden beim ersten Start übernommen.
+- **Keine Android-Sicherung:** Weil der Schlüssel im Handy bleibt, wäre sie unlesbar und ist abgeschaltet. Zum Umziehen auf ein anderes Handy: Einstellungen, „Alle Projekte sichern“, oder die Projekte online stellen.
+- **Unterwegs:** nur HTTPS, unverschlüsselte Verbindungen sperrt Android für diese App. Es gelten nur Zertifikate, denen Android selbst vertraut.
+- **Dateien:** Projektdateien und Sicherungen lassen sich mit einem Passwort verschlüsseln (`geheim.js`, AES-256-GCM, PBKDF2 mit 600.000 Runden). Ohne Haken sind sie lesbar, ebenso Bild, PDF und Materialliste.
+- **Import:** Jede Datei wird geprüft und neu aufgebaut, unbekannte Angaben fallen weg. Schickt eine andere App eine Datei, fragt Raumader erst nach.
+- **Updates:** nur aus diesem Repository, nur mit derselben Signatur wie die installierte App und nur mit höherer Versionsnummer.
 
 ## Aufbau
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
@@ -34,7 +41,7 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 2. `OpeningDetector` legt viele Bilder auf die bekannten Wandebenen, findet Rechtecke und misst die Kanten im entzerrten Wandbild nach. Reine Rechenlogik ohne Android, getestet in `OpeningDetectorTest` (nachgestellter Raum mit Bildfehlern, Lagefehlern und ungenau gesetzten Ecken).
 3. `WallScanner` holt Bild, Lage und falls vorhanden Tiefe von ARCore.
 
-`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob das Modell auf einem Gerät läuft, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen).
+`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen).
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

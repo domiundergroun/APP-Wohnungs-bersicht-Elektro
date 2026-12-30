@@ -1,6 +1,13 @@
 {
 	# Beim Aufruf über eine IP-Adresse nennt der Browser keinen Namen, dann gilt diese Adresse
 	default_sni {$ADRESSE}
+	servers {
+		protocols {$PROTOKOLLE:h1 h2 h3}
+	}
+}
+
+http://{$ADRESSE} {
+	redir https://{host}:{$HTTPS_PORT:443}{uri}
 }
 
 {$ADRESSE} {
@@ -9,11 +16,14 @@
 	tls {
 		issuer acme {
 			profile shortlived
+			# Neben einem anderen Webserver geht nur einer der beiden Prüfwege
+			{$ACME}
 		}
 	}
 	encode zstd gzip
 	header {
-		Strict-Transport-Security "max-age=31536000"
+		# Entfällt neben einem anderen Webserver, weil die Vorgabe für alle Ports derselben Adresse gilt
+		{$HSTS}
 		-Server
 		-Via
 	}

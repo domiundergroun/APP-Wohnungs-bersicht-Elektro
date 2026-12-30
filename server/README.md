@@ -3,7 +3,13 @@
 Online-Projekte für die Raumader-App: Benutzer mit Freischaltung, Rechte je Bereich, gemeinsames Arbeiten auch nach Offline-Phasen, Backup und Selbst-Update. Läuft mit Docker auf Linux.
 
 ## Installieren
-Voraussetzungen: Linux-Server mit öffentlicher IPv4-Adresse, Port 80 und 443 frei und in der Firewall des Anbieters geöffnet. Ein Domainname ist nicht nötig.
+Voraussetzungen: Linux-Server mit öffentlicher IPv4-Adresse, Port 80 und 443 in der Firewall des Anbieters geöffnet. Ein Domainname ist nicht nötig.
+
+**Port 80 oder 443 ist schon belegt?** Das Installationsskript erkennt das und richtet Raumader daneben ein:
+
+- Ist Port 443 belegt, läuft Raumader auf Port 8443 (oder dem nächsten freien). Dieser Port muss in der Firewall des Anbieters zusätzlich offen sein. In App und Browser gehört er zur Adresse, also `adresse:8443`.
+- Sind beide belegt, reicht der vorhandene Webserver die Zertifikatsprüfung von Let's Encrypt weiter. Das Skript fragt vorher, legt dafür eine einzelne Datei `zzz-raumader.conf` an und entfernt sie wieder, falls der Webserver sie nicht annimmt. Das geht mit nginx, Apache und Nginx Proxy Manager (dort in `/data/nginx/custom/http.conf`).
+- `http://<Adresse>` führt danach zu Raumader. Seiten unter anderen Namen und alles auf Port 443 bleiben unverändert.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/domiundergroun/APP-Wohnungs-bersicht-Elektro/main/server/installieren.sh -o installieren.sh

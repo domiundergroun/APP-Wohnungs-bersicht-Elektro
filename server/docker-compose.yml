@@ -21,8 +21,8 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    environment: { ADRESSE: "${ADRESSE:?ADRESSE fehlt in .env}" }
-    ports: [ "80:80", "443:443", "443:443/udp" ]
+    environment: { ADRESSE: "${ADRESSE:?ADRESSE fehlt in .env}", ACME: "${ACME:-}", PROTOKOLLE: "${PROTOKOLLE:-h1 h2 h3}", HTTPS_PORT: "${HTTPS_PORT:-443}", HSTS: "${HSTS-Strict-Transport-Security max-age=31536000}" }
+    ports: [ "${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443", "${HTTPS_PORT:-443}:443/udp" ]
     volumes: [ "caddy:/data", "./Caddyfile:/etc/caddy/Caddyfile:ro" ]
     networks: [ web ]
     read_only: true

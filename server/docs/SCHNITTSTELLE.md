@@ -8,7 +8,7 @@ Fehler: HTTP-Status plus `{ "error": "kennung", "message": "Text auf Deutsch zum
 |---|---|---|
 | `GET /info` | ohne Anmeldung | `{ name:"Raumader", version, api:1, registration:true, setup:false }` (`setup:true`: der erste Admin fehlt noch) |
 | `POST /register` | `{ user, name, password }` | 201 `{ status:"pending" }`. Ein Admin muss freischalten. Passwort mindestens 10 Zeichen |
-| `POST /login` | `{ user, password, device }` | `{ token, user:{ id, user, name, role, canCreate } }`; 403 `pending` / `blocked`, 401 `login`, 429 `wait` |
+| `POST /login` | `{ user, password, device }` | `{ token, user:{ id, user, name, role, canCreate } }`; 403 `pending` / `blocked`, 401 `login`, 429 `wait`. Bei Anmeldung in zwei Schritten 403 `otp`: noch einmal mit `otp:"123456"` senden, falscher Code 403 `otp_wrong` |
 | `GET /me` | | `{ user }` |
 | `POST /password` | `{ old, password }` | `{ ok }`, andere Geräte werden abgemeldet |
 | `POST /logout` | | `{ ok }` |

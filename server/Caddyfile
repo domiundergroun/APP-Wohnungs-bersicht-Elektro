@@ -12,7 +12,14 @@
 		}
 	}
 	encode zstd gzip
-	header Strict-Transport-Security "max-age=31536000"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-Via
+	}
+	request_body {
+		max_size 1GB
+	}
 	reverse_proxy raumader:8080 {
 		lb_try_duration 20s
 	}

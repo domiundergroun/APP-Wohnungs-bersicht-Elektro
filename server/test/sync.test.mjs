@@ -13,7 +13,7 @@ const start = () => ({ format: 'raumstrom', v: 1, id: 'p1', name: 'Haus', create
   lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
 
 function world() {
-  const db = openDb(':memory:'); db.migrate();
+  const db = openDb(':memory:'); db.migrate(); db.unlock(Buffer.alloc(32, 7));
   let t = 1000; const clock = () => t;
   db.run("INSERT INTO projects VALUES('p1','Haus','e1',0,1,1,NULL)");
   const mk = (name, perms = ALL) => {
@@ -45,7 +45,7 @@ test('Dieselbe Angabe: später gemacht gewinnt, auch wenn die ältere Änderung 
   const w = world(), a = w.mk('anna'), b = w.mk('ben'); a.sync(); b.sync();
   a.edit(() => (a.dev('s1').note = 'alt, offline')); b.edit(() => (b.dev('s1').note = 'neu')); b.sync(); w.tick(9999); a.sync();
   assert.equal(a.dev('s1').note, 'neu'); assert.equal(a.last.results[0].r, 'older');
-  const k = w.db.get('SELECT * FROM conflicts'); assert.equal(JSON.parse(k.lost).note, 'alt, offline'); assert.equal(k.winner, 'ben');
+  const k = w.db.get('SELECT * FROM conflicts'); assert.equal(JSON.parse(w.db.dec(k.lost)).note, 'alt, offline'); assert.equal(k.winner, 'ben');
 });
 test('Doppelt gesendet ändert nichts, verlorene Antwort wird aufgeholt', () => {
   const w = world(), a = w.mk('anna'); a.sync();

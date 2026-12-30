@@ -5,14 +5,17 @@ services:
     image: ${RAUMADER_IMAGE:-ghcr.io/domiundergroun/raumader-server:latest}
     restart: unless-stopped
     init: true
-    environment: { TRUST_PROXY: "1", TZ: Europe/Berlin }
-    volumes: [ "data:/data", "control:/control", "${BACKUP_DIR:-/opt/raumader/backups}:/backups" ]
+    environment: { TRUST_PROXY: "1", TZ: Europe/Berlin, KEY_FILE: /run/schluessel }
+    volumes: [ "data:/data", "control:/control", "${BACKUP_DIR:-/opt/raumader/backups}:/backups", "${SCHLUESSEL:-/opt/raumader/schluessel}:/run/schluessel:ro" ]
     networks: [ web ]
     read_only: true
     tmpfs: [ /tmp ]
     cap_drop: [ ALL ]
     security_opt: [ "no-new-privileges:true" ]
     stop_grace_period: 15s
+    pids_limit: 200
+    mem_limit: 1g
+    logging: &log { driver: json-file, options: { max-size: 10m, max-file: "3" } }
 
   # Nimmt Anfragen entgegen und kümmert sich um das HTTPS-Zertifikat, auch ohne Domainname
   caddy:
@@ -22,6 +25,13 @@ services:
     ports: [ "80:80", "443:443", "443:443/udp" ]
     volumes: [ "caddy:/data", "./Caddyfile:/etc/caddy/Caddyfile:ro" ]
     networks: [ web ]
+    read_only: true
+    tmpfs: [ /config, /tmp ]
+    cap_drop: [ ALL ]
+    cap_add: [ NET_BIND_SERVICE ]
+    security_opt: [ "no-new-privileges:true" ]
+    pids_limit: 200
+    logging: *log
 
   # Sucht nach neuen Versionen, spielt sie ein und kehrt bei Problemen zur alten zurück
   updater:
@@ -32,6 +42,13 @@ services:
     environment: { STACK: /stack }
     volumes: [ "/var/run/docker.sock:/var/run/docker.sock", "control:/control", "./:/stack:ro" ]
     entrypoint: [ "sh", "/stack/updater.sh" ]
+    read_only: true
+    tmpfs: [ /tmp, /root ]
+    cap_drop: [ ALL ]
+    cap_add: [ DAC_OVERRIDE ]
+    security_opt: [ "no-new-privileges:true" ]
+    pids_limit: 100
+    logging: *log
 
 volumes: { data: {}, control: {}, caddy: {} }
 networks: { web: {} }

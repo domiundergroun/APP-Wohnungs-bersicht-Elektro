@@ -28,8 +28,22 @@ docker compose ps                    # läuft alles?
 docker compose logs --tail 50 raumader
 docker compose exec raumader cat /data/einrichtungscode
 ```
-Umzug auf einen neuen Server: dort installieren, ersten Admin anlegen, unter **Backup** die Backupdatei hochladen.
-Backups enthalten alle Projekte und Benutzer. Zugangsdaten zu NAS und Server sind darin nur verschlüsselt und müssen nach einem Umzug neu eingegeben werden.
+Umzug auf einen neuen Server: dort installieren, ersten Admin anlegen, unter **Backup** die Backupdatei hochladen und den Wiederherstellungsschlüssel eingeben.
+
+Niemand kommt mehr in die Verwaltung?
+```sh
+docker compose exec raumader node server/src/hilfe.js passwort <Benutzername>
+docker compose exec raumader node server/src/hilfe.js zweischritt-aus <Benutzername>
+```
+
+## Sicherheit
+- **Übertragung:** nur HTTPS ab TLS 1.2, das Zertifikat erneuert sich selbst.
+- **Gespeicherte Daten:** Projektinhalte, Projektnamen, Protokoll und Zugangsdaten zu Backupzielen liegen mit AES-256-GCM verschlüsselt in der Datenbank. Der Hauptschlüssel `/opt/raumader/schluessel` liegt getrennt davon und ist in keinem Backup enthalten. Wer vollen Zugriff auf den laufenden Server hat, kann beides lesen. Benutzernamen, Rechte, Gerätenamen und Zeitangaben stehen unverschlüsselt in der Datenbank, Passwörter nur als scrypt-Prüfwert.
+- **Backups:** immer verschlüsselt. Den Wiederherstellungsschlüssel zeigt die Verwaltung unter **Backup**. Ohne ihn lässt sich ein Backup auf keinem anderen Server einspielen. Bitte getrennt vom Server aufbewahren.
+- **Anmeldung:** Freischaltung durch Admins, Bremse gegen Durchprobieren, wahlweise Anmeldung in zwei Schritten. Die Verwaltung meldet nach 12 Stunden ohne Nutzung ab.
+- **Rechte:** prüft der Server bei jeder Änderung. Ausgeblendete Bereiche verlassen den Server nicht.
+- **Container:** ohne Root-Rechte, schreibgeschützt und nur mit den nötigsten Fähigkeiten. Nur Caddy ist von außen erreichbar.
+- **Updates:** kommen aus dem GitHub-Konto des Projekts. Dieses Konto unbedingt mit Zwei-Faktor-Anmeldung schützen, denn wer dort schreiben darf, bestimmt, was auf dem Server läuft.
 
 ## Für Entwickler
 - Node ab 22.13, keine Abhängigkeiten. `node --test server/test/*.test.mjs`, starten mit `DATA_DIR=/tmp/rm node server/src/index.js`

@@ -13,6 +13,10 @@ docker compose version >/dev/null 2>&1 || ende "Docker Compose fehlt. Bitte das 
 
 mkdir -p "$DIR/backups"; cd "$DIR"; chown 1000:1000 backups; chmod 700 backups
 touch .env; chmod 600 .env
+# Hauptschlüssel für die Datenbank. Er liegt bewusst nicht bei den Daten und wird nie überschrieben.
+[ -s schluessel ] || { rm -rf schluessel; (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > schluessel); }
+chown 1000:1000 schluessel; chmod 400 schluessel
+grep -q '^SCHLUESSEL=' .env || printf 'SCHLUESSEL=%s/schluessel\n' "$DIR" >> .env
 if ! grep -q '^ADRESSE=' .env; then
   vorschlag=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
   if [ -z "${ADRESSE:-}" ]; then

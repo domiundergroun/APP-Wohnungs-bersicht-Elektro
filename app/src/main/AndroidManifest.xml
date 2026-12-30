@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- Netz nur für den selbst eingetragenen Raumader-Server und für Updates. Kamerabilder bleiben auf dem Gerät. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -10,6 +10,7 @@
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
     <application
+        android:name=".App"
         android:label="Raumader"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
@@ -20,6 +21,9 @@
         android:supportsRtl="false"
         android:theme="@style/App">
         <meta-data android:name="com.google.ar.core" android:value="optional" />
+        <!-- Keine Nutzungsdaten: weder von der Bilderkennung an Microsoft (siehe App.kt) noch von der WebView an Google -->
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:node="remove" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

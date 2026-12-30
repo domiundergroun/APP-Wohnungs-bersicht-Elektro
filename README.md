@@ -16,13 +16,16 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
 ## Datenschutz und Sicherheit
-Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Die App spricht mit genau zwei Gegenstellen: dem selbst eingetragenen Server und GitHub für die Suche nach Updates.
+Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Raumader spricht mit genau zwei Gegenstellen: dem selbst eingetragenen Server und GitHub für die Suche nach Updates.
+
+Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der [Datenschutzerklärung von Google](https://policies.google.com/privacy) unterliegen.
 
 - **Auf dem Handy:** Projekte und Anmeldung liegen mit AES-256-GCM verschlüsselt im privaten Speicher der App (`Vault.kt`). Der Datenschlüssel ist mit einem Schlüssel aus dem Android Keystore verpackt, der das Gerät nicht verlassen kann. Das Passwort wird nie gespeichert. Projekte aus Versionen vor 2.1 werden beim ersten Start übernommen.
 - **Keine Android-Sicherung:** Weil der Schlüssel im Handy bleibt, wäre sie unlesbar und ist abgeschaltet. Zum Umziehen auf ein anderes Handy: Einstellungen, „Alle Projekte sichern“, oder die Projekte online stellen.
 - **Unterwegs:** nur HTTPS, unverschlüsselte Verbindungen sperrt Android für diese App. Es gelten nur Zertifikate, denen Android selbst vertraut.
 - **Dateien:** Projektdateien und Sicherungen lassen sich mit einem Passwort verschlüsseln (`geheim.js`, AES-256-GCM, PBKDF2 mit 600.000 Runden). Ohne Haken sind sie lesbar, ebenso Bild, PDF und Materialliste.
 - **Import:** Jede Datei wird geprüft und neu aufgebaut, unbekannte Angaben fallen weg. Schickt eine andere App eine Datei, fragt Raumader erst nach.
+- **Keine Nutzungsdaten:** Die offizielle Fassung von ONNX Runtime will von sich aus Nutzungsdaten an Microsoft senden. Das ist abgeschaltet (`App.kt`) und der Sender aus der App entfernt (Manifest). Die Nutzungsstatistik der WebView ist abgewählt.
 - **Updates:** nur aus diesem Repository, nur mit derselben Signatur wie die installierte App und nur mit höherer Versionsnummer.
 
 ## Aufbau

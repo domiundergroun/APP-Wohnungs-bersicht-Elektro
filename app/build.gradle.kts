@@ -20,7 +20,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } } // Bibliotheken gepackt ausliefern, halbiert die Größe der APK
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
-tasks.withType<Test>().configureEach { maxHeapSize = "3g"; testLogging { showStandardStreams = true } }
+tasks.withType<Test>().configureEach { environment("ORT_DISABLE_TELEMETRY", "1"); maxHeapSize = "3g"; testLogging { showStandardStreams = true } }
 kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 val web = tasks.register<Exec>("buildWeb") {

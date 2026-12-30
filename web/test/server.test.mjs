@@ -66,3 +66,10 @@ test('Live: Änderung erscheint beim anderen, Rückgängig lässt Fremdes stehen
   await S.rights(d.id, ben, { ...A.fullPerms(1), heizung: 0 }); await until(() => rb.state.perms.strom === 1); assert.ok(!rb.project.floors[0].devices.some(x => x.type === 'heizkoerper'));
   await S.call('DELETE', `/admin/projects/${d.id}/members/${ben}`, null, S.chef); await until(() => rb.dead); assert.ok(b.disk.has(d.id)); a.c.stop(); b.c.stop(); await S.close();
 });
+
+test('Anmeldung in zwei Schritten am echten Server: Passwort allein genügt nicht mehr, jeder Code gilt einmal', { skip, timeout: 60000 }, async () => {
+  const { otpCode } = await import(new URL('../../server/src/crypto.js', import.meta.url)), S = await boot(), p = phone(S); await p.login('chef'); const t = p.c.account.token, step = Math.floor(Date.now() / 30000);
+  const { secret } = await S.call('POST', '/otp/start', { password: PW }, t); await S.call('POST', '/otp/confirm', { code: otpCode(secret, step) }, t);
+  const q = phone(S), go = otp => q.c.login('https://s.test', 'chef', PW, 'Test', otp); await assert.rejects(go(), e => e.code === 'otp' && e.message.length > 10); await assert.rejects(go('000000'), e => e.code === 'otp_wrong'); await assert.rejects(go(otpCode(secret, step)), e => e.code === 'otp_wrong');
+  assert.ok(!q.c.loggedIn); await go(otpCode(secret, step + 1)); assert.ok(q.c.loggedIn); await S.close();
+});

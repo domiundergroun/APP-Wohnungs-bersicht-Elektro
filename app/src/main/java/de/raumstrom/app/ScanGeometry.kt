@@ -19,10 +19,10 @@ data class Ray(val o: V3, val d: V3)
 data class WallLine(val p: P2, val nx: Float, val nz: Float)
 data class WallHit(val edge: Int, val off: Float, val y: Float, val p: V3)
 data class Opening(val type: String, val edge: Int, val off: Float, val w: Float, val h: Float, val sill: Float)
-data class Device(val type: String, val edge: Int?, val off: Float, val y: Float, val p: P2)
+data class Device(val type: String, val edge: Int?, val off: Float, val y: Float, val p: P2, val hz: String? = null)
 
 class ScanGeometry {
-    enum class Step { CORNERS, HEIGHT, OBJECTS }
+    enum class Step { CORNERS, HEIGHT, WALLS, OBJECTS }
 
     var step = Step.CORNERS
     val corners = mutableListOf<P2>()
@@ -120,17 +120,45 @@ class ScanGeometry {
         val w = abs(a.off - hit.off); val lo = min(a.y, hit.y); val hi = max(a.y, hit.y)
         if (w < 0.25f || hi - lo < 0.25f) return "Zu klein. Bitte die schräg gegenüberliegende Ecke anvisieren"
         val sill = if (type == "tuer" || lo < 0.12f) 0f else lo
-        val o = Opening(if (type == "fenster" && w > 1.35f) (if (sill == 0f) "terrasse" else "fenster2") else type, hit.edge, (a.off + hit.off) / 2, w, hi - sill, sill)
+        val o = Opening(if (type != "fenster") type else if (sill == 0f) (if (w > 1.25f) "terrasse" else "balkon") else if (w > 1.35f) "fenster2" else type, hit.edge, (a.off + hit.off) / 2, w, hi - sill, sill)
         openings += o; order += o; pendingHit = null; return null
     }
+    /** Übernimmt die automatisch erkannten Öffnungen. Türen mit üblichem Maß bekommen das passende Rohbaumaß. */
+    fun take(found: List<Found>) {
+        openings.clear(); order.removeAll { it is Opening } // Erkanntes steht nicht in der Rückgängig-Liste: „Zurück“ führt wieder zum Abfilmen
+        for (f in found) {
+            var w = f.x1 - f.x0; var h = f.y1 - f.y0; var type = f.type; val mid = (f.x0 + f.x1) / 2
+            if (type == "durchgang" && w in .55f..1.1f && h in 1.85f..2.15f) type = "tuer" // offen stehende Tür
+            if (type == "tuer") normDoor(w, h)?.let { w = it.first; h = it.second }
+            w = min(w, len(f.edge)); openings += Opening(type, f.edge, mid.coerceIn(w / 2, max(w / 2, len(f.edge) - w / 2)), w, min(h, height - f.y0), f.y0)
+        }
+    }
+    /** Öffnung unter dem Fadenkreuz oder knapp daneben. */
+    fun aimed(hit: WallHit): Opening? = openings.filter { it.edge == hit.edge }.map { it to max(max(abs(hit.off - it.off) - it.w / 2, it.sill - hit.y), hit.y - it.sill - it.h) }.filter { it.second < .35f }.minByOrNull { it.second }?.first
+    /** Nächste Seite der Öffnung: 0 links, 1 rechts, 2 unten, 3 oben. Türen haben keine untere Seite. */
+    fun nearestSide(o: Opening, hit: WallHit): Int = listOf(abs(hit.off - o.off + o.w / 2), abs(hit.off - o.off - o.w / 2), if (o.sill == 0f) Float.MAX_VALUE else abs(hit.y - o.sill), abs(hit.y - o.sill - o.h)).let { d -> d.indexOf(d.min()) }
+    fun moveSide(o: Opening, hit: WallHit): Boolean {
+        var a = o.off - o.w / 2; var b = o.off + o.w / 2; var lo = o.sill; var hi = o.sill + o.h
+        when (nearestSide(o, hit)) { 0 -> a = hit.off; 1 -> b = hit.off; 2 -> lo = hit.y; else -> hi = hit.y }
+        if (b - a < .25f || hi - lo < .25f) return false
+        val n = o.copy(off = (a + b) / 2, w = b - a, sill = lo, h = hi - lo); openings[openings.indexOf(o)] = n; order.indexOf(o).let { if (it >= 0) order[it] = n }; return true
+    }
+    /** Standardabstand (Mitte der Dose) neben Tür, Fenster oder Wandecke, wenn die angepeilte Stelle höchstens 6 cm daneben liegt. */
+    fun stdOffset(e: Int, off: Float, y: Float, door: Float, corner: Float): Float? {
+        val holes = openings.filter { it.edge == e && y > it.sill - .08f && y < it.sill + it.h + .08f }
+        return (holes.flatMap { listOf(it.off - it.w / 2 - door, it.off + it.w / 2 + door) } + corner + (len(e) - corner))
+            .filter { c -> c in .04f..len(e) - .04f && abs(c - off) <= .06f && holes.none { c > it.off - it.w / 2 - .04f && c < it.off + it.w / 2 + .04f } }.minByOrNull { abs(it - off) }
+    }
+    fun remove(o: Opening) { openings.remove(o); order.remove(o) }
     fun addDevice(d: Device) { devices += d; order += d }
 
     fun undo() {
         when (step) {
             Step.CORNERS -> corners.removeLastOrNull()
             Step.HEIGHT -> step = Step.CORNERS
+            Step.WALLS -> { step = Step.HEIGHT; height = 0f }
             Step.OBJECTS -> if (pendingHit != null) pendingHit = null else when (val o = order.removeLastOrNull()) {
-                is Opening -> openings.remove(o); is Device -> devices.remove(o); else -> { step = Step.HEIGHT; height = 0f }
+                is Opening -> openings.remove(o); is Device -> devices.remove(o); else -> step = Step.WALLS
             }
         }
     }
@@ -140,7 +168,21 @@ class ScanGeometry {
         return JSONObject()
             .put("pts", JSONArray(corners.map { JSONArray(listOf(cm(it.x), cm(it.z))) })).put("height", cm(height))
             .put("openings", JSONArray(openings.map { JSONObject().put("type", it.type).put("edge", it.edge).put("off", cm(it.off)).put("w", cm(it.w)).put("h", cm(it.h)).put("sill", cm(it.sill)) }))
-            .put("devices", JSONArray(devices.map { d -> JSONObject().put("type", d.type).apply { if (d.edge != null) put("edge", d.edge).put("off", cm(d.off)).put("z", cm(d.y)) else put("x", cm(d.p.x)).put("y", cm(d.p.z)) } }))
+            .put("devices", JSONArray(devices.map { d -> JSONObject().put("type", d.type).apply { if (d.edge != null) put("edge", d.edge).put("off", cm(d.off)).put("z", cm(d.y)).put("hz", d.hz) else put("x", cm(d.p.x)).put("y", cm(d.p.z)) } }))
             .toString()
+    }
+
+    companion object {
+        /**
+         * Übliche Türen (Rohbaubreite in m). Je nach Tür misst die Kamera das Türblatt, die lichte Öffnung, die Zarge oder das Rohbaumaß.
+         * Passt eine dieser Deutungen auf wenige Zentimeter, ist das Rohbaumaß die beste Angabe. Sonst bleibt der Messwert.
+         */
+        fun normDoor(w: Float, h: Float): Pair<Float, Float>? {
+            var best: Float? = null; var cost = .03f
+            for (r in listOf(.635f, .76f, .885f, 1.01f, 1.135f)) for ((dw, dh) in listOf(-.025f to 1.985f, -.075f to 1.975f, 0f to 2.01f, .10f to 2.06f)) { val c = abs(w - r - dw) + .7f * abs(h - dh); if (c < cost) { cost = c; best = r } }
+            return best?.let { it to 2.01f }
+        }
+        /** Nächste Standardhöhe zur angepeilten Höhe; std enthält dose, schalter und arbeit in cm. */
+        fun stdHeight(y: Float, std: Map<String, Float>): Pair<String, Float>? = std.minByOrNull { abs(it.value / 100 - y) }?.let { it.key to it.value / 100 }
     }
 }

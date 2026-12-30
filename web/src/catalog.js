@@ -108,6 +108,7 @@ export const OPEN = {
   durchgang: { name: 'Durchgang', w: 100, h: 210, sill: 0, kind: 'door' },
   fenster:   { name: 'Fenster', w: 100, h: 125, sill: 90, kind: 'window' },
   fenster2:  { name: 'Fenster 2-flügelig', w: 160, h: 125, sill: 90, kind: 'window' },
+  balkon:    { name: 'Balkontür', w: 90, h: 215, sill: 0, kind: 'window' },
   terrasse:  { name: 'Terrassentür', w: 180, h: 215, sill: 0, kind: 'window' }
 };
 // z: Standard-Verlegehöhe; 'top' = Abstand unter Decke

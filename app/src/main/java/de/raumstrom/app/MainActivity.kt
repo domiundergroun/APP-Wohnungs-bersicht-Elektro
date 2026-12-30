@@ -122,7 +122,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun loadAll() = store.loadAll()
         @JavascriptInterface fun save(id: String, json: String) = store.save(id, json)
         @JavascriptInterface fun remove(id: String) = store.remove(id)
-        @JavascriptInterface fun scan() = runOnUiThread { launch(Intent(this@MainActivity, ScanActivity::class.java), SCAN) }
+        @JavascriptInterface fun scan(std: String) = runOnUiThread { launch(Intent(this@MainActivity, ScanActivity::class.java).putExtra("std", std), SCAN) }
         @JavascriptInterface fun importFile() = runOnUiThread { launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT) }
         @JavascriptInterface fun saveAs(name: String, mime: String, b64: String) = runOnUiThread {
             pending = Base64.decode(b64, Base64.DEFAULT)

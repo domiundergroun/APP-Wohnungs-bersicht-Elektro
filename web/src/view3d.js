@@ -157,10 +157,11 @@ export class View3D {
     const G = new THREE.Group(), c = onEdge(e, o.off); G.position.copy(V(c.x, z0, c.y)); G.rotation.y = -Math.atan2(e.d.y, e.d.x); G.scale.setScalar(.01); G.userData.pick = { kind: 'openings', id: o.id }; g.add(G);
     const w = o.w, h = o.h;
     if (T.kind === 'window') {
-      const z = -D * .6, n = o.type === 'fenster' ? 1 : 2, F = 6;
+      const z = -D * .6, n = o.type === 'fenster' || o.type === 'balkon' ? 1 : 2, F = o.type === 'balkon' ? 9 : 6;
       G.add(box(w, F, 7, MAT.white, 0, F / 2, z), box(w, F, 7, MAT.white, 0, h - F / 2, z), box(F, h, 7, MAT.white, -w / 2 + F / 2, h / 2, z), box(F, h, 7, MAT.white, w / 2 - F / 2, h / 2, z));
       if (n === 2) G.add(box(F * 1.4, h, 7, MAT.white, 0, h / 2, z));
-      const gl = box(w - F * 2, h - F * 2, .6, MAT.glass, 0, h / 2, z); gl.castShadow = false; G.add(gl, box(2, 12, 2, MAT.chrome, n === 2 ? 0 : w / 2 - 3, Math.min(h / 2, 105), z + 5));
+      const gl = box(w - F * 2, h - F * 2, .6, MAT.glass, 0, h / 2, z); gl.castShadow = false; G.add(gl, box(2, 12, 2, MAT.chrome, n === 2 ? 0 : (o.hinge ? -1 : 1) * (w / 2 - F / 2), Math.min(h / 2, 105), z + 5));
+      if (o.type === 'balkon') G.add(box(w - F, 14, 6, MAT.white, 0, 9, z)); // Sockel des Flügels
       if (z0 > 20) G.add(box(w + 8, 2.5, D * .5 + 8, MAT.white, 0, -.6, -D * .25 + 4));
       return;
     }

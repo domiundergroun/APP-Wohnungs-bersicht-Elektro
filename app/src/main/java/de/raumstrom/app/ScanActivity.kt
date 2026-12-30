@@ -31,7 +31,10 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.ar.core.Anchor
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Camera
+import com.google.ar.core.CameraConfig
+import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
+import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
@@ -45,13 +48,13 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Raum-Scan: Ecken am Boden anvisieren, Raumhöhe messen, dann Türen, Fenster und Anschlüsse markieren.
+ * Raum-Scan: Ecken am Boden anvisieren, Raumhöhe messen, Wände abfilmen (Türen und Fenster werden erkannt), dann Anschlüsse markieren.
  * Der gesamte Messzustand (geo, anchor) wird nur im GL-Thread verändert.
  */
 class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private class Kind(val id: String, val name: String, val color: Int, val opening: Boolean = false, val ceiling: Boolean = false)
     private val kinds = listOf(
-        Kind("tuer", "Tür", 0xFF5B8791.toInt(), opening = true), Kind("fenster", "Fenster", 0xFF4F9CC0.toInt(), opening = true),
+        Kind("aendern", "Tür/Fenster ändern", 0xFF4F9CC0.toInt()), Kind("tuer", "Tür", 0xFF5B8791.toInt(), opening = true), Kind("fenster", "Fenster", 0xFF4F9CC0.toInt(), opening = true),
         Kind("steckdose", "Steckdose", 0xFFE2661F.toInt()), Kind("aus", "Schalter", 0xFFE2661F.toInt()), Kind("lampe", "Deckenlampe", 0xFFD9A400.toInt(), ceiling = true), Kind("wandlampe", "Wandlampe", 0xFFD9A400.toInt()),
         Kind("lan", "Netzwerk", 0xFF2C9A62.toInt()), Kind("tae", "Telefon", 0xFF2C9A62.toInt()), Kind("sat", "TV/SAT", 0xFF2C9A62.toInt()),
         Kind("heizkoerper", "Heizkörper", 0xFFC9384D.toInt()), Kind("kalt", "Kaltwasser", 0xFF2F86D6.toInt()), Kind("warm", "Warmwasser", 0xFFD33A3A.toInt()), Kind("abfluss", "Abfluss", 0xFF4F79A8.toInt()),
@@ -72,7 +75,11 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private var cameraAsked = false
     private var closed = false
     @Volatile private var viewport = intArrayOf(0, 0)
-    @Volatile private var kind = kinds[0]
+    @Volatile private var kind = kinds.first { it.id == "steckdose" }
+    @Volatile private var stdOn = true // Schalter und Steckdosen auf Standardhöhe und Standardabstand setzen statt genau auf die angepeilte Stelle
+    private var std = mapOf("dose" to 30f, "schalter" to 105f, "arbeit" to 115f, "tuer" to 15f, "ecke" to 15f)
+    private lateinit var walls: WallScanner
+    private lateinit var stdButton: Button
 
     private val bg = CameraBackground()
     private val geo = ScanGeometry()
@@ -81,6 +88,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private var texSet = false
     private val view = FloatArray(16); private val proj = FloatArray(16); private val tmp = FloatArray(16); private val model = FloatArray(16)
     private var lastUi = ""
+    private var shown: ScanGeometry.Step? = null
     @Volatile private var hold = 0L
 
     private val dp get() = resources.displayMetrics.density
@@ -88,6 +96,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        walls = WallScanner(this)
+        intent.getStringExtra("std")?.let { j -> try { val o = org.json.JSONObject(j); std = std.mapValues { (k, v) -> o.optDouble(k, v.toDouble()).toFloat() } } catch (_: org.json.JSONException) { } }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false }
@@ -105,9 +115,11 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         ui.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(px(12), px(8), px(12), 0) })
 
         palette = LinearLayout(this).apply { setPadding(px(12), 0, px(12), 0) }
+        stdButton = button("Standardmaße", 0xE617424D.toInt(), Color.WHITE) { stdOn = !stdOn; stdButton.text = if (stdOn) "Standardmaße" else "Gemessene Maße"; onGl { lastUi = "" } }.apply { textSize = 15f; setPadding(px(14), 0, px(14), 0) }
         kinds.forEach { k -> palette.addView(button(k.name, 0xE6FFFFFF.toInt(), INK) { kind = k; onGl { geo.pendingHit = null; lastUi = "" }; paintPalette() }.apply { tag = k; textSize = 15f; setPadding(px(14), 0, px(14), 0) }, LinearLayout.LayoutParams(-2, px(44)).apply { marginEnd = px(8) }) }
+        palette.addView(stdButton, 0, LinearLayout.LayoutParams(-2, px(44)).apply { marginEnd = px(8) })
         paletteBox = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(palette); visibility = View.GONE }
-        undo = button("Zurück", 0xE617424D.toInt(), Color.WHITE) { onGl { if (geo.step == ScanGeometry.Step.CORNERS && geo.corners.size <= 1) { anchor?.detach(); anchor = null }; geo.undo(); lastUi = "" } }
+        undo = button("Zurück", 0xE617424D.toInt(), Color.WHITE) { onGl { if (geo.step == ScanGeometry.Step.CORNERS && geo.corners.size <= 1) { anchor?.detach(); anchor = null }; if (!removeAimed()) geo.undo(); if (geo.step == ScanGeometry.Step.HEIGHT) walls.stop(); lastUi = "" } }
         mark = button("Ecke setzen", ORANGE, Color.WHITE) { markRequested = true }.apply { textSize = 18f }
         next = button("Weiter", 0xE617424D.toInt(), Color.WHITE) { onGl { advance() } }
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
@@ -125,8 +137,9 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         background = RippleDrawable(ColorStateList.valueOf(0x33000000), round(color, 14), round(Color.WHITE, 14))
         setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); click() }
     }
-    private fun paintPalette() { for (i in 0 until palette.childCount) (palette.getChildAt(i) as Button).let { b -> val on = b.tag === kind; b.background = RippleDrawable(ColorStateList.valueOf(0x33000000), round(if (on) ORANGE else 0xE6FFFFFF.toInt(), 14), round(Color.WHITE, 14)); b.setTextColor(if (on) Color.WHITE else INK); b.isSelected = on } }
-    private fun show(step: ScanGeometry.Step, t: String, i: String, m: String, n: String?, enabled: Boolean) {
+    private fun paintPalette() { for (i in 0 until palette.childCount) (palette.getChildAt(i) as Button).let { b -> if (b === stdButton) return@let; val on = b.tag === kind; b.background = RippleDrawable(ColorStateList.valueOf(0x33000000), round(if (on) ORANGE else 0xE6FFFFFF.toInt(), 14), round(Color.WHITE, 14)); b.setTextColor(if (on) Color.WHITE else INK); b.isSelected = on } }
+    private fun show(step: ScanGeometry.Step, t: String, i: String, m: String, n: String?, enabled: Boolean, back: String = "Zurück") {
+        undo.text = back
         title.text = t; info.text = i; mark.text = m; mark.isEnabled = enabled; mark.alpha = if (enabled) 1f else .55f
         next.text = n ?: ""; next.visibility = if (n == null) View.INVISIBLE else View.VISIBLE
         paletteBox.visibility = if (step == ScanGeometry.Step.OBJECTS) View.VISIBLE else View.GONE
@@ -145,7 +158,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         gl.onResume()
     }
     override fun onPause() { super.onPause(); gl.onPause(); session?.pause() }
-    override fun onDestroy() { closed = true; session?.close(); session = null; super.onDestroy() }
+    override fun onDestroy() { closed = true; session?.close(); session = null; walls.close(); super.onDestroy() }
 
     private fun openSession(): Boolean {
         try {
@@ -153,12 +166,17 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             if (a == ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE) { stop("Dieses Handy unterstützt den Kamera-Scan nicht (Google ARCore fehlt). Du kannst den Raum nach Maß anlegen."); return false }
             if (ArCoreApk.getInstance().requestInstall(this, !installAsked) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { installAsked = true; return false }
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { if (!cameraAsked) { cameraAsked = true; requestPermissions(arrayOf(Manifest.permission.CAMERA), 1) }; return false }
-            session = Session(this).apply { configure(Config(this).apply { planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL; focusMode = Config.FocusMode.AUTO; lightEstimationMode = Config.LightEstimationMode.DISABLED; updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE }) }
+            session = Session(this).apply { bestImage(this); configure(Config(this).apply { if (isDepthModeSupported(Config.DepthMode.AUTOMATIC)) depthMode = Config.DepthMode.AUTOMATIC; planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL; focusMode = Config.FocusMode.AUTO; lightEstimationMode = Config.LightEstimationMode.DISABLED; updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE }) }
             texSet = false; return true
         } catch (_: UnavailableUserDeclinedInstallationException) { stop("Für den Scan wird die kostenlose Google-App „Google Play-Dienste für AR“ gebraucht.") }
         catch (e: Exception) { stop("Der Kamera-Scan konnte nicht gestartet werden (${e.javaClass.simpleName}). Du kannst den Raum nach Maß anlegen.") }
         return false
     }
+    /** Größtes Auswertebild bis Full HD: je mehr Bildpunkte auf einer Fensterkante liegen, desto genauer wird sie. */
+    private fun bestImage(s: Session) = try {
+        s.getSupportedCameraConfigs(CameraConfigFilter(s).setFacingDirection(CameraConfig.FacingDirection.BACK).setTargetFps(java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30)))
+            .filter { it.imageSize.width <= 1920 }.maxWithOrNull(compareBy({ it.imageSize.width * it.imageSize.height }, { it.textureSize.width * it.textureSize.height }))?.let { s.cameraConfig = it }
+    } catch (_: Exception) { /* Standardbild reicht auch */ }
     override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) {
         if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED || r.isEmpty()) return
         if (closed) return; closed = true
@@ -177,7 +195,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         try {
             if (!texSet) { s.setCameraTextureName(bg.texture); texSet = true }
             if (geometryDirty) { @Suppress("DEPRECATION") s.setDisplayGeometry(windowManager.defaultDisplay.rotation, viewport[0], viewport[1]); geometryDirty = false }
-            val frame = s.update(); bg.draw(frame); step(s, frame.camera)
+            val frame = s.update(); bg.draw(frame); step(s, frame, frame.camera)
         } catch (_: CameraNotAvailableException) { ui { stop("Die Kamera wurde unterbrochen. Bitte den Scan neu starten.") } }
         catch (_: com.google.ar.core.exceptions.SessionPausedException) { /* Wechsel in den Hintergrund */ }
     }
@@ -187,7 +205,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         .filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING && it.extentX * it.extentZ > .25f && it.centerPose.ty() < eyeY - .5f }
         .minByOrNull { it.centerPose.ty() }?.centerPose?.ty()
 
-    private fun step(s: Session, cam: Camera) {
+    private fun step(s: Session, frame: Frame, cam: Camera) {
         if (cam.trackingState != TrackingState.TRACKING) {
             markRequested = false; overlay.scene = null; overlay.postInvalidate()
             return update("Einen Moment", when (cam.trackingFailureReason) {
@@ -224,7 +242,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                     if (doMark) {
                         if (anchor == null) { // Ursprung auf die erste Ecke legen
                             val an = s.createAnchor(Pose.makeTranslation(p.x, fy!!, p.z)); anchor = an; geo.addCorner(P2(0f, 0f)); lines.clear(); dots.clear()
-                        } else geo.addCorner(p)?.let(::say)
+                        } else { geo.addCorner(p)?.let(::say); if (geo.step == ScanGeometry.Step.HEIGHT) this.walls.warmUp() }
                         lastUi = ""
                     }
                 }
@@ -233,17 +251,43 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 val h = geo.wallHit(ray, 6f); val ok = h != null && h.y > 1.5f
                 update("Raumhöhe", if (ok) "Höhe ${ScanOverlay.m(h!!.y)}. Kreis genau auf die Kante zwischen Wand und Decke richten." else "Richte den Kreis auf die Kante zwischen Wand und Decke.", "Höhe setzen", "2,50 m", ok)
                 if (h != null) { val foot = geo.at(h.edge, h.off, 0f); lines += Scene.Line(foot, V3(foot.x, h.y, foot.z), ScanOverlay.SNAP, 4f, ScanOverlay.m(h.y)); for (e in c.indices) lines += Scene.Line(geo.at(e, 0f, h.y), geo.at(e, geo.len(e), h.y), 0xAAFFFFFF.toInt(), 2f, null, true); if (ok) aim = Scene.Aim.OK }
-                if (doMark && ok) { geo.height = h!!.y; geo.step = ScanGeometry.Step.OBJECTS; lastUi = "" }
+                if (doMark && ok) { geo.height = h!!.y; filming(); lastUi = "" }
+            }
+            ScanGeometry.Step.WALLS -> {
+                walls.offer(frame, cam, base); val found = walls.found; val cover = walls.coverage; val hit = geo.wallHit(ray, geo.height)
+                val near = found.firstOrNull { f -> hit != null && f.edge == hit.edge && hit.off in f.x0 - .2f..f.x1 + .2f && hit.y in f.y0 - .2f..f.y1 + .2f }
+                val pc = hit?.let { (cover.getOrElse(it.edge) { 0f } * 100).toInt() }
+                update("Wände abfilmen", when {
+                    walls.failed -> "Die automatische Erkennung läuft auf diesem Handy nicht. Türen und Fenster kannst du gleich von Hand markieren."
+                    walls.frames == 0 -> "Erkennung startet. Handy ruhig auf eine Wand richten."
+                    walls.tooFast -> "Etwas langsamer schwenken."
+                    near != null && near.open == 16 -> "${NAMES[near.type]} erkannt. Noch einen Moment darauf halten."
+                    near != null && near.open != 0 -> "${NAMES[near.type]} erkannt. Rand ${listOf("links", "rechts", "unten", "oben").filterIndexed { i, _ -> near.open shr i and 1 == 1 }.joinToString(" und ")} noch filmen."
+                    near != null -> "${NAMES[near.type]} fertig gemessen. Weiter zur nächsten Wand."
+                    pc != null && pc < 50 -> "Diese Wand ist zu ${pc / 5 * 5} % erfasst. Langsam von Ecke zu Ecke und von unten nach oben schwenken."
+                    else -> "Langsam an allen Wänden entlang schwenken, am besten mit 2 bis 3 m Abstand."
+                }, if (found.isEmpty()) "Weiter" else "Übernehmen (${found.size})", if (found.isEmpty()) "Überspringen" else null, walls.failed || walls.frames > 0)
+                if (hit != null) aim = Scene.Aim.OK
+                for (e in c.indices) { val q = cover.getOrElse(e) { 0f }; lines += Scene.Line(geo.at(e, 0f, .02f), geo.at(e, geo.len(e), .02f), if (q > .5f) ScanOverlay.SNAP else ORANGE, 5f, if (q > .5f) "erfasst" else "${(q * 20).toInt() * 5} %") }
+                for (f in found) box(lines, f.edge, f.x0, f.x1, f.y0, f.y1, if (f.open == 0) ScanOverlay.SNAP else color(f.type), f.open != 0, "${NAMES[f.type]} ${size(f.x1 - f.x0, f.y1 - f.y0)}")
+                if (doMark) takeOver()
             }
             ScanGeometry.Step.OBJECTS -> {
                 val k = kind; val wall = if (k.ceiling) null else geo.wallHit(ray, geo.height); val ceil = if (k.ceiling) geo.ceilingHit(ray) else null; val ok = wall != null || ceil != null; val first = geo.pendingHit
-                val count = geo.openings.size + geo.devices.size
-                update(k.name, if (k.opening) (if (first == null) "Untere Ecke anvisieren und markieren." else "Jetzt die schräg gegenüberliegende obere Ecke markieren.") else if (k.ceiling) "Kreis auf den Anschluss an der Decke richten." else "Kreis auf die Mitte richten und markieren.", if (k.opening && first != null) "Obere Ecke" else if (k.opening) "Untere Ecke" else "Markieren", if (count == 0) "Ohne fertig" else "Fertig ($count)", ok)
-                if (ok) aim = Scene.Aim.OK
+                val count = geo.openings.size + geo.devices.size; val edit = if (k.id == "aendern" && wall != null) geo.aimed(wall) else null; aimed = edit
+                val sh = if (stdOn && k.id in STD_KINDS && wall != null) ScanGeometry.stdHeight(wall.y, std.filterKeys { it != "tuer" && it != "ecke" }) else null; val y = sh?.second?.coerceAtMost(geo.height) ?: wall?.y ?: 0f
+                val so = if (sh != null && wall != null) geo.stdOffset(wall.edge, wall.off, y, std.getValue("tuer") / 100, std.getValue("ecke") / 100) else null; val x = so ?: wall?.off ?: 0f; if (so != null) aim = Scene.Aim.SNAP
+                if (k.id == "aendern") update(edit?.let { NAMES[it.type] } ?: k.name, if (edit == null) "Kreis auf eine Tür oder ein Fenster richten." else "Kreis auf die richtige Kante setzen und „Kante hierher“ antippen.", "Kante hierher", "Fertig ($count)", edit != null, if (edit != null) "Löschen" else "Zurück")
+                else update(k.name, if (k.opening) (if (first == null) "Untere Ecke anvisieren und markieren." else "Jetzt die schräg gegenüberliegende obere Ecke markieren.") else if (k.ceiling) "Kreis auf den Anschluss an der Decke richten." else if (sh != null) "Kreis auf die Mitte richten. Höhe ${(sh.second * 100).toInt()} cm${if (so != null) ", Standardabstand" else ""}." else "Kreis auf die Mitte richten und markieren.", if (k.opening && first != null) "Obere Ecke" else if (k.opening) "Untere Ecke" else "Markieren", if (count == 0) "Ohne fertig" else "Fertig ($count)", ok)
+                if (ok && so == null) aim = Scene.Aim.OK
                 if (first != null && wall != null && wall.edge == first.edge) box(lines, first.edge, first.off, wall.off, first.y, wall.y, k.color, true, ScanOverlay.m(abs(first.off - wall.off)))
-                else if (wall != null && !k.opening) { val foot = geo.at(wall.edge, wall.off, 0f); lines += Scene.Line(foot, geo.at(wall.edge, wall.off, wall.y), k.color, 2.5f, ScanOverlay.m(wall.y), true) }
+                else if (edit != null && wall != null) { val n = geo.nearestSide(edit, wall); val a0 = edit.off - edit.w / 2; val a1 = edit.off + edit.w / 2; val t0 = edit.sill; val t1 = edit.sill + edit.h
+                    val (u, v) = when (n) { 0 -> geo.at(edit.edge, wall.off, t0) to geo.at(edit.edge, wall.off, t1); 1 -> geo.at(edit.edge, wall.off, t0) to geo.at(edit.edge, wall.off, t1); 2 -> geo.at(edit.edge, a0, wall.y) to geo.at(edit.edge, a1, wall.y); else -> geo.at(edit.edge, a0, wall.y) to geo.at(edit.edge, a1, wall.y) }
+                    lines += Scene.Line(u, v, ScanOverlay.SNAP, 4f, null, true) }
+                else if (wall != null && !k.opening && k.id != "aendern") { val foot = geo.at(wall.edge, x, 0f); val top = geo.at(wall.edge, x, y); lines += Scene.Line(foot, top, k.color, 2.5f, ScanOverlay.m(y), true); if (sh != null) dots += Scene.Dot(top, k.color, 5f) }
                 if (doMark) {
-                    if (k.opening && wall != null) geo.markOpening(k.id, wall)?.let(::say) else if (wall != null) geo.addDevice(Device(k.id, wall.edge, wall.off, wall.y, P2(0f, 0f))) else if (ceil != null) geo.addDevice(Device(k.id, null, 0f, 0f, ceil))
+                    if (k.id == "aendern") { if (edit != null && wall != null && !geo.moveSide(edit, wall)) say("So würde die Öffnung zu klein.") }
+                    else if (k.opening && wall != null) geo.markOpening(k.id, wall)?.let(::say) else if (wall != null) geo.addDevice(Device(k.id, wall.edge, x, y, P2(0f, 0f), sh?.first)) else if (ceil != null) geo.addDevice(Device(k.id, null, 0f, 0f, ceil))
                     lastUi = ""
                 }
             }
@@ -253,7 +297,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             for (i in 0 until if (shut) c.size else maxOf(0, c.size - 1)) lines += Scene.Line(c[i].up(), c[(i + 1) % c.size].up(), ORANGE, 4f, ScanOverlay.m(geo.len(i)))
             if (geo.height > 0) for (i in c.indices) { lines += Scene.Line(c[i].up(), c[i].up(geo.height), 0xCCFFFFFF.toInt(), 2f); lines += Scene.Line(c[i].up(geo.height), c[(i + 1) % c.size].up(geo.height), 0xCCFFFFFF.toInt(), 2f) }
             c.forEach { dots += Scene.Dot(it.up(), ORANGE, 7f) }
-            for (q in geo.openings) kinds.first { it.id == if (q.type == "tuer") "tuer" else "fenster" }.let { box(lines, q.edge, q.off - q.w / 2, q.off + q.w / 2, q.sill, q.sill + q.h, it.color, false, it.name) }
+            if (geo.step == ScanGeometry.Step.OBJECTS) for (q in geo.openings) box(lines, q.edge, q.off - q.w / 2, q.off + q.w / 2, q.sill, q.sill + q.h, color(q.type), false, "${NAMES[q.type]} ${size(q.w, q.h)}")
             for (d in geo.devices) kinds.first { it.id == d.type }.let { k -> dots += Scene.Dot(if (d.edge != null) geo.at(d.edge, d.off, d.y) else d.p.up(geo.height), k.color, 8f, k.name) }
         }
         overlay.scene = Scene(vp, lines, dots, aim); overlay.postInvalidate()
@@ -262,19 +306,28 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private fun box(out: MutableList<Scene.Line>, e: Int, x0: Float, x1: Float, y0: Float, y1: Float, col: Int, dash: Boolean, t: String) {
         val p = listOf(geo.at(e, x0, y0), geo.at(e, x1, y0), geo.at(e, x1, y1), geo.at(e, x0, y1)); for (i in 0..3) out += Scene.Line(p[i], p[(i + 1) % 4], col, 3.5f, if (i == 2) t else null, dash)
     }
+    private var aimed: Opening? = null
+    private fun removeAimed(): Boolean { val o = aimed ?: return false; aimed = null; if (geo.step != ScanGeometry.Step.OBJECTS || kind.id != "aendern") return false; geo.remove(o); return true }
+    private fun color(type: String) = kinds.first { it.id == if (type.startsWith("tuer") || type == "durchgang") "tuer" else "fenster" }.color
+    private fun size(w: Float, h: Float) = String.format(java.util.Locale.GERMANY, "%.0f × %.0f cm", w * 100, h * 100)
+    private fun filming() { geo.step = ScanGeometry.Step.WALLS; walls.start(geo.corners, geo.height) }
+    private fun takeOver() { val n = geo.step; walls.finish { f -> onGl { if (geo.step == n) { geo.take(f); geo.step = ScanGeometry.Step.OBJECTS; lastUi = "" } } } }
     private fun advance() {
         when (geo.step) {
-            ScanGeometry.Step.CORNERS -> geo.close()?.let(::say)
-            ScanGeometry.Step.HEIGHT -> { geo.height = 2.5f; geo.step = ScanGeometry.Step.OBJECTS }
+            ScanGeometry.Step.CORNERS -> geo.close()?.let(::say) ?: walls.warmUp()
+            ScanGeometry.Step.HEIGHT -> { geo.height = 2.5f; filming() }
+            ScanGeometry.Step.WALLS -> takeOver()
             ScanGeometry.Step.OBJECTS -> { val j = geo.toJson(); ui { setResult(RESULT_OK, Intent().putExtra("scan", j)); finish() } }
         }
         lastUi = ""
     }
-    private fun update(t: String, i: String, m: String, n: String?, on: Boolean) {
-        val st = geo.step; val key = "$st|$t|$i|$m|$n|$on"; if (key == lastUi) return
-        if (System.currentTimeMillis() < hold) { ui { mark.isEnabled = on; mark.alpha = if (on) 1f else .55f }; return }
-        lastUi = key; ui { show(st, t, i, m, n, on) }
+    private fun update(t: String, i: String, m: String, n: String?, on: Boolean, back: String = "Zurück") {
+        val st = geo.step; val key = "$st|$t|$i|$m|$n|$on|$back"; if (key == lastUi) return
+        if (System.currentTimeMillis() < hold && st == shown) { ui { mark.isEnabled = on; mark.alpha = if (on) 1f else .55f }; return }
+        lastUi = key; shown = st; ui { show(st, t, i, m, n, on, back) }
     }
 
-    private companion object { const val ORANGE = 0xFFC2521A.toInt(); const val INK = 0xFF1E2F38.toInt() }
+    private companion object { const val ORANGE = 0xFFC2521A.toInt(); const val INK = 0xFF1E2F38.toInt()
+        val STD_KINDS = setOf("steckdose", "aus", "lan", "tae", "sat")
+        val NAMES = mapOf("tuer" to "Tür", "tuer2" to "Doppeltür", "durchgang" to "Durchgang", "fenster" to "Fenster", "fenster2" to "Fenster", "balkon" to "Balkontür", "terrasse" to "Terrassentür") }
 }

@@ -119,6 +119,11 @@ export function addOpening(f, type, p) {
   f.openings.push(o);
   return o;
 }
+// Art wechseln: die Oberkante bleibt, wo sie ist; Türen reichen bis zum Boden, Fenster bekommen eine Brüstung
+export function setOpening(o, type) {
+  const top = o.sill + o.h, floor = OPEN[type].sill === 0; o.type = type;
+  if (floor) o.sill = 0; else if (o.sill < 20) o.sill = Math.min(OPEN[type].sill, Math.max(20, top - 40)); o.h = r1(top - o.sill);
+}
 // Gegenüberliegende Raumwand hinter einer Öffnung
 export function neighbor(f, o) {
   const r = byId(f.rooms, o.room); if (!r) return null;

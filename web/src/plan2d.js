@@ -79,14 +79,14 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     const e = edge(r.pts, q.edge), c = onEdge(e, q.off), nb = neighbor(f, q), D = nb ? nb.gap : OUTER;
     const deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI, w = q.w, T = OPEN[q.type], on = sel === q.id, col = on ? '#E2661F' : INK;
     let g = `<rect x="${-w / 2}" y="${-D - 0.6}" width="${w}" height="${D + 1.2}" fill="${PAPER}" stroke="none"/>`;
-    if (T.kind === 'window') g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="${on ? '#FCE6D8' : '#D6E9F2'}"/><path d="M${-w / 2} ${-D / 2}H${w / 2}${q.type !== 'fenster' ? `M0 ${-D}V0` : ''}"/>`;
+    // Türblatt mit Schwenkbogen; Balkontüren öffnen nach innen
+    const y0 = q.side && T.kind === 'door' ? -D : 0, k = y0 ? -1 : 1;
+    const leaf = (hx, dir, L) => `<path d="M${hx} ${y0}V${y0 + k * L}" stroke-width="2.4"/><path d="M${hx} ${y0 + k * L}A${L} ${L} 0 0 ${(dir > 0) === (k > 0) ? 0 : 1} ${hx + dir * L} ${y0}" stroke-width="1" opacity=".65"/>`;
+    const swing = () => (q.hinge ? leaf(w / 2, -1, w) : leaf(-w / 2, 1, w));
+    if (T.kind === 'window') g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="${on ? '#FCE6D8' : '#D6E9F2'}"/><path d="M${-w / 2} ${-D / 2}H${w / 2}${q.type === 'fenster2' || q.type === 'terrasse' ? `M0 ${-D}V0` : ''}"/>${q.type === 'balkon' ? swing() : ''}`;
     else if (q.type === 'schiebe') g += `<path d="M${-w / 2} ${-D / 2}H${w / 2}" stroke-dasharray="4 3"/><rect x="${q.hinge ? -w / 2 : 0}" y="${2}" width="${w / 2}" height="5" fill="${PAPER}"/>`;
     else if (q.type === 'durchgang') g += `<path d="M${-w / 2} 0H${w / 2}M${-w / 2} ${-D}H${w / 2}" stroke-dasharray="5 4"/>`;
-    else {
-      const y0 = q.side ? -D : 0, k = q.side ? -1 : 1;
-      const leaf = (hx, dir, L) => `<path d="M${hx} ${y0}V${y0 + k * L}" stroke-width="2.4"/><path d="M${hx} ${y0 + k * L}A${L} ${L} 0 0 ${(dir > 0) === (k > 0) ? 0 : 1} ${hx + dir * L} ${y0}" stroke-width="1" opacity=".65"/>`;
-      g += q.type === 'tuer2' ? leaf(-w / 2, 1, w / 2) + leaf(w / 2, -1, w / 2) : q.hinge ? leaf(w / 2, -1, w) : leaf(-w / 2, 1, w);
-    }
+    else g += q.type === 'tuer2' ? leaf(-w / 2, 1, w / 2) + leaf(w / 2, -1, w / 2) : swing();
     if (on) g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="#E2661F" opacity=".35" stroke="none"/>`;
     o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})" fill="none" stroke="${col}" stroke-width="1.4">${g}</g>`);
   }

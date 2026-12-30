@@ -87,3 +87,8 @@ test('Neue Standardhöhe zieht gesetzte Bauteile nach, eigene Maße bleiben', ()
   const q = M.parseProject(JSON.stringify(p)); assert.equal(q.std.schalter, 85); assert.equal(q.floors[0].devices[0].hz, 'schalter');
   const alt = structuredClone(p); delete alt.std; delete a.hz; alt.floors[0].devices[0].z = 105; delete alt.floors[0].devices[0].hz; const v = M.parseProject(JSON.stringify(alt)); assert.deepEqual(v.std, M.STD); assert.equal(v.floors[0].devices[0].hz, 'schalter');
 });
+test('Scan: erkannte Balkontür und Standardhöhe kommen an, Art lässt sich ändern', () => {
+  const f = F(); M.importScan(f, { pts: [[0, 0], [400, 0], [400, 300], [0, 300]], height: 250, openings: [{ edge: 0, type: 'balkon', off: 100, w: 88.4, h: 212, sill: 0 }, { edge: 0, type: 'fenster2', off: 220, w: 140, h: 120, sill: 92 }, { edge: 1, type: 'quatsch', off: 9, w: 9, h: 9, sill: 9 }], devices: [{ edge: 1, type: 'aus', off: 60, z: 105, hz: 'schalter' }, { edge: 1, type: 'steckdose', off: 90, z: 41 }] }, 'Scan');
+  assert.deepEqual(f.openings.map(o => [o.type, o.w, o.sill]), [['balkon', 88, 0], ['fenster2', 140, 92]]); assert.equal(f.devices[0].hz, 'schalter'); assert.equal(f.devices[1].z, 41); assert.ok(!('hz' in f.devices[1]));
+  const o = f.openings[0]; M.setOpening(o, 'fenster'); assert.deepEqual([o.sill, o.h], [90, 122]); M.setOpening(o, 'tuer'); assert.deepEqual([o.sill, o.h], [0, 212]);
+});

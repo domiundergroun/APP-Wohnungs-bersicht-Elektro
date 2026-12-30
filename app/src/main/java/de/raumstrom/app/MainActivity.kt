@@ -62,7 +62,12 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = assets.shouldInterceptRequest(r.url)
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.host != "appassets.androidplatform.net"
             override fun onPageFinished(v: WebView, url: String) { ready = true; incoming?.let { js("RS.openText(${JSONObject.quote(it)})") }; incoming = null }
-            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { recreate(); return true }
+            // Stürzt die WebView ab, einmal neu laden; passiert es sofort wieder, sauber beenden statt endlos neu zu starten
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+                val now = android.os.SystemClock.elapsedRealtime(); val again = now - lastCrash < 60_000 && lastCrash > 0; lastCrash = now; ready = false
+                if (again) { android.widget.Toast.makeText(this@MainActivity, "Bitte „Android System WebView“ im Play Store aktualisieren.", android.widget.Toast.LENGTH_LONG).show(); finish() } else recreate()
+                return true
+            }
         }
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
         if (state == null) handle(intent)
@@ -77,7 +82,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     override fun onPause() { if (ready) js("RS.flush()"); super.onPause() }
-    override fun onDestroy() { web.destroy(); super.onDestroy() }
+    override fun onDestroy() { (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy(); printView?.destroy(); super.onDestroy() }
 
     private fun handle(i: Intent?) {
         val uri = when (i?.action) {
@@ -132,8 +137,10 @@ class MainActivity : Activity() {
             startActivity(Intent.createChooser(send, name))
         }
         @JavascriptInterface fun print(title: String, html: String) = runOnUiThread {
+            printView?.destroy()
             printView = WebView(this@MainActivity).apply {
                 webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail) = true
                     override fun onPageFinished(v: WebView, url: String) {
                         val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
                         runCatching { getSystemService(PrintManager::class.java).print(title, v.createPrintDocumentAdapter(title), attrs) }.onFailure { toast("Drucken wird auf diesem Gerät nicht unterstützt.") }
@@ -144,5 +151,5 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3 }
+    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3; var lastCrash = 0L }
 }

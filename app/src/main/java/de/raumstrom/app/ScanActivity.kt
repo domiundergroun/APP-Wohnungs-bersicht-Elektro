@@ -112,7 +112,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(info) }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("✕", 0, Color.WHITE) { finish() }.apply { contentDescription = "Scan abbrechen" }, LinearLayout.LayoutParams(px(48), px(48)))
         }
-        ui.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(px(12), px(8), px(12), 0) })
+        ui.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { setMargins(px(12), px(8), px(12), 0) })
 
         palette = LinearLayout(this).apply { setPadding(px(12), 0, px(12), 0) }
         stdButton = button("Standardmaße", 0xE617424D.toInt(), Color.WHITE) { stdOn = !stdOn; stdButton.text = if (stdOn) "Standardmaße" else "Gemessene Maße"; onGl { lastUi = "" } }.apply { textSize = 15f; setPadding(px(14), 0, px(14), 0) }
@@ -124,8 +124,10 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         next = button("Weiter", 0xE617424D.toInt(), Color.WHITE) { onGl { advance() } }
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
             addView(undo, LinearLayout.LayoutParams(0, px(52), 1f)); addView(mark, LinearLayout.LayoutParams(0, px(64), 1.7f).apply { marginStart = px(8); marginEnd = px(8) }); addView(next, LinearLayout.LayoutParams(0, px(52), 1f)) }
-        ui.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(paletteBox); addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(12), px(12), px(14)) }) }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        ui.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(paletteBox); addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(12), px(12), px(14)); gravity = Gravity.CENTER_HORIZONTAL }) }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         ViewCompat.setOnApplyWindowInsetsListener(ui) { v, i -> val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()); v.setPadding(b.left, b.top, b.right, b.bottom); i }
+        // Aufgeklappt oder auf dem Tablet: Bedienfelder mittig und in Handybreite, damit beide Daumen sie erreichen
+        root.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = if (r - l > px(640)) px(560) else -1; for (v in listOf(head, row)) if (v.layoutParams.width != w) v.post { v.layoutParams = v.layoutParams.also { it.width = w } } }
         setContentView(root); paintPalette(); show(ScanGeometry.Step.CORNERS, "Boden suchen", "Handy schräg nach unten halten und langsam bewegen.", "Ecke setzen", null, false)
     }
 
@@ -187,14 +189,16 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     // ---- GL-Thread ----
     override fun onSurfaceCreated(g: GL10?, c: EGLConfig?) { GLES20.glClearColor(0f, 0f, 0f, 1f); bg.create(); texSet = false }
     override fun onSurfaceChanged(g: GL10?, w: Int, h: Int) { GLES20.glViewport(0, 0, w, h); viewport = intArrayOf(w, h); geometryDirty = true }
-    private var geometryDirty = true
+    @Volatile private var geometryDirty = true
+    private var rotation = -1
 
     override fun onDrawFrame(g: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val s = session ?: return
         try {
             if (!texSet) { s.setCameraTextureName(bg.texture); texSet = true }
-            if (geometryDirty) { @Suppress("DEPRECATION") s.setDisplayGeometry(windowManager.defaultDisplay.rotation, viewport[0], viewport[1]); geometryDirty = false }
+            @Suppress("DEPRECATION") val rot = windowManager.defaultDisplay.rotation // auf großen Displays (Fold, Tablet) darf Android trotz Hochformat-Wunsch drehen
+            if (geometryDirty || rot != rotation) { s.setDisplayGeometry(rot, viewport[0], viewport[1]); geometryDirty = false; rotation = rot }
             val frame = s.update(); bg.draw(frame); step(s, frame, frame.camera)
         } catch (_: CameraNotAvailableException) { ui { stop("Die Kamera wurde unterbrochen. Bitte den Scan neu starten.") } }
         catch (_: com.google.ar.core.exceptions.SessionPausedException) { /* Wechsel in den Hintergrund */ }

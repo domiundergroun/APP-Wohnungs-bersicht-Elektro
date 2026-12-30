@@ -1,0 +1,157 @@
+// Abgleich zwischen App und Server. Diese Datei benutzen beide Seiten, damit sie dieselben Regeln haben.
+// Ein Projekt wird in einzelne Objekte zerlegt: { id, k: Art, f: Etagen-ID, d: Felder }.
+// Felder, die nur zusammen Sinn ergeben (z. B. Raum + Wand + Abstand), bilden eine Gruppe und werden immer gemeinsam übertragen.
+import { CATS, DEV, OPEN, LINES } from './catalog.js';
+
+export const API = 1;
+export const AREAS = { raeume: 'Räume und Wände', oeffnungen: 'Türen und Fenster', strom: CATS.strom.name, licht: CATS.licht.name, daten: CATS.daten.name, wasser: CATS.wasser.name, heizung: CATS.heizung.name, geraet: CATS.geraet.name };
+export const LEVELS = ['ausgeblendet', 'ansehen', 'bearbeiten']; // 0, 1, 2
+export const fullPerms = (lv = 2) => Object.fromEntries(Object.keys(AREAS).map(a => [a, lv]));
+
+const COLL = { room: 'rooms', opening: 'openings', device: 'devices', line: 'lines' };
+export const KINDS = ['meta', 'floor', 'room', 'opening', 'device', 'line'];
+const GROUPS = {
+  meta: { name: ['name'], std: ['std'], created: ['created'] },
+  floor: { name: ['name'] },
+  room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
+  opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'] },
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'] },
+  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'] }
+};
+export const groupsOf = k => GROUPS[k];
+const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' } };
+
+// ---- Rechte ------------------------------------------------------------------
+// Bereich eines Objekts; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
+export function areaOf(k, d, group) {
+  if (k === 'opening') return 'oeffnungen';
+  if (k === 'device') return Object.hasOwn(DEV, d?.type) ? DEV[d.type].cat : null;
+  if (k === 'line') return Object.hasOwn(LINES, d?.type) ? LINES[d.type].cat : null;
+  return k === 'meta' && group === 'std' ? 'strom' : 'raeume';
+}
+export const level = (perms, area) => (area ? perms[area] ?? 0 : Math.min(...Object.keys(AREAS).map(a => perms[a] ?? 0)));
+export const canSee = (perms, k, d) => k === 'meta' || k === 'floor' || k === 'room' || level(perms, areaOf(k, d)) >= 1;
+export const canEdit = (perms, k, d, group) => level(perms, areaOf(k, d, group)) >= 2;
+
+// ---- Zerlegen und Zusammensetzen ------------------------------------------------
+const empty = v => v === undefined || v === null || v === '';
+const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).filter(k => !empty(v[k])).sort().map(k => [k, canon(v[k])])) : v;
+export const pick = (d, fields) => Object.fromEntries(fields.filter(f => !empty(d[f])).map(f => [f, d[f]]));
+export const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+const fieldsOf = k => Object.values(GROUPS[k]).flat();
+
+export function toFlat(p) {
+  const out = new Map(), put = (id, k, f, o) => out.set(id, { id, k, f, d: structuredClone(pick(o, fieldsOf(k))) });
+  put('meta', 'meta', null, p);
+  for (const f of p.floors) { put(f.id, 'floor', null, f); for (const k in COLL) for (const o of f[COLL[k]]) put(o.id, k, f.id, o); }
+  return out;
+}
+export function fromFlat(flat, base) { // base: liefert Kopfdaten wie format, v und id
+  const p = { ...base, floors: [] }, fl = new Map();
+  const m = flat.get('meta')?.d ?? {}; for (const k of fieldsOf('meta')) if (!empty(m[k])) p[k] = structuredClone(m[k]);
+  for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [] }; fl.set(o.id, f); p.floors.push(f); }
+  const rooms = new Set(); for (const o of flat.values()) if (o.k === 'room' && fl.has(o.f)) rooms.add(o.id);
+  for (const o of flat.values()) if (COLL[o.k] && fl.has(o.f)) {
+    if (o.k === 'opening' && !rooms.has(o.d.room)) continue;
+    const q = { id: o.id, ...DEFAULTS[o.k], ...structuredClone(o.d) }; if (o.k === 'device') q.room ??= null;
+    fl.get(o.f)[COLL[o.k]].push(q);
+  }
+  return p;
+}
+
+// Änderungen von a nach b. neu = Objekt anlegen, g = geänderte Gruppen, set = alle Felder dieser Gruppen (fehlt eines, ist es leer)
+export function diff(a, b) {
+  const ops = [];
+  for (const o of b.values()) {
+    const old = a.get(o.id), G = GROUPS[o.k];
+    const g = Object.keys(G).filter(n => !same(pick(o.d, G[n]), pick(old?.d ?? {}, G[n])));
+    if (old ? g.length : true) ops.push({ id: o.id, k: o.k, f: o.f, ...(old ? {} : { neu: 1 }), g, set: pick(o.d, g.flatMap(n => G[n])) });
+  }
+  for (const o of a.values()) if (!b.has(o.id) && o.k !== 'meta') ops.push({ id: o.id, k: o.k, f: o.f, del: 1 });
+  return ops;
+}
+export function setGroups(d, k, g, set) { const n = { ...d }; for (const x of g) for (const f of GROUPS[k][x] ?? []) { if (empty(set[f])) delete n[f]; else n[f] = set[f]; } return n; }
+
+// ---- App-Seite ------------------------------------------------------------------
+// state gehört zur Offline-Kopie und wird zusammen mit dem Projekt gespeichert (reines JSON).
+export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), shadow: [], seen: {} });
+// Bauarten, die diese App-Version noch nicht kennt, bleiben unsichtbar und werden nicht angetastet
+const known = o => o.k === 'device' ? Object.hasOwn(DEV, o.d.type) : o.k === 'line' ? Object.hasOwn(LINES, o.d.type) : o.k === 'opening' ? Object.hasOwn(OPEN, o.d.type) : true;
+const shadowMap = (s, all) => new Map(s.shadow.filter(o => all || known(o)).map(o => [o.id, o]));
+
+// Nach jeder Bearbeitung (beim Speichern) aufrufen: merkt sich, wann welches Objekt zuletzt geändert wurde.
+// Rückgabe: Anzahl noch nicht übertragener Änderungen.
+export function stamp(state, project, now = Date.now()) {
+  const ops = diff(shadowMap(state), toFlat(project)), seen = {};
+  for (const o of ops) { const j = JSON.stringify([o.g, o.set, o.del]), old = state.seen[o.id]; seen[o.id] = old?.j === j ? old : { j, at: now }; }
+  state.seen = seen;
+  return ops.length;
+}
+// Baut den Inhalt für POST /sync. Das Ergebnis samt `sent` bis zur Antwort aufheben.
+export function prepare(state, project, now = Date.now()) {
+  stamp(state, project, now);
+  const sent = toFlat(project), ops = diff(shadowMap(state), sent);
+  for (const o of ops) o.at = state.seen[o.id].at;
+  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, now, ops } };
+}
+// Übernimmt die Antwort. project ist der Stand JETZT (darf sich seit prepare geändert haben), Rückgabe ist der neue Stand.
+export function finish(state, sent, project, res) {
+  const shadow = res.full ? new Map() : shadowMap(state, true);
+  for (const c of res.changes) { if (c.x) shadow.delete(c.id); else shadow.set(c.id, { id: c.id, k: c.k, f: c.f, d: c.d }); }
+  const cur = toFlat(project), next = new Map(), late = diff(sent, cur);
+  for (const id of [...cur.keys(), ...shadow.keys()]) if (shadow.has(id) && known(shadow.get(id))) next.set(id, structuredClone(shadow.get(id)));
+  for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
+    if (o.del) { next.delete(o.id); continue; }
+    const t = next.get(o.id);
+    if (t) t.d = setGroups(t.d, t.k, o.g, o.set); else if (o.neu) next.set(o.id, structuredClone(cur.get(o.id)));
+  }
+  Object.assign(state, { epoch: res.epoch, since: res.rev, pv: res.pv, perms: res.perms, shadow: [...shadow.values()] });
+  const { floors, ...head } = project, p = fromFlat(next, head);
+  stamp(state, p);
+  return p;
+}
+
+// ---- Prüfen (Server) ----------------------------------------------------------
+export const ID = /^[\w-]{1,40}$/;
+const num = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6;
+const str = (v, n = 500) => typeof v === 'string' && v.length <= n;
+const pt = q => q && num(q.x) && num(q.y);
+const int = v => Number.isInteger(v) && v >= 0 && v < 1000;
+const pos = v => num(v) && v > 0;
+const CHECK = {
+  meta: { name: v => str(v, 200), created: num, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
+  floor: { name: v => str(v, 200) },
+  room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: v => /^#[0-9a-f]{6}$/i.test(v) },
+  opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num },
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str },
+  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str }
+};
+const NEED = { meta: ['name'], floor: [], room: ['pts', 'height'], opening: ['type', 'room', 'edge', 'off', 'w', 'h', 'sill'], device: ['type'], line: ['type', 'pts'] };
+export function clean(k, d) { // nur bekannte Felder mit gültigen Werten; null = unbrauchbar
+  const o = {};
+  for (const f of fieldsOf(k)) if (!empty(d[f])) { if (!CHECK[k][f](d[f])) return null; o[f] = d[f]; }
+  if (NEED[k].some(f => empty(o[f]))) return null;
+  if (k === 'device' && !(o.edge != null ? o.room && num(o.off) : num(o.x) && num(o.y))) return null;
+  if (o.pts) o.pts = o.pts.map(q => ({ x: q.x, y: q.y, ...(q.dev ? { dev: q.dev } : {}) }));
+  if (o.std) o.std = Object.fromEntries(['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].map(s => [s, o.std[s]]));
+  return o;
+}
+
+// ---- Geometrie, die der Server zum Nachführen braucht ------------------------------
+const r1 = v => Math.round(v * 10) / 10;
+export const wallLen = (pts, i) => { const a = pts[i % pts.length], b = pts[(i + 1) % pts.length]; return Math.hypot(b.x - a.x, b.y - a.y); };
+export function devicePoint(d, room) {
+  if (d.edge == null || !room) return pt(d) ? { x: r1(d.x), y: r1(d.y) } : null;
+  const P = room.pts, a = P[d.edge % P.length], b = P[(d.edge + 1) % P.length], len = Math.hypot(b.x - a.x, b.y - a.y) || 1e-6, t = Math.max(0, Math.min(len, d.off)) / len;
+  return { x: r1(a.x + (b.x - a.x) * t), y: r1(a.y + (b.y - a.y) * t) };
+}
+export function inside(p, P) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].y > p.y !== P[j].y > p.y && p.x < ((P[j].x - P[i].x) * (p.y - P[i].y)) / (P[j].y - P[i].y) + P[i].x) c = !c; return c; }
+// Wurde der Raum nur verschoben oder gedreht? Dann { c, s, x, y }: p' = Drehung·p + Verschiebung, sonst null
+export function rigid(A, B) {
+  if (A.length !== B.length) return null;
+  const u = { x: A[1].x - A[0].x, y: A[1].y - A[0].y }, v = { x: B[1].x - B[0].x, y: B[1].y - B[0].y }, n = Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y); if (n < 1) return null;
+  const c = (u.x * v.x + u.y * v.y) / n, s = (u.x * v.y - u.y * v.x) / n, m = { c, s, x: B[0].x - c * A[0].x + s * A[0].y, y: B[0].y - s * A[0].x - c * A[0].y };
+  return A.every((p, i) => { const q = moved(p, m); return Math.hypot(q.x - B[i].x, q.y - B[i].y) < 0.6; }) ? m : null;
+}
+export const moved = (p, m) => ({ ...p, x: r1(m.c * p.x - m.s * p.y + m.x), y: r1(m.s * p.x + m.c * p.y + m.y) });
+export const turned = m => Math.round((Math.atan2(m.s, m.c) * 180) / Math.PI);

@@ -1,0 +1,1 @@
+if (!(Object.hasOwn && self.structuredClone && [].at && [].findLast)) document.getElementById('app').innerHTML = '<p style="padding:24px;font:18px/1.5 sans-serif">Bitte im Play Store „Android System WebView“ und „Chrome“ aktualisieren und Raumader danach neu öffnen.</p>';

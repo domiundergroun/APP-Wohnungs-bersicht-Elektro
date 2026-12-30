@@ -33,11 +33,13 @@ class MainActivity : Activity() {
     private var pending: ByteArray? = null
     private var ready = false
     private var incoming: String? = null
+    private val account by lazy { File(noBackupFilesDir, "account.json") }
+    private val updater = Updater(this) { m -> runOnUiThread { if (ready) js("RS.onUpdate($m)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        store = ProjectStore(File(filesDir, "projects"))
+        store = ProjectStore(File(filesDir, "projects")); updater.clean()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = true }
         val root = FrameLayout(this)
@@ -113,6 +115,7 @@ class MainActivity : Activity() {
             SAVE -> { val b = pending; pending = null
                 if (result == RESULT_OK && uri != null && b != null) toast(if (runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(b) } }.isSuccess) "Gespeichert" else "Speichern fehlgeschlagen") }
             IMPORT -> if (result == RESULT_OK && uri != null) read(uri)?.let { js("RS.onImport(${JSONObject.quote(it)})") }
+            Updater.ALLOW -> updater.install(asked = true)
             SCAN -> if (result == RESULT_OK) data?.getStringExtra("scan")?.let { js("RS.onScan(${JSONObject.quote(it)})") }
         }
     }
@@ -123,6 +126,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun save(id: String, json: String) = store.save(id, json)
         @JavascriptInterface fun remove(id: String) = store.remove(id)
         @JavascriptInterface fun scan(std: String) = runOnUiThread { launch(Intent(this@MainActivity, ScanActivity::class.java).putExtra("std", std), SCAN) }
+        /** Serveradresse und Anmeldung: liegt außerhalb der Android-Sicherung, damit der Zugang nicht in eine Cloud wandert. */
+        @JavascriptInterface fun loadAccount(): String = runCatching { account.readText() }.getOrDefault("")
+        @JavascriptInterface fun saveAccount(json: String) { runCatching { if (json.isEmpty()) account.delete() else { val t = File(noBackupFilesDir, "account.tmp"); t.writeText(json); t.renameTo(account) } } }
+        @JavascriptInterface fun device(): String = "${Build.MANUFACTURER} ${Build.MODEL}".take(60)
+        @JavascriptInterface fun browse(url: String) = runOnUiThread { if (url.startsWith("https://")) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) } catch (_: ActivityNotFoundException) { toast("Es ist kein Browser installiert.") } }
+        @JavascriptInterface fun update(url: String, sha256: String) = updater.start(url, sha256)
         @JavascriptInterface fun importFile() = runOnUiThread { launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT) }
         @JavascriptInterface fun saveAs(name: String, mime: String, b64: String) = runOnUiThread {
             pending = Base64.decode(b64, Base64.DEFAULT)

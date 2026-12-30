@@ -23,6 +23,12 @@ export function printHtml(title, html) {
 }
 export function pickFile(cb) {
   if (N) { globalThis.RS.onImport = cb; return N.importFile(); }
-  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.raumstrom'; i.onchange = async () => i.files[0] && cb(await i.files[0].text()); i.click();
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.raumader,.raumstrom'; i.onchange = async () => i.files[0] && cb(await i.files[0].text()); i.click();
 }
+// Anmeldung am Server: in der App außerhalb der Android-Sicherung, im Browser im lokalen Speicher
+export function loadAccount() { try { return JSON.parse((N ? N.loadAccount() : localStorage['raumader.konto']) || 'null'); } catch { return null; } }
+export function saveAccount(a) { const t = a ? JSON.stringify(a) : ''; if (N) return N.saveAccount(t); try { localStorage['raumader.konto'] = t; } catch { /* egal */ } }
+export const device = () => (N ? N.device() : 'Browser');
+export function browse(url) { if (N) N.browse(url); else window.open(url, '_blank', 'noopener'); }
+export function update(u, cb) { if (!N?.update) return false; globalThis.RS.onUpdate = cb; N.update(u.url, u.sha256); return true; }
 export function scan(std, cb) { if (!N) return false; globalThis.RS.onScan = cb; N.scan(JSON.stringify(std)); return true; }

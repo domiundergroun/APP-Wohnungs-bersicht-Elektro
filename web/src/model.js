@@ -229,7 +229,7 @@ export function duplicateRoom(f, r) {
 export const lineZ = (f, l) => l.z ?? (LINES[l.type].top != null ? floorHeight(f) - LINES[l.type].top : LINES[l.type].z);
 export const linePts = (f, l) => l.pts.map(p => {
   const d = p.dev && byId(f.devices, p.dev);
-  return d ? { ...devPos(f, d), dev: d } : p;
+  return d ? { ...devPos(f, d), dev: d } : { x: p.x, y: p.y }; // Anschluss fehlt oder ist für diesen Nutzer ausgeblendet
 });
 export function linePath3(f, l) { // {x,y,z} inklusive der senkrechten Stücke an den Anschlüssen
   const z = lineZ(f, l), pts = linePts(f, l), out = [];
@@ -309,10 +309,32 @@ export function importScan(f, scan, name) {
   return room;
 }
 
+// ---- Online-Projekte ---------------------------------------------------------
+// Objekte, die diese App nicht zeichnen kann (Wand gibt es nicht mehr, unbekannte Bauart), werden beiseitegelegt statt gelöscht,
+// sonst hielte der Abgleich sie für gelöscht und nähme sie allen anderen weg.
+export function takeHidden(p) {
+  const out = [], num = v => Number.isFinite(v);
+  for (const f of p.floors) {
+    const cut = (k, ok) => { f[k] = f[k].filter(o => ok(o) || (out.push({ k, f: f.id, o }), false)); };
+    cut('rooms', r => Array.isArray(r.pts) && r.pts.length > 2 && r.pts.every(q => num(q.x) && num(q.y)) && num(r.height));
+    const wall = o => { const r = byId(f.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
+    cut('openings', o => Object.hasOwn(OPEN, o.type) && wall(o) && num(o.w) && num(o.h) && num(o.sill));
+    cut('devices', d => Object.hasOwn(DEV, d.type) && (d.edge != null ? wall(d) : num(d.x) && num(d.y)));
+    cut('lines', l => Object.hasOwn(LINES, l.type) && l.pts.length > 1);
+    for (const r of f.rooms) { r.color ??= '#F6F3EC'; r.floor ??= 'parkett'; } for (const d of f.devices) d.z ??= DEV[d.type].z;
+  }
+  if (!p.floors.length) p.floors.push({ ...newFloor('Erdgeschoss'), id: 'eg-' + p.id.slice(0, 30) });
+  p.std = { ...STD, ...p.std }; return out;
+}
+export function withHidden(p, hidden) {
+  if (!hidden?.length) return p; const q = { ...p, floors: p.floors.map(f => ({ ...f })) };
+  for (const h of hidden) { const f = byId(q.floors, h.f); if (f && !byId(f[h.k], h.o.id)) f[h.k] = [...f[h.k], h.o]; } return q;
+}
+
 // ---- Prüfen / Import --------------------------------------------------------
 export function parseProject(text) {
   let p; try { p = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Projektdatei.'); }
-  if (p?.format !== FORMAT || !Array.isArray(p.floors)) throw new Error('Das ist keine RaumStrom-Projektdatei.');
+  if (p?.format !== FORMAT || !Array.isArray(p.floors)) throw new Error('Das ist keine Raumader-Projektdatei.');
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
   const num = v => Number.isFinite(v), str = v => (typeof v === 'string' ? v.slice(0, 500) : '');
   const ID = /^[\w-]{1,40}$/;

@@ -7,23 +7,39 @@ import { View3D } from './view3d.js';
 import { report, csv, planPng, fileName } from './export.js';
 import { demoProject } from './demo.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
+import * as U from './update.js';
+import { setupOnline } from './online.js';
+import { WRAP } from './cloud.js';
 import I from './icons.js';
 
 globalThis.RS = {};
-const app = { projects: new Map(), project: null, fi: 0, sel: null, tool: null, layers: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
+const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
 const root = $('#app');
 const ic = n => `<i class="ic">${I[n]}</i>`;
 
+// ---------- Bildschirmform ----------
+// slim: Außendisplay eines Fold; wide: aufgeklappt oder Tablet; side: Breitformat mit Leiste links und Feld rechts; low: Handy quer.
+// Die Bildschirmtastatur verkleinert nur die Höhe und darf das Layout beim Tippen nicht umwerfen.
+let lw = 0;
+function shape() {
+  const w = innerWidth, h = innerHeight; if (w === lw && /^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) return; lw = w;
+  const c = document.documentElement.classList, side = w >= 600 && w > h; for (const [k, on] of [['slim', w < 380], ['wide', w >= 600], ['side', side], ['low', side && h < 480]]) c.toggle(k, on);
+}
+shape(); addEventListener('resize', shape);
+
 // ---------- Speichern ----------
 let st;
-const persist = () => { clearTimeout(st); st = 0; const p = app.project; if (!p) return; if (Br.save(p.id, JSON.stringify(p)) === false) toast('Speichern nicht möglich. Bitte exportieren, damit nichts verloren geht.'); };
+const persist = () => { clearTimeout(st); st = 0; const p = app.project; if (!p) return; if ((app.rec ? app.saveOnline() : Br.save(p.id, JSON.stringify(p))) === false) toast('Speichern nicht möglich. Bitte exportieren, damit nichts verloren geht.'); };
 const changed = () => { app.project.updated = Date.now(); clearTimeout(st); st = setTimeout(persist, 400); };
 addEventListener('visibilitychange', () => document.hidden && st && persist());
-const state = () => JSON.stringify([app.project.floors, M.stdOf(app.project)]);
+const state = () => ({ s: JSON.stringify([app.project.floors, M.stdOf(app.project)]), n: app.log.length });
 function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
 function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
 function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); }
-function travel(a, b) { if (!app[a].length) return; app[b].push(state()); [app.project.floors, app.project.std] = JSON.parse(app[a].pop()); app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
+function redraw() { // Stand hat sich durch andere geändert
+  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar();
+}
+function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const q = app[a].pop(), [floors, std] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std }, q.n); app.project.floors = r.floors; app.project.std = r.std; app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
 // ---------- Hinweise und Dialoge ----------
 let tt; const toast = app.toast = s => { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
@@ -39,27 +55,55 @@ function dialog(title, body, ok, okText = 'Fertig', danger) {
 const closeDialog = () => $('#dlg')?.remove();
 const field = (n, l, v, unit = '', extra = '') => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" value="${esc(v)}" autocomplete="off" ${unit ? 'inputmode="decimal"' : ''} ${extra}>${unit ? `<b>${unit}</b>` : ''}</span></label>`;
 
+const online = setupOnline(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
+  putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id) });
+
 // ---------- Startseite ----------
+const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
+const card = (id, p, name, sub) => { const f = p?.floors.find(f => f.rooms.length), n = p ? p.floors.reduce((s, f) => s + f.rooms.length, 0) : 0, A = p ? p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0) : 0; return `<article><button class="open" data-open="${esc(id)}"><div class="th">${f ? floorSvg(f, { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic(p ? 'plan' : 'cloud')}</div><b>${esc(name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : p ? 'Noch leer' : 'Antippen zum Laden'}<br>${sub}</small></button><button class="ib more" data-more="${esc(id)}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; };
+function lists() {
+  const ps = [...app.projects.values()].sort((a, b) => b.updated - a.updated), oc = online.cards(), t = online.title();
+  return `${t}${oc.length ? `<div class="cards">${oc.map(c => card(c.id, c.project, c.name, `<span class="on${c.warn ? ' w' : ''}">${ic(c.icon)}${esc(c.info)}</span>`)).join('')}</div>` : online.empty()}
+  ${ps.length ? `<h2>${t ? 'Nur auf diesem Handy' : 'Deine Projekte'}</h2><div class="cards">${ps.map(p => card(p.id, p, p.name, `Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}`)).join('')}</div>` : oc.length || t ? '' : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}`;
+}
+function refreshHome() { const l = $('#lists'); if (l && !app.project) l.innerHTML = lists(); }
 function home() {
-  if (st) persist(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
-  const ps = [...app.projects.values()].sort((a, b) => b.updated - a.updated);
+  if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
   root.className = 'home';
-  root.innerHTML = `<header class="hero"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H29M7 41H18" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M25 13L16 27H24L21 37L32 22H24Z" fill="#FF8A45"/></svg><div><h1>RaumStrom</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div></header>
-  <main><div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
-  ${ps.length ? `<h2>Deine Projekte</h2><div class="cards">${ps.map(p => { const f = p.floors.find(f => f.rooms.length), n = p.floors.reduce((s, f) => s + f.rooms.length, 0), A = p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0); return `<article><button class="open" data-open="${p.id}"><div class="th">${f ? floorSvg(f, { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic('plan')}</div><b>${esc(p.name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : 'Noch leer'}<br>Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}</small></button><button class="ib more" data-more="${p.id}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; }).join('')}</div>` : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}
-  <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button><button class="btn ghost lic" data-a="lic">Version 1.1 · Lizenzen</button></main><div id="toast" role="status"></div>`;
+  root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
+  <main>${updBanner()}<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
+  <div id="lists">${lists()}</div>
+  <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button>${online.foot()}</main><div id="toast" role="status"></div>`;
   root.onclick = e => {
     const b = e.target.closest('button'); if (!b) return; const { a, open: o, more } = b.dataset;
-    if (o) open(app.projects.get(o)); if (more) projectMenu(app.projects.get(more));
+    if (o) online.has(o) ? online.open(o) : open(app.projects.get(o)); if (more) online.has(more) ? online.menu(more) : projectMenu(app.projects.get(more));
     if (a === 'imp') importProject(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
-    if (a === 'lic') { const show = () => dialog('Lizenzen', `<pre class="lt">${esc(globalThis.LIZENZEN || '')}</pre>`), x = document.createElement('script'); if (globalThis.LIZENZEN) show(); else { x.src = 'lizenzen.js'; x.onload = show; document.head.append(x); } }
+    if (a === 'set') settingsDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'upd') installUpdate(U.known());
     if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>', f => { const p = M.newProject(f.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); roomDialog(); }, 'Anlegen').name.focus();
   };
 }
+// ---------- Einstellungen und Updates ----------
+const updBanner = () => { const u = U.known(); return u ? `<div class="upd"><div><b>Version ${esc(u.version)} ist da</b><small>Deine Projekte bleiben erhalten.</small></div><button class="btn pri" data-a="upd">Installieren</button></div>` : ''; };
+function licences() { const show = () => dialog('Lizenzen', `<pre class="lt">${esc(globalThis.LIZENZEN || '')}</pre>`), x = document.createElement('script'); if (globalThis.LIZENZEN) show(); else { x.src = 'lizenzen.js'; x.onload = show; document.head.append(x); } }
+function settingsDialog() {
+  const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
+  $('[data-x]', f).textContent = 'Fertig'; const s = $('#ust', f), b = $('[data-u]', f);
+  const draw = t => { const u = U.known(); s.textContent = t || (u ? `Version ${u.version} steht bereit.` : U.settings().at ? `Zuletzt geprüft am ${new Date(U.settings().at).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr. Du hast die neueste Version.` : 'Noch nicht nach Updates gesucht.'); b.textContent = u ? `Version ${u.version} installieren` : 'Jetzt nach Updates suchen'; };
+  $('[data-acc]', f).onclick = online.account; if (f.elements.keep) f.elements.keep.onchange = e => online.setKeep(e.target.checked);
+  draw(); f.elements.auto.onchange = e => U.store({ auto: e.target.checked }); $('[data-l]', f).onclick = licences;
+  b.onclick = async () => { const u = U.known(); if (u) return installUpdate(u); b.disabled = true; s.textContent = 'Suche läuft …'; try { await U.check(); draw(); } catch (e) { draw(e.message); } b.disabled = false; };
+}
+function installUpdate(u) {
+  if (!u) return; const f = dialog(`Update auf Version ${u.version}`, `${u.notes ? `<div class="notes">${esc(u.notes)}</div>` : ''}<p class="hint" id="up">Wird geladen …</p><progress max="100"></progress>`), p = $('#up', f), g = $('progress', f);
+  const cb = m => { if (!p.isConnected) return; if (m.error) { p.textContent = m.error; g.hidden = true; } else if (m.state) { p.textContent = m.state; g.hidden = !!m.done; } else { g.value = m.percent; p.textContent = `Wird geladen … ${m.percent} %${u.size ? ` von ${fmt(u.size / 1e6)} MB` : ''}`; } };
+  if (!Br.update(u, cb)) cb({ error: 'Updates installiert nur die Android-App.' });
+}
+async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.known()?.version; try { const u = await U.check(); if (u && u.version !== had && !app.project && !$('#dlg')) home(); } catch { /* ohne Netz einfach beim nächsten Start */ } }
+
 function projectMenu(p) {
-  const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button><button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
+  const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button>${online.publishItem()}<button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
   f.onclick = e => { const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
-    if (m === 'exp') exportDialog(p);
+    if (m === 'exp') exportDialog(p); if (m === 'pub') online.publish(p);
     if (m === 'ren') dialog('Umbenennen', field('name', 'Name', p.name), g => { p.name = g.name.value.trim() || p.name; p.updated = Date.now(); Br.save(p.id, JSON.stringify(p)); home(); }, 'Speichern');
     if (m === 'dup') { const q = structuredClone(p); q.id = M.uid(); q.name += ' (Kopie)'; q.updated = Date.now(); app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); home(); }
     if (m === 'del') dialog('Projekt löschen?', `<p>„${esc(p.name)}“ wird endgültig vom Gerät gelöscht.</p>`, () => { app.projects.delete(p.id); Br.remove(p.id); home(); }, 'Löschen', true);
@@ -69,6 +113,7 @@ function importProject() {
   Br.pickFile(t => {
     let p; try { p = M.parseProject(t); } catch (e) { return toast(e.message); }
     const put = q => { app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); home(); toast(`„${q.name}“ importiert`); };
+    if (online.has(p.id)) { p.id = M.uid(); return put(p); }
     if (!app.projects.has(p.id)) return put(p);
     const f = dialog('Projekt ist schon vorhanden', `<p>„${esc(p.name)}“ gibt es bereits auf diesem Gerät.</p><button type="button" class="btn wide" data-n>Als Kopie importieren</button>`, () => put(p), 'Ersetzen', true);
     $('[data-n]', f).onclick = () => { p.id = M.uid(); p.name += ' (Import)'; put(p); };
@@ -81,7 +126,7 @@ function exportDialog(p) {
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
     try {
-      if (b.dataset.e === 'json') await Br.shareFile(n + '.raumstrom.json', 'application/json', JSON.stringify(p), w);
+      if (b.dataset.e === 'json') await Br.shareFile(n + '.raumader.json', 'application/json', JSON.stringify(p), w);
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
@@ -91,25 +136,31 @@ function exportDialog(p) {
 
 // ---------- Editor ----------
 const DOCK = [['raum', 'room', 'Räume'], ['open', 'door', 'Türen'], ['strom', 'plug', 'Elektro'], ['daten', 'net', 'Daten'], ['wasser', 'drop', 'Wasser'], ['heizung', 'heat', 'Heizung'], ['geraet', 'fridge', 'Geräte'], ['line', 'route', 'Leitung']];
-function open(p) {
-  Object.assign(app, { project: p, fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
+function open(p, rec = null) {
+  Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
   root.className = 'ed'; root.onclick = null;
-  root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
+  root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
   <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
-  <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
+  <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><div class="rochip">Nur ansehen</div><div class="ur"><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
   <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(([k, i, n]) => `<button data-d="${k}">${ic(i)}<span>${n}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
   app.plan = new Plan($('#s2'), app); app.v3 = new View3D($('#s3'), app);
   root.onclick = click; joystick(); bar(); drawSheet(); app.plan.fit();
-  new ResizeObserver(() => app.plan?.render()).observe($('#s2'));
+  new ResizeObserver(() => app.plan?.resized()).observe($('#s2'));
 }
 function bar() {
   $('.ttl b').textContent = app.project.name; $('.ttl small').innerHTML = esc(app.floor.name) + ic('down');
-  $('[data-b=undo]').disabled = !app.undo.length; $('[data-b=redo]').disabled = !app.redo.length;
+  document.querySelectorAll('[data-b=undo]').forEach(b => (b.disabled = !app.undo.length)); document.querySelectorAll('[data-b=redo]').forEach(b => (b.disabled = !app.redo.length));
   document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === app.view));
   document.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === app.tray));
   const v = app.v3; for (const [k, on] of [['model', v.mode === 'model'], ['walk', v.mode === 'walk'], ['night', v.night], ['lines', v.showLines]]) $(`[data-3=${k}]`).setAttribute('aria-pressed', on);
-  $('#joy').hidden = $('#where').hidden = v.mode !== 'walk'; root.classList.toggle('v3', app.view === '3d');
-  hint();
+  $('#joy').hidden = $('#where').hidden = v.mode !== 'walk'; root.classList.toggle('v3', app.view === '3d'); root.classList.toggle('walk', app.view === '3d' && v.mode === 'walk');
+  hint(); rights();
+}
+// Was dieser Nutzer nicht bearbeiten darf, wird gar nicht erst angeboten
+const mayDock = k => (k === 'raum' ? app.mayNew('room') : k === 'open' ? app.mayNew('opening') : k === 'line' ? Object.keys(LINES).some(i => app.mayNew('line', i)) : Object.values(DEV).some(d => (d.cat === k || (k === 'strom' && d.cat === 'licht')) && app.mayNew('device', d.id)));
+function rights() {
+  if (!app.project) return; let n = 0; document.querySelectorAll('#dock [data-d]').forEach(b => { b.hidden = !!app.rec && !mayDock(b.dataset.d); n += !b.hidden; });
+  root.classList.toggle('ro', !n); if (app.tray && !mayDock(app.tray)) { app.tray = null; drawSheet(); }
 }
 function hint() {
   const t = app.tool, h = $('#hint'); if (app.view === '3d' || !t) { h.className = ''; h.innerHTML = !app.floor.rooms.length && app.view === '2d' ? '' : ''; return; }
@@ -197,7 +248,7 @@ app.dragMove = (d, a, b, thr) => {
   else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(f, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) }); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
   app.plan.render();
 };
-app.editEdge = i => { const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
+app.editEdge = i => { if (!app.may(app.sel)) return; const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
 app.onRoom = r => { const w = $('#where'); if (w) w.textContent = r.name; };
 app.nextFloor = () => { const n = app.project.floors.length; if (n < 2) return toast('Es gibt noch keine weitere Etage.'); setFloor((app.fi + 1) % n); toast(app.floor.name); };
 function setFloor(i) { app.fi = i; app.sel = app.tool = null; drawSheet(); bar(); app.plan.fit(); if (app.view === '3d') { app.v3.curRoom = null; app.v3.lit = null; app.v3.build(); app.v3.mode === 'walk' ? app.v3.enterWalk(true) : app.v3.frame(); app.v3.wake(); } }
@@ -216,11 +267,12 @@ function drawSheet() {
   const s = $('#sheet'), k = app.tray; let h = '';
   if (k === 'raum') h = head('Raum anlegen') + `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`;
   else if (k === 'open') h = head('Türen und Fenster') + `<div class="tiles w3">${Object.entries(OPEN).map(([i, o]) => tile('o', i, openIco(i), o.name)).join('')}</div>`;
-  else if (k === 'line') h = head('Leitung zeichnen') + `<div class="tiles">${Object.entries(LINES).map(([i, l]) => tile('l', i, lineIco(l), l.name)).join('')}</div>`;
-  else if (k) { const cs = k === 'strom' ? ['strom', 'licht'] : [k]; h = head(cs.map(c => CATS[c].name).join(' und '), '', k === 'strom' || k === 'daten' ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '') + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
+  else if (k === 'line') h = head('Leitung zeichnen') + `<div class="tiles">${Object.entries(LINES).filter(([i]) => app.mayNew('line', i)).map(([i, l]) => tile('l', i, lineIco(l), l.name)).join('')}</div>`;
+  else if (k) { const cs = (k === 'strom' ? ['strom', 'licht'] : [k]).filter(c => Object.values(DEV).some(d => d.cat === c && app.mayNew('device', d.id))); h = head(cs.map(c => CATS[c].name).join(' und '), '', (k === 'strom' || k === 'daten') && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '') + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
   if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
+  if (h && app.sel && !k && !app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
 }
 const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
 const num = (k, l, v, u = 'cm') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" inputmode="decimal" value="${u === 'm' ? m2(v) : String(r1(v)).replace('.', ',')}"><b>${u}</b></span></label>`;
@@ -228,7 +280,7 @@ const txt = (k, l, v, ph = '') => `<label class="f"><span>${l}</span><span class
 function props() {
   const f = app.floor, o = app.selected(); if (!o) return ''; const k = app.sel.kind, room = M.byId(f.rooms, o.room);
   const del = `<button class="ib red" data-p="del" aria-label="Löschen">${ic('trash')}</button>`, dup = `<button class="ib" data-p="dup" aria-label="Duplizieren">${ic('copy')}</button>`, rot = `<button class="ib" data-p="rot" aria-label="Um 90 Grad drehen">${ic('rotate')}</button>`;
-  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m². Orange Maße antippen zum Ändern.`, rot + dup + del) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
+  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
   if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>`; }
   if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.lineZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
   const t = DEV[o.type], wall = o.edge != null, len = wall ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall && M.hzOf(o.type), std = M.stdOf(app.project), od = wall && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
@@ -271,12 +323,12 @@ function click(e) {
   switch (d.b) {
     case 'home': return home(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
-    case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
+    case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }
 }
 const needRoom = () => app.floor.rooms.length || (toast('Lege zuerst einen Raum an.'), false);
 function layersDialog() {
-  const L = [...Object.entries(CATS).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandmaße', '#41545E']];
+  const L = [...Object.entries(CATS).filter(([k]) => app.sees(k)).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandmaße', '#41545E']];
   const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(k === 'dims' ? app.layers.dims : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
   $('[data-x]', f).textContent = 'Fertig'; f.onchange = e => { app.layers[e.target.name] = e.target.checked; app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
 }
@@ -289,7 +341,7 @@ function stdDialog() {
   f.addEventListener('click', e => { const b = e.target.closest('[data-pre]'); if (!b) return; const v = b.dataset.pre === 'din' ? M.STD : { schalter: 85 }; for (const k in v) f.elements[k].value = String(v[k]).replace('.', ','); });
 }
 function floorsDialog() {
-  const p = app.project, f = dialog('Etagen', `<div class="menu">${p.floors.map((x, i) => `<div class="fl"><button type="button" data-i="${i}" ${i === app.fi ? 'aria-current="true"' : ''}>${esc(x.name)}<small>${x.rooms.length} Räume</small></button><button type="button" class="ib" data-rn="${i}" aria-label="Umbenennen">${ic('pen')}</button>${p.floors.length > 1 ? `<button type="button" class="ib red" data-dl="${i}" aria-label="Löschen">${ic('trash')}</button>` : ''}</div>`).join('')}</div><button type="button" class="btn wide" data-nw>${ic('plus')}Etage darüber anlegen</button>`);
+  const p = app.project, ed = app.mayNew('floor'), f = dialog('Etagen', `<div class="menu">${p.floors.map((x, i) => `<div class="fl"><button type="button" data-i="${i}" ${i === app.fi ? 'aria-current="true"' : ''}>${esc(x.name)}<small>${x.rooms.length} Räume</small></button>${ed ? `<button type="button" class="ib" data-rn="${i}" aria-label="Umbenennen">${ic('pen')}</button>` : ''}${ed && p.floors.length > 1 ? `<button type="button" class="ib red" data-dl="${i}" aria-label="Löschen">${ic('trash')}</button>` : ''}</div>`).join('')}</div>${ed ? `<button type="button" class="btn wide" data-nw>${ic('plus')}Etage darüber anlegen</button>` : ''}`);
   f.onclick = e => { const b = e.target.closest('button'); if (!b) return; const { i, rn, dl } = b.dataset;
     if (i != null) { closeDialog(); setFloor(+i); }
     if (rn != null) dialog('Etage umbenennen', field('name', 'Name', p.floors[rn].name), g => { edit(() => (p.floors[rn].name = g.elements.name.value.trim() || p.floors[rn].name)); }, 'Speichern');
@@ -305,9 +357,10 @@ function joystick() {
 }
 RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
 RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => { importText(t); };
-function importText(t) { try { const p = M.parseProject(t); if (app.projects.has(p.id)) { p.id = M.uid(); p.name += ' (Import)'; } app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); home(); toast(`„${p.name}“ importiert`); } catch (e) { toast(e.message); } }
+function importText(t) { try { const p = M.parseProject(t); if (app.projects.has(p.id) || online.has(p.id)) { p.id = M.uid(); p.name += ' (Import)'; } app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); home(); toast(`„${p.name}“ importiert`); } catch (e) { toast(e.message); } }
 
 let broken = 0;
-for (const t of Br.loadAll()) try { const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
-home(); if (broken) toast(`${broken} Projekt konnte nicht gelesen werden.`);
+const wraps = [];
+for (const t of Br.loadAll()) try { const w = JSON.parse(t); if (w?.format === WRAP) { wraps.push(w); continue; } const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
+online.start(Br.loadAccount(), wraps); home(); autoUpdate(); if (broken) toast(`${broken} Projekt konnte nicht gelesen werden.`);
 

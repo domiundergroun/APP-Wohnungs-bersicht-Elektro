@@ -1,11 +1,32 @@
-# RaumStrom
+# Raumader
 
-Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus.
+Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Projekte liegen auf dem Handy oder auf dem eigenen Raumader-Server, an dem mehrere gleichzeitig arbeiten können.
 
-- `web/`: Editor, 3D-Ansicht, Export (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
-- `app/`: Android-Hülle (Kotlin), Speicher, Teilen, Drucken, Raum-Scan mit ARCore
-- APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`)
-- Signatur: `raumstrom.jks` und `keystore.properties` ins Hauptverzeichnis legen. Updates installieren sich nur mit demselben Schlüssel.
+## Installieren
+1. Unter [Releases](../../releases) die neueste `Raumader-x.y.apk` auf dem Handy laden und öffnen.
+2. Android fragt einmal, ob diese Quelle Apps installieren darf.
+
+Danach meldet die App neue Versionen selbst (Einstellungen, „Automatisch nach Updates suchen“). Installiert wird erst nach Zustimmung.
+Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCore.
+
+## Online arbeiten
+- Den Server aufsetzen: siehe Ordner `server/`.
+- In der App auf „Online arbeiten“ tippen, IP-Adresse oder Namen des Servers eintragen, anmelden oder Zugang beantragen.
+- Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
+- Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
+
+## Datenschutz
+Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Die App spricht mit genau zwei Gegenstellen: dem selbst eingetragenen Server und GitHub für die Suche nach Updates.
+
+## Aufbau
+- `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
+  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
+- `app/`: Android-Hülle (Kotlin), Speicher, Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
+- `server/`: Docker-Server mit Adminbereich
+- APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
+- Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
+- Signatur: Schlüsseldatei und `keystore.properties` ins Hauptverzeichnis legen. Beide gehören nie ins Repository. Updates installieren sich nur mit demselben Schlüssel
+- Veröffentlichung: Release mit einer Datei `Raumader-<Version>.apk`. Die App nimmt die höchste Version, prüft SHA-256, App-Kennung und Signatur
 
 ## Automatische Erkennung (Version 1.1)
 Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
@@ -16,4 +37,6 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 `RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob das Modell auf einem Gerät läuft, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen).
 
 ## Projektdatei
-JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit ein späterer Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.
+JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.
+
+Die Kennungen `raumstrom` (Dateiformat) und `de.raumstrom.app` (Paketname) stammen vom früheren Namen und bleiben, damit alte Projekte und Updates funktionieren.

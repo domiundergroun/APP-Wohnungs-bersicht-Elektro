@@ -1,4 +1,4 @@
-import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp } from './geom.js';
+import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid } from './geom.js';
 import { DEV, OPEN, LINES, CATS } from './catalog.js';
 import { devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { esc, fmt, m2 } from './util.js';
@@ -145,14 +145,27 @@ export class Plan {
   }
   toWorld(x, y) { return { x: (x - this.v.x) / this.v.s, y: (y - this.v.y) / this.v.s }; }
   zoom(k, cx, cy) {
-    const s = clamp(this.v.s * k, 0.12, 8), f = s / this.v.s;
+    const s = clamp(this.v.s * k, 0.12, 8), f = s / this.v.s; this.fitted = false;
     this.v = { s, x: cx - (cx - this.v.x) * f, y: cy - (cy - this.v.y) * f }; this.render();
+  }
+  /** Neue Fenstergröße (Fold auf- oder zugeklappt, gedreht): Gesamtansicht neu einpassen, sonst die Bildmitte halten. Panels ändern den Maßstab nie. */
+  resized() {
+    const W = this.host.clientWidth, H = this.host.clientHeight; if (!W || !H) return;
+    const o = this.size, win = innerWidth !== this.win; this.size = [W, H]; this.win = innerWidth; if (!o) return this.render();
+    if (win && this.fitted) return this.fit();
+    if (win) { this.v.x += (W - o[0]) / 2; this.v.y += (H - o[1]) / 2; } this.reveal(); this.render();
+  }
+  /** Schiebt den Plan gerade so weit, dass das ausgewählte Teil neben oder über dem Eigenschaftenfeld sichtbar bleibt. */
+  reveal() {
+    const { app, v } = this, f = app.floor, k = app.sel?.kind, o = k && byId(f[k], app.sel.id); if (!o) return; const [W, H] = this.size;
+    const p = k === 'rooms' ? centroid(o.pts) : k === 'lines' ? linePts(f, o)[0] : k === 'openings' ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off) : devPos(f, o);
+    const x = v.x + p.x * v.s, y = v.y + p.y * v.s; v.x += clamp(x, 48, Math.max(48, W - 48)) - x; v.y += clamp(y, 74, Math.max(74, H - 56)) - y;
   }
   fit() {
     const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
     const b = f.rooms.length ? bbox(f.rooms.flatMap(r => r.pts)) : { x0: 0, y0: 0, w: 600, h: 600 };
     const s = clamp(Math.min((W - 40) / (b.w + 60), (H - 84) / (b.h + 60)), 0.12, 3);
-    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.render();
+    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.size = [W, H]; this.win = innerWidth; this.render();
   }
   render() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
@@ -166,7 +179,7 @@ export class Plan {
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
     let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
-    if (r) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
+    if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
     if (l) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
     const t = app.tool;
@@ -206,7 +219,7 @@ export class Plan {
     if (this.ptr.size > 1) { if (this.g?.drag) this.app.dragCancel(); this.g = { pinch: this.pinch() }; return; }
     const p = this.toWorld(q.x, q.y), { app } = this, tol = 18 / this.v.s, f = app.floor;
     this.g = { q0: q, q, p0: p, moved: false };
-    if (app.tool || !app.sel) return;
+    if (app.tool || !app.sel || !app.may(app.sel)) return;
     const o = app.selected();
     if (app.sel.kind === 'rooms') {
       const i = o.pts.findIndex(a => dist(a, p) < tol); if (i >= 0) { this.g.drag = { corner: i }; return; }
@@ -228,7 +241,7 @@ export class Plan {
     if (!g.moved && dist(q, g.q0) < 8) return;
     if (!g.moved) { g.moved = true; if (g.drag) this.app.dragStart(); }
     if (g.drag) this.app.dragMove(g.drag, g.p0, this.toWorld(q.x, q.y), 14 / this.v.s);
-    else { this.v.x += q.x - g.q.x; this.v.y += q.y - g.q.y; this.render(); }
+    else { this.fitted = false; this.v.x += q.x - g.q.x; this.v.y += q.y - g.q.y; this.render(); }
     g.q = q;
   }
   up(e, cancel) {

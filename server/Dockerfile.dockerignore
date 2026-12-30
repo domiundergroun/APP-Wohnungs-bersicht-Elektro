@@ -1,0 +1,6 @@
+*
+!web/src/abgleich.js
+!web/src/catalog.js
+!server/package.json
+!server/src
+!server/admin

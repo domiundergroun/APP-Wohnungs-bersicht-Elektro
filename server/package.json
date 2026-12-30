@@ -1,0 +1,9 @@
+{
+  "name": "raumader-server",
+  "version": "1.0.0",
+  "description": "Server für Raumader: Benutzer, Rechte, Abgleich, Backup",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node src/index.js", "test": "node --test test/*.test.mjs" }
+}

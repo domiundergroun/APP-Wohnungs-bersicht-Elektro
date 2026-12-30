@@ -1,0 +1,84 @@
+# Raumader-Server: Schnittstelle (API 1)
+
+Basis: `https://<server>/api`. Alles JSON. Anmeldung per `Authorization: Bearer <token>`. CORS ist für alle Ursprünge ohne Cookies offen, der App-Ursprung `https://appassets.androidplatform.net` funktioniert also.
+Fehler: HTTP-Status plus `{ "error": "kennung", "message": "Text auf Deutsch zum Anzeigen" }`.
+
+## Konto
+| Aufruf | Inhalt | Antwort |
+|---|---|---|
+| `GET /info` | ohne Anmeldung | `{ name:"Raumader", version, api:1, registration:true, setup:false }` (`setup:true`: der erste Admin fehlt noch) |
+| `POST /register` | `{ user, name, password }` | 201 `{ status:"pending" }`. Ein Admin muss freischalten. Passwort mindestens 10 Zeichen |
+| `POST /login` | `{ user, password, device }` | `{ token, user:{ id, user, name, role, canCreate } }`; 403 `pending` / `blocked`, 401 `login`, 429 `wait` |
+| `GET /me` | | `{ user }` |
+| `POST /password` | `{ old, password }` | `{ ok }`, andere Geräte werden abgemeldet |
+| `POST /logout` | | `{ ok }` |
+
+401 `auth` heißt immer: Token ungültig, neu anmelden, Offline-Kopien behalten.
+
+## Projekte
+| Aufruf | Inhalt | Antwort |
+|---|---|---|
+| `GET /projects` | | `{ projects:[{ id, name, rev, epoch, updated, perms, lead, members, online:[Namen] }] }` |
+| `POST /projects` | `{ project: <ganze Projektdatei> }` | 201 `{ id }`. Lokales Projekt online stellen. 409 `exists`: dem Projekt eine neue `id` geben. 403 `create`: darf keine anlegen |
+| `DELETE /projects/:id` | | nur mit `lead:true`; landet im Papierkorb des Admins |
+| `POST /projects/:id/sync` | siehe unten | siehe unten |
+| `GET /projects/:id/wait?epoch=&since=&pv=` | | wartet bis 25 s: `{ changed:true/false, rev, online:[Namen] }`. Bei `changed` einmal `sync` aufrufen |
+
+`perms` je Bereich: 0 ausgeblendet, 1 ansehen, 2 bearbeiten. Bereiche: `raeume, oeffnungen, strom, licht, daten, wasser, heizung, geraet`. Räume sind immer mindestens sichtbar.
+403 `access` oder 404 `gone` bei einem Projekt heißt: kein Zugriff mehr oder gelöscht. Vorschlag: Projekt als „nicht mehr geteilt“ kennzeichnen, nicht gesendete Änderungen nicht stillschweigend wegwerfen.
+
+## Abgleich
+Die Rechenregeln stehen fertig in `web/src/abgleich.js` und werden von App und Server gemeinsam benutzt. Die App braucht nur vier Funktionen und führt keine eigene Änderungsliste: Sie merkt sich den letzten Serverstand (`state.shadow`) und berechnet die Änderungen daraus. Das übersteht Abstürze und doppeltes Senden.
+
+```js
+import { newState, stamp, prepare, finish, canEdit, canSee, AREAS } from './abgleich.js';
+
+// Online-Projekt zum ersten Mal laden (Offline-Kopie anlegen)
+let state = newState();
+let project = { format, v, id, name, created, updated, std, floors: [] };   // leere Hülle
+let { sent, body } = prepare(state, project); body.ops = [];                // beim ersten Laden nichts senden
+project = finish(state, sent, project, await post(`/projects/${id}/sync`, body));
+
+// nach jeder Bearbeitung, zusammen mit dem normalen Speichern
+const offen = stamp(state, project);     // Anzahl noch nicht übertragener Änderungen
+speichere(project, state);               // state ist reines JSON
+
+// Abgleich: beim Öffnen, etwa 1 s nach einer Änderung, wenn wait „changed“ meldet, wenn das Netz zurückkommt
+const { sent, body } = prepare(state, project);
+const res = await post(`/projects/${id}/sync`, body);      // bei Netzfehler einfach später neu mit prepare beginnen
+project = finish(state, sent, project, res);               // project ist der Stand JETZT, zwischenzeitliche Eingaben bleiben erhalten
+speichere(project, state);
+```
+Regeln: je Projekt immer nur einen `sync` gleichzeitig. Während einer Ziehbewegung `finish` erst nach dem Loslassen übernehmen. Rückgängig-Stapel: gespeicherte Ganzstände würden fremde Änderungen zurückdrehen. Nach einer Antwort mit fremden Änderungen den Stapel leeren oder die Stände mitführen.
+
+Ein Projekt, das gerade per `POST /projects` online gestellt wurde, wird danach genauso geladen: `newState()`, `ops = []`, `sync`, `finish`.
+
+### Anfrage
+`{ api:1, epoch, since, pv, now, ops:[…] }`, Änderung: `{ id, k, f, neu?, g:[Gruppen], set:{Felder}, at }` oder `{ id, k, f, del:1, at }`.
+
+### Antwort
+```
+{ epoch, rev, pv, perms, lead, name, full,
+  changes: [ { id, k, f, d } | { id, x:1 } ],   // x = weg oder nicht sichtbar
+  results: [ { id, k, r, message } ],            // nur Besonderheiten, r siehe unten
+  online: [Namen] }
+```
+| `r` | Bedeutung |
+|---|---|
+| `denied` | keine Berechtigung, der Serverstand gilt |
+| `kept` | nicht gelöscht, weil jemand anders es inzwischen geändert hat oder noch Bauteile im Raum liegen |
+| `restored` | jemand hatte es gelöscht, durch die Bearbeitung ist es wieder da |
+| `older` | jemand anders hat dasselbe Feld später geändert, dessen Wert gilt |
+| `gone` | der zugehörige Raum oder die Etage wurde gelöscht |
+| `invalid` | ungültige Werte |
+
+`message` ist ein fertiger deutscher Satz für einen Hinweis.
+
+### Was bei gleichzeitigem Arbeiten gilt
+- Verschiedene Objekte oder verschiedene Angaben am selben Objekt: beide Änderungen bleiben.
+- Dieselbe Angabe: die später gemachte Änderung gilt, auch wenn sie erst nach einer Offline-Phase ankommt. Der andere Wert steht im Protokoll des Adminbereichs.
+- Löschen gegen Bearbeiten: Bearbeiten gewinnt.
+- Verschiebt oder dreht jemand einen Raum, wandern Bauteile mit, die er nicht bearbeiten oder nicht sehen darf. Das rechnet der Server.
+
+### Rechte in der Oberfläche
+`canEdit(perms, 'device', { type })`, `canEdit(perms, 'line', { type })`, `canEdit(perms, 'opening')`, `canEdit(perms, 'room')`; Projektname `canEdit(perms,'meta',null,'name')`, Standardmaße `canEdit(perms,'meta',null,'std')`. Ausgeblendetes schickt der Server gar nicht erst. Verboten ist verboten, auch wenn die App es zuließe.

@@ -10,7 +10,7 @@ Danach meldet die App neue Versionen selbst (Einstellungen, „Automatisch nach 
 Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCore.
 
 ## Online arbeiten
-- Den Server aufsetzen: siehe Ordner `server/` (folgt in Kürze).
+- Den Server aufsetzen: siehe [Anleitung](server/README.md).
 - In der App auf „Online arbeiten“ tippen, IP-Adresse oder Namen des Servers eintragen, anmelden oder Zugang beantragen.
 - Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
@@ -22,7 +22,7 @@ Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Die Ap
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
   - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
 - `app/`: Android-Hülle (Kotlin), Speicher, Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
-- `server/`: Docker-Server mit Adminbereich (folgt)
+- `server/`: Docker-Server mit Adminbereich, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
 - Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
 - Signatur: Schlüsseldatei und `keystore.properties` ins Hauptverzeichnis legen. Beide gehören nie ins Repository. Updates installieren sich nur mit demselben Schlüssel

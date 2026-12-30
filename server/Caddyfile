@@ -1,0 +1,19 @@
+{
+	# Beim Aufruf über eine IP-Adresse nennt der Browser keinen Namen, dann gilt diese Adresse
+	default_sni {$ADRESSE}
+}
+
+{$ADRESSE} {
+	# Kurzläufer-Zertifikat von Let's Encrypt: gibt es auch für IP-Adressen und erneuert sich selbst.
+	# Ausdrücklich hier angeben, sonst nimmt Caddy für IP-Adressen ein selbst erstelltes Zertifikat.
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy raumader:8080 {
+		lb_try_duration 20s
+	}
+}

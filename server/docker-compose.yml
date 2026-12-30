@@ -1,0 +1,37 @@
+# Raumader-Server. Einstellungen stehen in der Datei .env daneben (legt installieren.sh an).
+name: raumader
+services:
+  raumader:
+    image: ${RAUMADER_IMAGE:-ghcr.io/domiundergroun/raumader-server:latest}
+    restart: unless-stopped
+    init: true
+    environment: { TRUST_PROXY: "1", TZ: Europe/Berlin }
+    volumes: [ "data:/data", "control:/control", "${BACKUP_DIR:-/opt/raumader/backups}:/backups" ]
+    networks: [ web ]
+    read_only: true
+    tmpfs: [ /tmp ]
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    stop_grace_period: 15s
+
+  # Nimmt Anfragen entgegen und kümmert sich um das HTTPS-Zertifikat, auch ohne Domainname
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment: { ADRESSE: "${ADRESSE:?ADRESSE fehlt in .env}" }
+    ports: [ "80:80", "443:443", "443:443/udp" ]
+    volumes: [ "caddy:/data", "./Caddyfile:/etc/caddy/Caddyfile:ro" ]
+    networks: [ web ]
+
+  # Sucht nach neuen Versionen, spielt sie ein und kehrt bei Problemen zur alten zurück
+  updater:
+    image: docker:cli
+    restart: unless-stopped
+    depends_on: [ raumader ]
+    network_mode: none
+    environment: { STACK: /stack }
+    volumes: [ "/var/run/docker.sock:/var/run/docker.sock", "control:/control", "./:/stack:ro" ]
+    entrypoint: [ "sh", "/stack/updater.sh" ]
+
+volumes: { data: {}, control: {}, caddy: {} }
+networks: { web: {} }

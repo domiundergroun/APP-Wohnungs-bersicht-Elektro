@@ -1,6 +1,6 @@
 // Online-Projekte: Anmeldung, Projektliste, Abgleich und Offline-Kopien. Ohne Oberfläche, damit alles testbar bleibt.
 // Ein Online-Projekt ist lokal ein Datensatz { project, state, hidden, keep, server, user, … }; die Rechenregeln stehen in abgleich.js.
-import { newState, stamp, prepare, finish, diff, toFlat, fromFlat, setGroups, fullPerms } from './abgleich.js';
+import { newState, stamp, prepare, finish, diff, toFlat, fromFlat, setGroups, fullPerms, canEdit } from './abgleich.js';
 import { FORMAT, VERSION, takeHidden, withHidden } from './model.js';
 
 export const WRAP = 'raumader-online';
@@ -13,6 +13,9 @@ export function serverUrl(text) {
   if (/^[0-9a-f:]+$/i.test(t) && t.split(':').length > 2) t = `[${t}]`; // IPv6 ohne Klammern
   try { const u = new URL('https://' + t); return u.hostname ? u.origin : null; } catch { return null; }
 }
+
+/** Verschiebt jemand einen Raum, wandern hier auch Bauteile mit, die er nicht bearbeiten darf. Das rechnet der Server selbst nach, gesendet gäbe es nur eine Ablehnung. */
+const own = (state, o) => o.del || o.k === 'meta' || canEdit(state.perms, o.k, o.neu ? o.set : state.shadow.find(s => s.id === o.id)?.d);
 
 /** Fremde Änderungen auf einen gemerkten Stand (Rückgängig-Stapel) übertragen, damit Rückgängig nur die eigenen zurücknimmt. */
 export function applyOps(project, ops) {
@@ -115,7 +118,7 @@ export class Cloud {
     return (rec.busy = (async () => {
       try {
         do {
-          rec.again = false; const { sent, body } = prepare(rec.state, this.full(rec)); if (rec.fresh) body.ops = [];
+          rec.again = false; const { sent, body } = prepare(rec.state, this.full(rec)); body.ops = rec.fresh ? [] : body.ops.filter(o => own(rec.state, o));
           const res = await this.api('POST', `/projects/${rec.project.id}/sync`, body, { ms: 60000 });
           if (rec === this.current) await this.on.idle(); // nicht mitten in eine Ziehbewegung oder Eingabe hinein
           const now = this.full(rec), before = toFlat(now), next = finish(rec.state, sent, now, res), ops = rec.fresh ? [] : diff(before, toFlat(next));

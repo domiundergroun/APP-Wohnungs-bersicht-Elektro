@@ -12,7 +12,7 @@ const changes = n => `${n} ${n === 1 ? 'Änderung wartet' : 'Änderungen warten'
 const when = t => (t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : 'noch nie');
 
 export function setupOnline(app, ui) {
-  const { dialog, closeDialog, field, toast, ic } = ui, others = () => (app.rec?.online || []).filter(n => n !== app.cloud.account?.user?.name);
+  const { dialog, closeDialog, field, toast, ic } = ui, others = () => app.rec?.online || [];
   const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: (...a) => fetch(...a) }, {
     change: () => (app.project ? badge() : ui.refreshHome()),
     foreign(rec, ops) { if (app.rec !== rec) return; const fid = app.floor?.id; app.log.push(...ops); app.project = rec.project; const i = app.project.floors.findIndex(f => f.id === fid); app.fi = Math.max(0, i); ui.redraw(); },
@@ -34,7 +34,7 @@ export function setupOnline(app, ui) {
   const status = r => (r.dead ? 'Nicht mehr mit dir geteilt' : !cloud.mine(r) ? 'Abgemeldet, Kopie auf dem Handy' : r.pending ? changes(r.pending) : null);
   const online = {
     cards() { // [{ id, name, project, lines, busy }]
-      const out = [...cloud.recs.values()].map(r => { const e = cloud.entry(r.project.id), p = cloud.perms(r), o = (e?.online || []).filter(n => n !== cloud.account?.user?.name); return { id: r.project.id, project: r.project, name: r.project.name, warn: !!(r.dead || r.pending), info: status(r) || (o.length ? `${names(o)} ${o.length > 1 ? 'arbeiten' : 'arbeitet'} gerade daran` : Object.values(p).some(v => v > 1) ? 'Online' + (r.keep ? ', Kopie auf dem Handy' : '') : 'Online, nur ansehen'), icon: r.dead || cloud.net !== 'online' ? 'cloudoff' : 'cloud' }; });
+      const out = [...cloud.recs.values()].map(r => { const e = cloud.entry(r.project.id), p = cloud.perms(r), o = e?.online || []; return { id: r.project.id, project: r.project, name: r.project.name, warn: !!(r.dead || r.pending), info: status(r) || (o.length ? `${names(o)} ${o.length > 1 ? 'arbeiten' : 'arbeitet'} gerade daran` : Object.values(p).some(v => v > 1) ? 'Online' + (r.keep ? ', Kopie auf dem Handy' : '') : 'Online, nur ansehen'), icon: r.dead || cloud.net !== 'online' ? 'cloudoff' : 'cloud' }; });
       for (const e of cloud.list) if (!cloud.recs.has(e.id)) out.push({ id: e.id, name: e.name, info: cloud.net === 'online' ? 'Nur online' : 'Zum Öffnen ist eine Verbindung nötig', icon: 'cloud' });
       return out;
     },
@@ -86,10 +86,10 @@ export function setupOnline(app, ui) {
     b.innerHTML = ic(ok ? 'cloud' : 'cloudoff') + (r.pending && !ok ? `<em class="w">${r.pending > 99 ? '99+' : r.pending}</em>` : o.length ? `<em>${o.length + 1}</em>` : '');
     b.setAttribute('aria-label', ok ? (o.length ? `Online mit ${names(o)}` : 'Online') : 'Keine Verbindung'); const s = $('#team'); if (s) { s.innerHTML = teamHtml(); $('#pm').innerHTML = rightsHtml(r); }
   }
-  const teamHtml = () => { const r = app.rec, ok = cloud.mine(r) && cloud.net === 'online', o = others(); return `<p><b>${r.dead ? 'Dieses Projekt ist nicht mehr mit dir geteilt.' : ok ? (r.pending ? 'Änderungen werden übertragen.' : 'Alles übertragen.') : cloud.net === 'login' ? 'Bitte neu anmelden.' : 'Keine Verbindung. Du kannst normal weiterarbeiten.'}</b><br>${!ok && r.pending ? changes(r.pending) + '. ' : ''}Letzter Abgleich: ${when(r.at)}.</p><p>${o.length ? `Gerade dabei: ${esc(names(o))}.` : ok ? 'Gerade ist niemand sonst im Projekt.' : ''}</p>`; };
+  const teamHtml = () => { const r = app.rec, ok = cloud.mine(r) && cloud.net === 'online', o = others(); return `<p><b>${r.dead ? 'Dieses Projekt ist nicht mehr mit dir geteilt.' : ok ? (r.pending ? 'Änderungen werden übertragen.' : 'Alles übertragen.') : cloud.net === 'login' ? 'Bitte neu anmelden.' : 'Keine Verbindung. Du kannst normal weiterarbeiten.'}</b><br>${r.dead ? (r.pending ? `${r.pending} ${r.pending === 1 ? 'Änderung wurde' : 'Änderungen wurden'} nicht mehr übertragen. ` : '') + 'Über das Projekt-Menü auf der Startseite kannst du es als eigenes Projekt behalten. ' : !ok && r.pending ? changes(r.pending) + '. ' : ''}Letzter Abgleich: ${when(r.at)}.</p><p>${o.length ? `Gerade dabei: ${esc(names(o))}.` : ok ? 'Gerade ist niemand sonst im Projekt.' : ''}</p>`; };
   const rightsHtml = r => { const p = cloud.perms(r); return Object.entries(AREAS).map(([k, n]) => `<span>${esc(n)}</span><b class="l${p[k] ?? 0}">${LV[p[k] ?? 0]}</b>`).join(''); };
   function team() {
-    const r = app.rec, f = dialog('Zusammenarbeit', `<div id="team">${teamHtml()}</div><label class="tg"><span>Kopie auf dem Handy behalten</span><input type="checkbox" name="keep" ${r.keep ? 'checked' : ''}></label><h3>Deine Rechte</h3><div class="pm" id="pm">${rightsHtml(r)}</div><button type="button" class="btn wide" data-now>${cloud.net === 'login' ? 'Neu anmelden' : 'Jetzt abgleichen'}</button>`);
+    const r = app.rec, f = dialog('Zusammenarbeit', `<div id="team">${teamHtml()}</div><label class="tg"><span>Kopie auf dem Handy behalten</span><input type="checkbox" name="keep" ${r.keep ? 'checked' : ''}></label><h3>Deine Rechte</h3><div class="pm" id="pm">${rightsHtml(r)}</div><button type="button" class="btn wide" data-now ${r.dead ? 'hidden' : ''}>${cloud.net === 'login' ? 'Neu anmelden' : 'Jetzt abgleichen'}</button>`);
     f.parentNode.dataset.free = 1; $('[data-x]', f).textContent = 'Fertig'; f.elements.keep.onchange = e => { r.keep = e.target.checked; cloud.store(r); };
     $('[data-now]', f).onclick = async e => { if (cloud.net === 'login') return login(); const b = e.currentTarget; b.disabled = true; try { await cloud.sync(r); } catch (x) { toast(x.message); } b.disabled = false; badge(); };
   }

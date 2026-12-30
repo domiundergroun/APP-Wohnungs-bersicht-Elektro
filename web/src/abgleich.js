@@ -119,7 +119,7 @@ const pt = q => q && num(q.x) && num(q.y);
 const int = v => Number.isInteger(v) && v >= 0 && v < 1000;
 const pos = v => num(v) && v > 0;
 const CHECK = {
-  meta: { name: v => str(v, 200), created: num, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
+  meta: { name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
   floor: { name: v => str(v, 200) },
   room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: v => /^#[0-9a-f]{6}$/i.test(v) },
   opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num },

@@ -68,3 +68,22 @@ for (const mirror of [false, true]) test('Scan: schief, verrauscht, Laufrichtung
 test('Beispiel: alles liegt im passenden Raum', () => {
   const f = demoProject().floors[0]; f.devices.forEach(d => assert.ok(d.room, DEV[d.type].name)); assert.equal(f.openings.filter(o => M.neighbor(f, o)).length, 4);
 });
+test('Standardmaße: Höhe je Bauteil, Abstand zu Tür und Ecke, Nachbar rückt daneben', () => {
+  const f = F(), r = M.addRoom(f, { name: 'Flur', pts: M.rect(0, 0, 400, 300) }); const o = M.addOpening(f, 'tuer', { x: 200, y: 1 }), L = o.off - o.w / 2, R = o.off + o.w / 2;
+  const put = (type, off, i = 0) => { const q = M.stdPlace(f, r, i, off, type, M.STD[M.hzOf(type)]); return q && M.addDevice(f, type, G.onEdge(G.edge(r.pts, i), off), { off: q.off }); };
+  const a = put('aus', R + 30); near(a.off, R + 15); assert.equal(a.z, 105); assert.equal(a.hz, 'schalter');
+  const b = put('taster', R + 12); near(b.off, R + 15 + 7.1, .11); // zweiter Schalter im selben Rahmen
+  const c = put('steckdose', R + 20); near(c.off, R + 15); assert.equal(c.z, 30); // darunter ist Platz
+  near(put('steckdose3', L - 25).off, L - 15 - 7); near(M.openDist(f, f.devices.at(-1)).dist, 15);
+  near(put('steckdose', 22).off, 15); near(put('steckdose2', 380).off, 400 - 15 - 3.5); assert.equal(M.stdPlace(f, r, 1, 150, 'steckdose', 30), null);
+  assert.equal(M.hzOf('heizkoerper'), null); assert.equal(M.hzOf('lampe'), null);
+  // Fenster: Dose unter der Brüstung rastet nicht am Fenster ein, Schalter schon
+  const w = M.addOpening(f, 'fenster', { x: 399, y: 150 }); assert.equal(M.stdPlace(f, r, 1, w.off, 'steckdose', 30), null); near(M.stdPlace(f, r, 1, w.off + 70, 'aus', 105).off, w.off + w.w / 2 + 15);
+});
+test('Neue Standardhöhe zieht gesetzte Bauteile nach, eigene Maße bleiben', () => {
+  const p = M.newProject('x'), f = p.floors[0]; M.addRoom(f, { name: 'a', pts: M.rect(0, 0, 400, 300) });
+  const a = M.addDevice(f, 'aus', { x: 100, y: 1 }), b = M.addDevice(f, 'aus', { x: 200, y: 1 }, { hz: null, z: 97 }); assert.ok(!('hz' in b));
+  M.applyStd(p, { ...M.STD, schalter: 85 }); assert.equal(a.z, 85); assert.equal(b.z, 97);
+  const q = M.parseProject(JSON.stringify(p)); assert.equal(q.std.schalter, 85); assert.equal(q.floors[0].devices[0].hz, 'schalter');
+  const alt = structuredClone(p); delete alt.std; delete a.hz; alt.floors[0].devices[0].z = 105; delete alt.floors[0].devices[0].hz; const v = M.parseProject(JSON.stringify(alt)); assert.deepEqual(v.std, M.STD); assert.equal(v.floors[0].devices[0].hz, 'schalter');
+});

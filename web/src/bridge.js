@@ -25,4 +25,4 @@ export function pickFile(cb) {
   if (N) { globalThis.RS.onImport = cb; return N.importFile(); }
   const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.raumstrom'; i.onchange = async () => i.files[0] && cb(await i.files[0].text()); i.click();
 }
-export function scan(cb) { if (!N) return false; globalThis.RS.onScan = cb; N.scan(); return true; }
+export function scan(std, cb) { if (!N) return false; globalThis.RS.onScan = cb; N.scan(JSON.stringify(std)); return true; }

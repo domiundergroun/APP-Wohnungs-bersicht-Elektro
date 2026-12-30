@@ -19,10 +19,11 @@ let st;
 const persist = () => { clearTimeout(st); st = 0; const p = app.project; if (!p) return; if (Br.save(p.id, JSON.stringify(p)) === false) toast('Speichern nicht möglich. Bitte exportieren, damit nichts verloren geht.'); };
 const changed = () => { app.project.updated = Date.now(); clearTimeout(st); st = setTimeout(persist, 400); };
 addEventListener('visibilitychange', () => document.hidden && st && persist());
-function snap() { app.undo.push(JSON.stringify(app.project.floors)); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
+const state = () => JSON.stringify([app.project.floors, M.stdOf(app.project)]);
+function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
 function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
 function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); }
-function travel(a, b) { if (!app[a].length) return; app[b].push(JSON.stringify(app.project.floors)); app.project.floors = JSON.parse(app[a].pop()); app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
+function travel(a, b) { if (!app[a].length) return; app[b].push(state()); [app.project.floors, app.project.std] = JSON.parse(app[a].pop()); app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
 // ---------- Hinweise und Dialoge ----------
 let tt; const toast = app.toast = s => { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
@@ -112,8 +113,11 @@ function bar() {
 function hint() {
   const t = app.tool, h = $('#hint'); if (app.view === '3d' || !t) { h.className = ''; h.innerHTML = !app.floor.rooms.length && app.view === '2d' ? '' : ''; return; }
   const txt = t.mode === 'device' ? `<b>${DEV[t.type].name}</b> ${DEV[t.type].mount === 'wall' ? 'an eine Wand tippen' : 'in den Raum tippen'}` : t.mode === 'opening' ? `<b>${OPEN[t.type].name}</b> auf eine Wand tippen` : t.mode === 'line' ? `<b>${LINES[t.type].name}</b> ${t.pts.length ? 'nächsten Punkt antippen' : 'Startpunkt oder Bauteil antippen'}` : `<b>Raum zeichnen</b> ${t.pts.length < 3 ? 'Ecke für Ecke antippen' : 'zum Schließen auf die erste Ecke tippen'}`;
-  h.className = 'on'; h.innerHTML = `<span>${txt}</span>${t.pts?.length ? `<button class="ib" data-b="back1" aria-label="Letzten Punkt entfernen">${ic('undo')}</button>` : ''}<button class="btn pri" data-b="done">Fertig</button>`;
+  const hz = t.mode === 'device' && M.hzOf(t.type) ? hzChips(t.hz === 'eigen' ? null : t.hz ?? M.hzOf(t.type), t.z) : '';
+  h.className = 'on'; h.innerHTML = `${hz}<span>${txt}</span>${t.pts?.length ? `<button class="ib" data-b="back1" aria-label="Letzten Punkt entfernen">${ic('undo')}</button>` : ''}<button class="btn pri" data-b="done">Fertig</button>`;
 }
+function hzChips(on, own) { const std = M.stdOf(app.project); return `<div class="hz" role="group" aria-label="Höhe">${Object.entries({ dose: 'Steckdose', schalter: 'Schalter', arbeit: 'Arbeitsfläche' }).map(([k, n]) => `<button type="button" data-hz="${k}" aria-pressed="${on === k}"><b>${r1(std[k])} cm</b>${n}</button>`).join('')}<button type="button" data-hz="eigen" aria-pressed="${!on}"><b>${!on && own != null ? r1(own) + ' cm' : '… cm'}</b>Eigenes Maß</button></div>`; }
+function ownHeight(v, cb) { dialog('Eigene Höhe', field('v', 'Mitte der Dose über dem fertigen Fußboden', v ?? '', 'cm'), g => { const z = parseNum(g.elements.v.value); if (z == null || z < 0 || z > 400) return 'Bitte eine Höhe zwischen 0 und 400 cm eingeben.'; closeDialog(); cb(z); }, 'Übernehmen').elements.v.select(); }
 function setTool(t) { app.tool = t; app.sel = null; app.tray = null; drawSheet(); bar(); app.plan.render(); }
 function finishTool() {
   const t = app.tool; app.tool = null;
@@ -152,15 +156,19 @@ function roomDialog() {
   f.addEventListener('click', e => { const s = e.target.closest('[data-s]'); if (s) { mode = s.dataset.s; f.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b === s)); draw(); } const a = e.target.closest('[data-add]'); if (a) a.insertAdjacentHTML('beforebegin', wl(f.querySelectorAll('.wl').length + 1)); });
 }
 function startScan() {
-  if (!Br.scan(js => { try { const s = JSON.parse(js); roomMeta('Gescannten Raum übernehmen', (name, h) => { const r = edit(f => M.importScan(f, { ...s, height: h }, name)); app.select({ kind: 'rooms', id: r.id }); app.plan.fit(); toast('Scan übernommen. Maße kannst du durch Antippen korrigieren.'); }); $('#dlg [name=h]').value = m2(s.height); } catch (e) { toast('Scan konnte nicht übernommen werden: ' + e.message); } })) toast('Der Kamera-Scan funktioniert nur in der Android-App.');
+  if (!Br.scan(M.stdOf(app.project), js => { try { const s = JSON.parse(js); roomMeta('Gescannten Raum übernehmen', (name, h) => { const r = edit(f => M.importScan(f, { ...s, height: h }, name)); app.select({ kind: 'rooms', id: r.id }); app.plan.fit(); toast('Scan übernommen. Maße kannst du durch Antippen korrigieren.'); }); $('#dlg [name=h]').value = m2(s.height); } catch (e) { toast('Scan konnte nicht übernommen werden: ' + e.message); } })) toast('Der Kamera-Scan funktioniert nur in der Android-App.');
 }
 
 app.selected = () => app.sel && M.byId(app.floor[app.sel.kind] || [], app.sel.id);
 app.select = s => { app.sel = s; app.tray = null; app.full = false; drawSheet(); bar(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+// In der Küche sitzen Steckdosen meist über der Arbeitsfläche
+const stdHz = (type, room) => (/^steckdose/.test(type) && /küche/i.test(room?.name) ? 'arbeit' : M.hzOf(type));
 app.tap = (p, hit) => {
   const t = app.tool, f = app.floor, s = app.plan.v.s;
   if (!t) return app.select(hit);
-  if (t.mode === 'device') { if (!f.rooms.length) return toast('Lege zuerst einen Raum an.'); const w = DEV[t.type].mount === 'wall' && M.nearestWall(f, p); if (w && w.dd > Math.max(80, 50 / s)) return toast('Bitte näher an eine Wand tippen.'); if (!w && DEV[t.type].mount !== 'wall' && !M.roomAt(f, p)) return toast('Bitte in einen Raum tippen.'); const r = w ? w.room : M.roomAt(f, p), k = { circuit: app.lastCircuit?.[DEV[t.type].cat] || '' }; if (/^steckdose/.test(t.type) && /küche/i.test(r.name)) k.z = 115; void k.circuit; edit(q => M.addDevice(q, t.type, p, k)); navigator.vibrate?.(8); }
+  if (t.mode === 'device') { if (!f.rooms.length) return toast('Lege zuerst einen Raum an.'); const w = DEV[t.type].mount === 'wall' && M.nearestWall(f, p); if (w && w.dd > Math.max(80, 50 / s)) return toast('Bitte näher an eine Wand tippen.'); if (!w && DEV[t.type].mount !== 'wall' && !M.roomAt(f, p)) return toast('Bitte in einen Raum tippen.'); const r = w ? w.room : M.roomAt(f, p), k = { circuit: app.lastCircuit?.[DEV[t.type].cat] || '' }, std = M.stdOf(app.project);
+    if (M.hzOf(t.type)) { k.hz = t.hz === 'eigen' ? null : t.hz ?? stdHz(t.type, r); k.z = Math.min(k.hz ? std[k.hz] : t.z, r.height); const q = M.stdPlace(f, r, w.i, w.off, t.type, k.z, std); if (q) { k.off = q.off; toast(`${r1(k.z)} cm hoch, ${q.moved ? 'neben dem Nachbarn' : `${std[q.by === 'ecke' ? 'ecke' : 'tuer']} cm ${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[q.by]}`}`); } }
+    edit(q => M.addDevice(q, t.type, p, k)); navigator.vibrate?.(8); }
   else if (t.mode === 'opening') { const w = M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); edit(q => M.addOpening(q, t.type, p)); navigator.vibrate?.(8); }
   else {
     const last = t.pts.at(-1), room = t.mode === 'room';
@@ -185,7 +193,7 @@ app.dragMove = (d, a, b, thr) => {
   } else if (k === 'rooms') { M.moveRoom(f, o, b.x - a.x, b.y - a.y); const s = M.snapRoom(f, o, thr); M.moveRoom(f, o, s.x, s.y); }
   else if (k === 'lines') { const pr = o.pts[d.point - 1] || o.pts[d.point + 1]; const q = M.snapPoint(f, b, { prev: pr && !pr.dev ? pr : null, devR: thr * 1.4, wallR: thr }); o.pts[d.point] = q; }
   else if (k === 'openings') { const w = M.nearestWall(f, b); if (w) { const nw = Math.min(o.w, w.e.len); Object.assign(o, { room: w.room.id, edge: w.i, w: nw, off: r1(M.fitOff(w.e.len, Math.round(w.off), nw)) }); } }
-  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) Object.assign(o, { room: w.room.id, edge: w.i, off: r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) }); } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
+  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(f, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) }); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
   app.plan.render();
 };
 app.editEdge = i => { const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
@@ -208,7 +216,7 @@ function drawSheet() {
   if (k === 'raum') h = head('Raum anlegen') + `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`;
   else if (k === 'open') h = head('Türen und Fenster') + `<div class="tiles w3">${Object.entries(OPEN).map(([i, o]) => tile('o', i, openIco(i), o.name)).join('')}</div>`;
   else if (k === 'line') h = head('Leitung zeichnen') + `<div class="tiles">${Object.entries(LINES).map(([i, l]) => tile('l', i, lineIco(l), l.name)).join('')}</div>`;
-  else if (k) { const cs = k === 'strom' ? ['strom', 'licht'] : [k]; h = head(cs.map(c => CATS[c].name).join(' und ')) + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
+  else if (k) { const cs = k === 'strom' ? ['strom', 'licht'] : [k]; h = head(cs.map(c => CATS[c].name).join(' und '), '', k === 'strom' || k === 'daten' ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '') + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
   if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
@@ -222,8 +230,10 @@ function props() {
   if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m². Orange Maße antippen zum Ändern.`, rot + dup + del) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
   if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), (t.kind === 'door' && o.type !== 'durchgang' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid">${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>`; }
   if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.lineZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
-  const t = DEV[o.type], wall = o.edge != null, len = wall ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w;
-  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall ? '' : rot) + dup + del) + `<div class="grid">${wall ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + num('dl', 'Von linker Ecke', o.off) + num('dr', 'Von rechter Ecke', len - o.off) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>`;
+  const t = DEV[o.type], wall = o.edge != null, len = wall ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall && M.hzOf(o.type), std = M.stdOf(app.project), od = wall && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
+  const spots = hz ? M.stdSpots(f, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
+  const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall ? '' : rot) + dup + del) + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>`;
 }
 function apply(i) {
   const o = app.selected(), k = i.dataset.f, room = M.byId(app.floor.rooms, o.room), meters = k === 'height'; let v = i.value;
@@ -231,11 +241,11 @@ function apply(i) {
   edit(f => {
     const len = room && o.edge != null ? edge(room.pts, o.edge).len : 0, W = o.w ?? DEV[o.type]?.w;
     const fit = off => (o.off = r1(M.fitOff(len, off, W)));
-    if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v); else if (k === 'dr') fit(len - v);
+    if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v + M.halfGang(o.type)); else if (k === 'dr') fit(len - v - M.halfGang(o.type)); else if (k === 'do') { const q = M.openDist(f, o); if (q) fit(q.ref + q.dir * (v + M.halfGang(o.type))); }
     else if (k === 'w' || k === 'dw') { o.w = len ? Math.min(v, r1(len)) : v; if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'dd') o.d = v; else if (k === 'dh') o.h = v;
     else if (k === 'h') o.h = Math.min(v, room.height - o.sill); else if (k === 'sill') { o.sill = Math.min(v, room.height - 20); o.h = Math.min(o.h, room.height - o.sill); }
     else if (k === 'name') o.name = v.trim() || o.name; else if (k === 'type') { o.type = v; delete o.z; }
-    else if (k === 'z' && room) o.z = clamp(v, 0, room.height); else o[k] = v;
+    else if (k === 'z' && room) { o.z = clamp(v, 0, room.height); delete o.hz; } else o[k] = v;
     if (k === 'height') f.openings.forEach(q => { if (q.room === o.id) { q.sill = Math.min(q.sill, v - 20); q.h = Math.min(q.h, v - q.sill); } });
   });
 }
@@ -247,6 +257,10 @@ function click(e) {
   if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
   if (d.t) return needRoom() && setTool({ mode: 'device', type: d.t }); if (d.o) return needRoom() && setTool({ mode: 'opening', type: d.o }); if (d.l) return setTool({ mode: 'line', type: d.l, pts: [] });
   if (d.r) { app.tray = null; drawSheet(); bar(); return d.r === 'mass' ? roomDialog() : d.r === 'scan' ? startScan() : setTool({ mode: 'room', pts: [] }); }
+  if (d.hz) { const t = app.tool, o = app.selected(), std = M.stdOf(app.project), top = z => Math.min(z, M.byId(app.floor.rooms, o?.room)?.height ?? 1000);
+    if (t) { if (d.hz !== 'eigen') { t.hz = d.hz; return hint(); } return ownHeight(t.z, z => { t.hz = 'eigen'; t.z = z; hint(); }); }
+    if (d.hz !== 'eigen') return edit(() => { o.hz = d.hz; o.z = top(std[d.hz]); }); return ownHeight(r1(o.z), z => edit(() => { delete o.hz; o.z = top(z); })); }
+  if (d.spot) return edit(() => (app.selected().off = +d.spot));
   if (d.c) return edit(() => (app.selected().color = d.c));
   if (d.p) { const o = app.selected(), k = app.sel.kind;
     if (d.p === 'del') { edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : 'Gelöscht'); }
@@ -256,7 +270,7 @@ function click(e) {
   switch (d.b) {
     case 'home': return home(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
-    case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
+    case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }
 }
 const needRoom = () => app.floor.rooms.length || (toast('Lege zuerst einen Raum an.'), false);
@@ -264,6 +278,14 @@ function layersDialog() {
   const L = [...Object.entries(CATS).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandmaße', '#41545E']];
   const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(k === 'dims' ? app.layers.dims : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
   $('[data-x]', f).textContent = 'Fertig'; f.onchange = e => { app.layers[e.target.name] = e.target.checked; app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+}
+function stdDialog() {
+  const std = M.stdOf(app.project), F = [['dose', 'Steckdosen, Netzwerk, TV'], ['schalter', 'Schalter und Taster'], ['arbeit', 'Über der Arbeitsfläche'], ['tuer', 'Neben Tür und Fenster'], ['ecke', 'Von der Wandecke']];
+  const f = dialog('Standardmaße', `<div class="chips"><button type="button" data-pre="din">Üblich (DIN 18015-3)</button><button type="button" data-pre="frei">Barrierefrei (Schalter 85 cm)</button></div><h3>Höhe über fertigem Fußboden</h3><div class="grid">${F.slice(0, 3).map(([k, n]) => field(k, n, String(r1(std[k])).replace('.', ','), 'cm')).join('')}</div><h3>Abstand zur Mitte der Dose</h3><div class="grid">${F.slice(3).map(([k, n]) => field(k, n, String(r1(std[k])).replace('.', ','), 'cm')).join('')}</div><p class="hint">Höhen gelten auch für schon gesetzte Bauteile, außer du hast ein eigenes Maß eingetragen. Abstände gelten für neue Bauteile. Die Norm sieht 10 bis 30 cm neben der Rohbaukante vor.</p>`, g => {
+    const n = {}; for (const [k, name] of F) { const v = parseNum(g.elements[k].value); if (v == null || v < (k === 'tuer' || k === 'ecke' ? 5 : 0) || v > 250) return `„${name}“ passt nicht.`; n[k] = v; }
+    edit(() => M.applyStd(app.project, n)); toast('Standardmaße übernommen');
+  }, 'Übernehmen');
+  f.addEventListener('click', e => { const b = e.target.closest('[data-pre]'); if (!b) return; const v = b.dataset.pre === 'din' ? M.STD : { schalter: 85 }; for (const k in v) f.elements[k].value = String(v[k]).replace('.', ','); });
 }
 function floorsDialog() {
   const p = app.project, f = dialog('Etagen', `<div class="menu">${p.floors.map((x, i) => `<div class="fl"><button type="button" data-i="${i}" ${i === app.fi ? 'aria-current="true"' : ''}>${esc(x.name)}<small>${x.rooms.length} Räume</small></button><button type="button" class="ib" data-rn="${i}" aria-label="Umbenennen">${ic('pen')}</button>${p.floors.length > 1 ? `<button type="button" class="ib red" data-dl="${i}" aria-label="Löschen">${ic('trash')}</button>` : ''}</div>`).join('')}</div><button type="button" class="btn wide" data-nw>${ic('plus')}Etage darüber anlegen</button>`);

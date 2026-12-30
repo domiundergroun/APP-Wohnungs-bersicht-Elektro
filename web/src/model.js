@@ -5,8 +5,19 @@ export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
 // Weltweit eindeutige Kennungen, damit später mehrere Geräte dasselbe Projekt abgleichen können
 export const uid = () => (globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('')).replaceAll('-', '').slice(0, 20);
 
+// Übliche Maße in Deutschland (cm, Mitte der Dose): Höhen über fertigem Fußboden und Abstände nach DIN 18015-3.
+// Senkrechte Zone: 10 bis 30 cm neben Rohbaukante oder Ecke; 15 cm liegt darin und lässt Platz für Zarge und Rahmen.
+const r2 = v => Math.round(v * 100) / 100;
+export const STD = { dose: 30, schalter: 105, arbeit: 115, tuer: 15, ecke: 15 };
+export const HZ = { dose: 'Steckdosenhöhe', schalter: 'Schalterhöhe', arbeit: 'Über Arbeitsfläche' };
+export const stdOf = p => (p.std ??= { ...STD });
+// Welche Standardhöhe gehört zu diesem Bauteil? null = keine (z. B. Heizkörper)
+export const hzOf = type => { const t = DEV[type]; return t?.mount === 'wall' && !t.real && t.h === 8 ? (t.z === 30 ? 'dose' : t.z === 105 ? 'schalter' : null) : null; };
+// Bei Mehrfachdosen zählt das Maß bis zur Mitte der ersten Dose
+export const halfGang = type => (hzOf(type) ? (DEV[type].w - 8) / 2 : 0);
+
 export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [] });
-export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), floors: [newFloor('Erdgeschoss')] });
+export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), std: { ...STD }, floors: [newFloor('Erdgeschoss')] });
 
 export const byId = (a, id) => a.find(o => o.id === id);
 export const floorHeight = f => Math.max(0, ...f.rooms.map(r => r.height)) || 250;
@@ -64,12 +75,40 @@ export function addDevice(f, type, p, opts = {}) {
     const r = roomAt(f, p);
     Object.assign(d, { room: r?.id ?? null, x: r1(p.x), y: r1(p.y), rot: 0 });
   }
-  if (type === 'spuele' || type === 'herd') delete d.circuit, (d.circuit = '');
-  Object.assign(d, opts);
+  if (hzOf(type)) d.hz = hzOf(type);
+  Object.assign(d, opts); if (!d.hz) delete d.hz;
   f.devices.push(d);
   return d;
 }
 export const fitOff = (len, off, w) => (w >= len ? len / 2 : clamp(off, w / 2, len - w / 2));
+
+// Alle Standardplätze an einer Wand: neben Türen, Fenstern und in den Ecken
+export function stdSpots(f, room, i, type, z, std = STD) {
+  const len = edge(room.pts, i).len, half = halfGang(type), W = DEV[type].w, holes = (wallHoles(f)[`${room.id}:${i}`] || []).filter(h => z > h.z0 - 8 && z < h.z1 + 8), out = [];
+  const put = (off, dir, by, ref) => { if (off - W / 2 >= 0 && off + W / 2 <= len && !holes.some(h => off + W / 2 > h.x0 && off - W / 2 < h.x1)) out.push({ off: r2(off), dir, by, ref }); };
+  for (const h of holes) { const by = OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster'; put(h.x0 - std.tuer - half, -1, by, h.x0); put(h.x1 + std.tuer + half, 1, by, h.x1); }
+  put(std.ecke + half, 1, 'ecke', 0); put(len - std.ecke - half, -1, 'ecke', len);
+  return Object.assign(out, { holes, len });
+}
+// Nächster Standardplatz zur angetippten Stelle; ist er belegt, rückt das Bauteil im Rahmenraster daneben
+export function stdPlace(f, room, i, off, type, z, std = STD, reach = 35, self) {
+  const s = stdSpots(f, room, i, type, z, std), W = DEV[type].w, inHole = s.holes.some(h => off > h.x0 && off < h.x1);
+  const best = s.filter(c => inHole ? c.by !== 'ecke' : Math.abs(c.off - off) <= reach).sort((a, b) => Math.abs(a.off - off) - Math.abs(b.off - off))[0]; if (!best) return null;
+  let o = best.off; const others = f.devices.filter(d => d !== self && d.room === room.id && d.edge === i && Math.abs((d.z ?? 0) - z) < 7 && !DEV[d.type].real);
+  for (let n = 0, hit; n < 8 && (hit = others.find(d => Math.abs(d.off - o) < ((d.w ?? DEV[d.type].w) + W) / 2 - 1)); n++) o = r2(hit.off + best.dir * (((hit.w ?? DEV[hit.type].w) + W) / 2 - 0.9));
+  if (o - W / 2 < 0 || o + W / 2 > s.len || s.holes.some(h => o + W / 2 > h.x0 && o - W / 2 < h.x1)) return null;
+  return { ...best, off: o, moved: o !== best.off };
+}
+// Abstand zur nächsten Tür oder zum nächsten Fenster auf derselben Wand
+export function openDist(f, d) {
+  const r = byId(f.rooms, d.room), half = halfGang(d.type); let best = null; if (!r || d.edge == null) return null;
+  for (const h of wallHoles(f)[`${r.id}:${d.edge}`] || []) for (const [ref, dir] of [[h.x0, -1], [h.x1, 1]]) { const v = (d.off - ref) * dir - half; if (v > 0 && (!best || v < best.dist)) best = { dist: r1(v), ref, dir, by: OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster' }; }
+  return best;
+}
+export function applyStd(p, std) {
+  p.std = { ...std };
+  for (const f of p.floors) for (const d of f.devices) if (d.hz) d.z = Math.min(std[d.hz], byId(f.rooms, d.room)?.height ?? 1000);
+}
 
 export function addOpening(f, type, p) {
   const t = OPEN[type], w = nearestWall(f, p);
@@ -259,7 +298,7 @@ export function importScan(f, scan, name) {
   }
   for (const d of (scan.devices || [])) if (DEV[d.type] && d.edge != null) {
     const m = map(d.edge, d.off), t = DEV[d.type], len = edge(room.pts, m.edge).len;
-    f.devices.push({ id: uid(), type: d.type, room: room.id, edge: m.edge, off: r1(fitOff(len, m.off, t.w)), z: t.real || d.z == null ? t.z : Math.round(d.z), circuit: '', note: '' });
+    f.devices.push({ id: uid(), type: d.type, room: room.id, edge: m.edge, off: r1(fitOff(len, m.off, t.w)), z: t.real || d.z == null ? t.z : Math.round(d.z), ...(hzOf(d.type) && Object.hasOwn(HZ, d.hz) ? { hz: d.hz } : {}), circuit: '', note: '' });
   }
   for (const d of free0) if (DEV[d.type]) { const p = turn(d); f.devices.push({ id: uid(), type: d.type, room: room.id, x: r1(p.x + dx), y: r1(p.y + dy), rot: 0, z: 0, circuit: '', note: '' }); }
   return room;
@@ -285,6 +324,8 @@ export function parseProject(text) {
       const o = { id: d.id, type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
       if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
       for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
+      // Dateien aus Version 1.0 kennen die Höhenart noch nicht
+      const hz = p.std ? d.hz : Object.keys(HZ).find(k => STD[k] === o.z); if (o.edge != null && hzOf(o.type) && typeof hz === 'string' && Object.hasOwn(HZ, hz)) o.hz = hz;
       return o;
     });
     g.lines = (f.lines || []).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
@@ -292,7 +333,8 @@ export function parseProject(text) {
     return g;
   });
   if (!p.floors.length) p.floors = [newFloor('Erdgeschoss')];
-  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: num(p.created) ? p.created : Date.now(), updated: p.updated, floors: p.floors };
+  const std = { ...STD }; for (const k in std) if (num(p.std?.[k])) std[k] = clamp(p.std[k], k === 'tuer' || k === 'ecke' ? 5 : 0, 250);
+  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: num(p.created) ? p.created : Date.now(), updated: p.updated, std, floors: p.floors };
 }
 export function materials(p) {
   const dev = {}, line = {}, open = {};

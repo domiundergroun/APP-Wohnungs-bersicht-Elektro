@@ -24,7 +24,7 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
     private val file get() = File(File(act.cacheDir, "update").apply { mkdirs() }, "Raumader.apk")
 
     fun start(url: String, sha256: String) {
-        if (!url.startsWith(SOURCE)) return error("Diese Quelle ist nicht erlaubt.")
+        if (!SOURCE.matches(url)) return error("Diese Quelle ist nicht erlaubt.")
         if (busy) return; busy = true
         Thread {
             try { if (sha256.isEmpty() || !file.exists() || sum() != sha256) load(url, sha256); check(); act.runOnUiThread { install() } }
@@ -82,5 +82,5 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
 
     private fun error(s: String) = tell(JSONObject().put("error", s))
     private class Refused(m: String) : Exception(m)
-    companion object { const val ALLOW = 4; private const val MAX = 300_000_000L; const val SOURCE = "https://github.com/domiundergroun/Raumader/releases/download/" }
+    companion object { const val ALLOW = 4; private const val MAX = 300_000_000L; val SOURCE = Regex("https://github\\.com/domiundergroun/[\\w.-]+/releases/download/[\\w.-]+/Raumader-[\\d.]+\\.apk") }
 }

@@ -1,0 +1,290 @@
+import * as Br from './bridge.js';
+import * as M from './model.js';
+import { area, edge, dist, clamp, r1, selfIntersects, clockwise } from './geom.js';
+import { DEV, CATS, OPEN, LINES, FLOORS, WALLS, ROOMS } from './catalog.js';
+import { Plan, floorSvg, symbolSvg } from './plan2d.js';
+import { View3D } from './view3d.js';
+import { report, csv, planPng, fileName } from './export.js';
+import { demoProject } from './demo.js';
+import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
+import I from './icons.js';
+
+globalThis.RS = {};
+const app = { projects: new Map(), project: null, fi: 0, sel: null, tool: null, layers: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
+const root = $('#app');
+const ic = n => `<i class="ic">${I[n]}</i>`;
+
+// ---------- Speichern ----------
+let st;
+const persist = () => { clearTimeout(st); st = 0; const p = app.project; if (!p) return; if (Br.save(p.id, JSON.stringify(p)) === false) toast('Speichern nicht möglich. Bitte exportieren, damit nichts verloren geht.'); };
+const changed = () => { app.project.updated = Date.now(); clearTimeout(st); st = setTimeout(persist, 400); };
+addEventListener('visibilitychange', () => document.hidden && st && persist());
+function snap() { app.undo.push(JSON.stringify(app.project.floors)); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
+function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
+function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); }
+function travel(a, b) { if (!app[a].length) return; app[b].push(JSON.stringify(app.project.floors)); app.project.floors = JSON.parse(app[a].pop()); app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
+
+// ---------- Hinweise und Dialoge ----------
+let tt; const toast = app.toast = s => { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
+function dialog(title, body, ok, okText = 'Fertig', danger) {
+  closeDialog(); const d = document.createElement('div'); d.id = 'dlg';
+  d.innerHTML = `<form class="box" role="dialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2><div class="bd">${body}</div><p class="err" role="alert"></p><footer><button type="button" class="btn ghost" data-x>Abbrechen</button>${ok ? `<button class="btn ${danger ? 'danger' : 'pri'}">${okText}</button>` : ''}</footer></form>`;
+  root.append(d); const fm = $('form', d);
+  let pressed; d.onpointerdown = e => (pressed = e.target === d); // nur echte Tipps neben den Dialog schließen ihn
+  d.onclick = e => { if ((e.target === d && pressed) || e.target.closest('[data-x]')) closeDialog(); };
+  fm.onsubmit = e => { e.preventDefault(); const r = ok?.(fm); if (typeof r === 'string') $('.err', d).textContent = r; else if ($('#dlg') === d) closeDialog(); };
+  return fm;
+}
+const closeDialog = () => $('#dlg')?.remove();
+const field = (n, l, v, unit = '', extra = '') => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" value="${esc(v)}" autocomplete="off" ${unit ? 'inputmode="decimal"' : ''} ${extra}>${unit ? `<b>${unit}</b>` : ''}</span></label>`;
+
+// ---------- Startseite ----------
+function home() {
+  if (st) persist(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
+  const ps = [...app.projects.values()].sort((a, b) => b.updated - a.updated);
+  root.className = 'home';
+  root.innerHTML = `<header class="hero"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H29M7 41H18" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M25 13L16 27H24L21 37L32 22H24Z" fill="#FF8A45"/></svg><div><h1>RaumStrom</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div></header>
+  <main><div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
+  ${ps.length ? `<h2>Deine Projekte</h2><div class="cards">${ps.map(p => { const f = p.floors.find(f => f.rooms.length), n = p.floors.reduce((s, f) => s + f.rooms.length, 0), A = p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0); return `<article><button class="open" data-open="${p.id}"><div class="th">${f ? floorSvg(f, { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic('plan')}</div><b>${esc(p.name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : 'Noch leer'}<br>Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}</small></button><button class="ib more" data-more="${p.id}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; }).join('')}</div>` : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}
+  <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button></main><div id="toast" role="status"></div>`;
+  root.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const { a, open: o, more } = b.dataset;
+    if (o) open(app.projects.get(o)); if (more) projectMenu(app.projects.get(more));
+    if (a === 'imp') importProject(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
+    if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>', f => { const p = M.newProject(f.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); roomDialog(); }, 'Anlegen').name.focus();
+  };
+}
+function projectMenu(p) {
+  const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button><button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
+  f.onclick = e => { const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
+    if (m === 'exp') exportDialog(p);
+    if (m === 'ren') dialog('Umbenennen', field('name', 'Name', p.name), g => { p.name = g.name.value.trim() || p.name; p.updated = Date.now(); Br.save(p.id, JSON.stringify(p)); home(); }, 'Speichern');
+    if (m === 'dup') { const q = structuredClone(p); q.id = M.uid(); q.name += ' (Kopie)'; q.updated = Date.now(); app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); home(); }
+    if (m === 'del') dialog('Projekt löschen?', `<p>„${esc(p.name)}“ wird endgültig vom Gerät gelöscht.</p>`, () => { app.projects.delete(p.id); Br.remove(p.id); home(); }, 'Löschen', true);
+  };
+}
+function importProject() {
+  Br.pickFile(t => {
+    let p; try { p = M.parseProject(t); } catch (e) { return toast(e.message); }
+    const put = q => { app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); home(); toast(`„${q.name}“ importiert`); };
+    if (!app.projects.has(p.id)) return put(p);
+    const f = dialog('Projekt ist schon vorhanden', `<p>„${esc(p.name)}“ gibt es bereits auf diesem Gerät.</p><button type="button" class="btn wide" data-n>Als Kopie importieren</button>`, () => put(p), 'Ersetzen', true);
+    $('[data-n]', f).onclick = () => { p.id = M.uid(); p.name += ' (Import)'; put(p); };
+  });
+}
+function exportDialog(p) {
+  const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
+  const it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
+    if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
+    try {
+      if (b.dataset.e === 'json') await Br.shareFile(n + '.raumstrom.json', 'application/json', JSON.stringify(p), w);
+      if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
+      if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
+      if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
+    } catch (x) { toast('Export fehlgeschlagen: ' + x.message); }
+  };
+}
+
+// ---------- Editor ----------
+const DOCK = [['raum', 'room', 'Räume'], ['open', 'door', 'Türen'], ['strom', 'plug', 'Elektro'], ['daten', 'net', 'Daten'], ['wasser', 'drop', 'Wasser'], ['heizung', 'heat', 'Heizung'], ['geraet', 'fridge', 'Geräte'], ['line', 'route', 'Leitung']];
+function open(p) {
+  Object.assign(app, { project: p, fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
+  root.className = 'ed'; root.onclick = null;
+  root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
+  <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
+  <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
+  <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(([k, i, n]) => `<button data-d="${k}">${ic(i)}<span>${n}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
+  app.plan = new Plan($('#s2'), app); app.v3 = new View3D($('#s3'), app);
+  root.onclick = click; joystick(); bar(); drawSheet(); app.plan.fit();
+  new ResizeObserver(() => app.plan?.render()).observe($('#s2'));
+}
+function bar() {
+  $('.ttl b').textContent = app.project.name; $('.ttl small').innerHTML = esc(app.floor.name) + ic('down');
+  $('[data-b=undo]').disabled = !app.undo.length; $('[data-b=redo]').disabled = !app.redo.length;
+  document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === app.view));
+  document.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === app.tray));
+  const v = app.v3; for (const [k, on] of [['model', v.mode === 'model'], ['walk', v.mode === 'walk'], ['night', v.night], ['lines', v.showLines]]) $(`[data-3=${k}]`).setAttribute('aria-pressed', on);
+  $('#joy').hidden = $('#where').hidden = v.mode !== 'walk'; root.classList.toggle('v3', app.view === '3d');
+  hint();
+}
+function hint() {
+  const t = app.tool, h = $('#hint'); if (app.view === '3d' || !t) { h.className = ''; h.innerHTML = !app.floor.rooms.length && app.view === '2d' ? '' : ''; return; }
+  const txt = t.mode === 'device' ? `<b>${DEV[t.type].name}</b> ${DEV[t.type].mount === 'wall' ? 'an eine Wand tippen' : 'in den Raum tippen'}` : t.mode === 'opening' ? `<b>${OPEN[t.type].name}</b> auf eine Wand tippen` : t.mode === 'line' ? `<b>${LINES[t.type].name}</b> ${t.pts.length ? 'nächsten Punkt antippen' : 'Startpunkt oder Bauteil antippen'}` : `<b>Raum zeichnen</b> ${t.pts.length < 3 ? 'Ecke für Ecke antippen' : 'zum Schließen auf die erste Ecke tippen'}`;
+  h.className = 'on'; h.innerHTML = `<span>${txt}</span>${t.pts?.length ? `<button class="ib" data-b="back1" aria-label="Letzten Punkt entfernen">${ic('undo')}</button>` : ''}<button class="btn pri" data-b="done">Fertig</button>`;
+}
+function setTool(t) { app.tool = t; app.sel = null; app.tray = null; drawSheet(); bar(); app.plan.render(); }
+function finishTool() {
+  const t = app.tool; app.tool = null;
+  if (t?.mode === 'line' && t.pts.length > 1) { const l = { id: M.uid(), type: t.type, note: '', pts: t.pts }; edit(f => f.lines.push(l)); app.select({ kind: 'lines', id: l.id }); }
+  else if (t?.mode === 'room' && t.pts.length > 2) closeRoom(t.pts);
+  bar(); app.plan.render();
+}
+function closeRoom(pts) {
+  if (selfIntersects(pts)) { toast('Die Wände überkreuzen sich. Bitte den letzten Punkt zurücknehmen.'); app.tool = { mode: 'room', pts }; return; }
+  app.tool = null;
+  roomMeta('Raum anlegen', (name, h) => { const r = edit(f => M.addRoom(f, { name, height: h, pts })); app.select({ kind: 'rooms', id: r.id }); });
+}
+const nameField = (v = '') => `${field('name', 'Name', v, '', 'list="rn" placeholder="z. B. Wohnzimmer"')}<datalist id="rn">${ROOMS.map(r => `<option>${r}`).join('')}</datalist><div class="chips">${ROOMS.slice(0, 8).map(r => `<button type="button" data-n="${r}">${r}</button>`).join('')}</div>`;
+const wireNames = f => $('.chips', f).addEventListener('click', e => { const n = e.target.dataset.n; if (n) f.elements.name.value = n; });
+const lastH = () => app.floor.rooms.at(-1)?.height ?? 250;
+const okH = v => v != null && v >= 100 && v <= 1000;
+function roomMeta(title, cb) { const f = dialog(title, nameField() + field('h', 'Raumhöhe', m2(lastH()), 'm'), g => { const h = parseMeters(g.elements.h.value); if (!okH(h)) return 'Die Raumhöhe muss zwischen 1 und 10 m liegen.'; closeDialog(); cb(g.elements.name.value.trim() || 'Raum', h); }, 'Anlegen'); wireNames(f); }
+function roomDialog() {
+  const f = dialog('Raum nach Maß', nameField() + `<div class="seg wide" role="group"><button type="button" data-s="r" aria-pressed="true">Rechteck</button><button type="button" data-s="l" aria-pressed="false">L-Form</button><button type="button" data-s="w" aria-pressed="false">Wand für Wand</button></div><div class="dims"></div>${field('h', 'Raumhöhe', m2(lastH()), 'm')}`, g => {
+    const v = n => parseMeters(g.elements[n]?.value ?? ''), h = v('h'); if (!okH(h)) return 'Die Raumhöhe muss zwischen 1 und 10 m liegen.';
+    let pts; const o = M.freeSpot(app.floor);
+    if (mode === 'w') {
+      const w = [...g.querySelectorAll('.wl')].map(x => ({ len: parseMeters($('input', x).value), t: +$('select', x).value })); if (w.length < 2 || w.some(x => !x.len)) return 'Bitte jede Wandlänge eintragen.';
+      let p = { ...o }, a = 0; pts = [{ ...p }]; for (const x of w) { p = { x: p.x + Math.cos(a) * x.len, y: p.y + Math.sin(a) * x.len }; pts.push(p); a += (x.t * Math.PI) / 180; }
+      if (dist(pts.at(-1), pts[0]) < 12) pts.pop(); if (pts.length < 3) return 'Ein Raum braucht mindestens drei Wände.'; if (selfIntersects(pts)) return 'Mit diesen Maßen überkreuzen sich Wände. Bitte Längen und Richtungen prüfen.';
+    } else {
+      const l = v('l'), b = v('b'); if (!l || !b || l < 30 || b < 30) return 'Bitte Länge und Breite in Metern eintragen, z. B. 4,25.'; if (l > 10000 || b > 10000) return 'Das Maß ist zu groß.';
+      if (mode === 'l') { const cl = v('cl'), cb = v('cb'); if (!cl || !cb || cl >= l || cb >= b) return 'Die Aussparung muss kleiner als der Raum sein.'; pts = M.lshape(o.x, o.y, l, b, cl, cb); } else pts = M.rect(o.x, o.y, l, b);
+    }
+    const r = edit(fl => M.addRoom(fl, { name: g.elements.name.value.trim() || 'Raum ' + (fl.rooms.length + 1), height: h, pts })); app.select({ kind: 'rooms', id: r.id }); app.plan.fit(); toast('Raum angelegt. Zum Verschieben ziehen, er rastet an Nachbarwänden ein.');
+  }, 'Anlegen');
+  let mode = 'r'; const D = $('.dims', f);
+  const wl = (n) => `<div class="wl"><b>${n}</b><span class="in"><input inputmode="decimal" placeholder="Länge" aria-label="Länge Wand ${n}"><b>m</b></span><select aria-label="Danach"><option value="90">dann rechts ↴</option><option value="-90">dann links ↰</option><option value="45">45° rechts</option><option value="-45">45° links</option></select></div>`;
+  const draw = () => { D.innerHTML = mode === 'w' ? `<p class="hint">Beginne oben links und gehe im Uhrzeigersinn. Die letzte Wand schließt die App selbst.</p>${wl(1)}${wl(2)}${wl(3)}<button type="button" class="btn ghost" data-add>${ic('plus')}Weitere Wand</button>` : `<div class="two">${field('l', 'Länge', '', 'm', 'placeholder="4,25"')}${field('b', 'Breite', '', 'm', 'placeholder="3,60"')}</div>` + (mode === 'l' ? `<p class="hint">Aussparung unten rechts (später drehbar)</p><div class="two">${field('cl', 'Länge', '', 'm')}${field('cb', 'Breite', '', 'm')}</div>` : ''); };
+  draw(); wireNames(f);
+  f.addEventListener('click', e => { const s = e.target.closest('[data-s]'); if (s) { mode = s.dataset.s; f.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b === s)); draw(); } const a = e.target.closest('[data-add]'); if (a) a.insertAdjacentHTML('beforebegin', wl(f.querySelectorAll('.wl').length + 1)); });
+}
+function startScan() {
+  if (!Br.scan(js => { try { const s = JSON.parse(js); roomMeta('Gescannten Raum übernehmen', (name, h) => { const r = edit(f => M.importScan(f, { ...s, height: h }, name)); app.select({ kind: 'rooms', id: r.id }); app.plan.fit(); toast('Scan übernommen. Maße kannst du durch Antippen korrigieren.'); }); $('#dlg [name=h]').value = m2(s.height); } catch (e) { toast('Scan konnte nicht übernommen werden: ' + e.message); } })) toast('Der Kamera-Scan funktioniert nur in der Android-App.');
+}
+
+app.selected = () => app.sel && M.byId(app.floor[app.sel.kind] || [], app.sel.id);
+app.select = s => { app.sel = s; app.tray = null; app.full = false; drawSheet(); bar(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+app.tap = (p, hit) => {
+  const t = app.tool, f = app.floor, s = app.plan.v.s;
+  if (!t) return app.select(hit);
+  if (t.mode === 'device') { if (!f.rooms.length) return toast('Lege zuerst einen Raum an.'); const w = DEV[t.type].mount === 'wall' && M.nearestWall(f, p); if (w && w.dd > Math.max(80, 50 / s)) return toast('Bitte näher an eine Wand tippen.'); if (!w && DEV[t.type].mount !== 'wall' && !M.roomAt(f, p)) return toast('Bitte in einen Raum tippen.'); const r = w ? w.room : M.roomAt(f, p), k = { circuit: app.lastCircuit?.[DEV[t.type].cat] || '' }; if (/^steckdose/.test(t.type) && /küche/i.test(r.name)) k.z = 115; void k.circuit; edit(q => M.addDevice(q, t.type, p, k)); navigator.vibrate?.(8); }
+  else if (t.mode === 'opening') { const w = M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); edit(q => M.addOpening(q, t.type, p)); navigator.vibrate?.(8); }
+  else {
+    const last = t.pts.at(-1), room = t.mode === 'room';
+    if (room && t.pts.length > 2 && dist(p, t.pts[0]) < 26 / s) return closeRoom(t.pts), bar(), app.plan.render();
+    const prev = last && (last.dev ? M.linePts(f, { pts: [last] })[0] : last);
+    let q = M.snapPoint(f, p, room ? { prev, grid: 10 } : { prev, devR: 26 / s, wallR: 16 / s });
+    if (room && t.pts.length > 1) { if (Math.abs(q.x - t.pts[0].x) < 14 / s) q.x = t.pts[0].x; if (Math.abs(q.y - t.pts[0].y) < 14 / s) q.y = t.pts[0].y; }
+    if (last && (q.dev ? q.dev === last.dev : dist(q, last) < 2)) return finishTool();
+    t.pts.push(q); hint(); app.plan.render();
+  }
+};
+let base;
+app.dragStart = () => { base = JSON.stringify(app.floor); snap(); };
+app.dragCancel = () => { if (!base) return; app.project.floors[app.fi] = JSON.parse(base); app.undo.pop(); base = null; app.plan.render(); };
+app.dragEnd = () => { base = null; const o = app.selected(); if (app.sel?.kind === 'rooms' && o && (selfIntersects(o.pts) || Math.abs(area(o.pts)) < 2500)) { travel('undo', 'redo'); app.redo.pop(); bar(); return toast('Diese Form ist nicht möglich.'); } if (app.sel?.kind === 'rooms') { fixWinding(o); } refresh(); };
+function fixWinding(r) { if (area(r.pts) < 0) { r.pts = clockwise(r.pts); } }
+app.dragMove = (d, a, b, thr) => {
+  app.project.floors[app.fi] = JSON.parse(base); const f = app.floor, o = app.selected(), k = app.sel.kind;
+  if (k === 'rooms' && d.corner != null) {
+    const n = o.pts.length, pv = o.pts[(d.corner + n - 1) % n], nx = o.pts[(d.corner + 1) % n], c = o.pts[d.corner]; let q = { x: Math.round(b.x / 5) * 5, y: Math.round(b.y / 5) * 5 };
+    for (const w of [pv, nx]) { if (Math.abs(b.x - w.x) < thr) q.x = w.x; if (Math.abs(b.y - w.y) < thr) q.y = w.y; } Object.assign(c, q); M.refit(f, o);
+  } else if (k === 'rooms') { M.moveRoom(f, o, b.x - a.x, b.y - a.y); const s = M.snapRoom(f, o, thr); M.moveRoom(f, o, s.x, s.y); }
+  else if (k === 'lines') { const pr = o.pts[d.point - 1] || o.pts[d.point + 1]; const q = M.snapPoint(f, b, { prev: pr && !pr.dev ? pr : null, devR: thr * 1.4, wallR: thr }); o.pts[d.point] = q; }
+  else if (k === 'openings') { const w = M.nearestWall(f, b); if (w) { const nw = Math.min(o.w, w.e.len); Object.assign(o, { room: w.room.id, edge: w.i, w: nw, off: r1(M.fitOff(w.e.len, Math.round(w.off), nw)) }); } }
+  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) Object.assign(o, { room: w.room.id, edge: w.i, off: r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) }); } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
+  app.plan.render();
+};
+app.editEdge = i => { const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
+app.onRoom = r => { const w = $('#where'); if (w) w.textContent = r.name; };
+app.nextFloor = () => { const n = app.project.floors.length; if (n < 2) return toast('Es gibt noch keine weitere Etage.'); setFloor((app.fi + 1) % n); toast(app.floor.name); };
+function setFloor(i) { app.fi = i; app.sel = app.tool = null; drawSheet(); bar(); app.plan.fit(); if (app.view === '3d') { app.v3.curRoom = null; app.v3.lit = null; app.v3.build(); app.v3.mode === 'walk' ? app.v3.enterWalk(true) : app.v3.frame(); app.v3.wake(); } }
+function setView(v) {
+  if (v === app.view) return; if (v === '3d' && !app.floor.rooms.length) return toast('Lege zuerst einen Raum an.');
+  if (app.tool) finishTool(); app.view = v; app.tray = null; $('#s2').hidden = v === '3d'; $('#s3').hidden = v !== '3d';
+  try { app.v3.show(v === '3d'); } catch (e) { console.error(e); app.view = '2d'; $('#s2').hidden = false; $('#s3').hidden = true; toast('3D wird auf diesem Gerät nicht unterstützt.'); }
+  bar(); drawSheet(); app.plan.render();
+}
+
+// ---------- Auswahl- und Eigenschaftenblatt ----------
+const tile = (k, v, ico, name) => `<button class="tile" data-${k}="${v}">${ico}<span>${name}</span></button>`;
+const lineIco = t => `<svg width="44" height="44" viewBox="0 0 44 44"><path d="M4 34V14H26V30H40" fill="none" stroke="${t.color}" stroke-width="${t.r > 1 ? 4 : 2.6}" stroke-dasharray="${t.dash || ''}"/></svg>`;
+function openIco(id) { const f = M.newFloor(''), r = M.addRoom(f, { name: '', pts: M.rect(0, 0, 220, 130) }); r.name = ''; M.addOpening(f, id, { x: 110, y: 1 }); return floorSvg(f, { w: 84, h: 46, pad: 26, print: false, bg: 'none' }).replace(/<text[^]*?<\/text>/g, ''); }
+function drawSheet() {
+  const s = $('#sheet'), k = app.tray; let h = '';
+  if (k === 'raum') h = head('Raum anlegen') + `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`;
+  else if (k === 'open') h = head('Türen und Fenster') + `<div class="tiles w3">${Object.entries(OPEN).map(([i, o]) => tile('o', i, openIco(i), o.name)).join('')}</div>`;
+  else if (k === 'line') h = head('Leitung zeichnen') + `<div class="tiles">${Object.entries(LINES).map(([i, l]) => tile('l', i, lineIco(l), l.name)).join('')}</div>`;
+  else if (k) { const cs = k === 'strom' ? ['strom', 'licht'] : [k]; h = head(cs.map(c => CATS[c].name).join(' und ')) + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
+  else if (app.sel) h = props();
+  s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
+  if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
+}
+const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
+const num = (k, l, v, u = 'cm') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" inputmode="decimal" value="${u === 'm' ? m2(v) : String(r1(v)).replace('.', ',')}"><b>${u}</b></span></label>`;
+const txt = (k, l, v, ph = '') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" value="${esc(v)}" placeholder="${ph}"></span></label>`;
+function props() {
+  const f = app.floor, o = app.selected(); if (!o) return ''; const k = app.sel.kind, room = M.byId(f.rooms, o.room);
+  const del = `<button class="ib red" data-p="del" aria-label="Löschen">${ic('trash')}</button>`, dup = `<button class="ib" data-p="dup" aria-label="Duplizieren">${ic('copy')}</button>`, rot = `<button class="ib" data-p="rot" aria-label="Um 90 Grad drehen">${ic('rotate')}</button>`;
+  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m². Orange Maße antippen zum Ändern.`, rot + dup + del) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
+  if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), (t.kind === 'door' && o.type !== 'durchgang' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid">${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>`; }
+  if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.lineZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
+  const t = DEV[o.type], wall = o.edge != null, len = wall ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w;
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall ? '' : rot) + dup + del) + `<div class="grid">${wall ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + num('dl', 'Von linker Ecke', o.off) + num('dr', 'Von rechter Ecke', len - o.off) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>`;
+}
+function apply(i) {
+  const o = app.selected(), k = i.dataset.f, room = M.byId(app.floor.rooms, o.room), meters = k === 'height'; let v = i.value;
+  if (!['name', 'floor', 'type', 'note', 'circuit'].includes(k)) { v = meters ? parseMeters(v) : parseNum(v); if (v == null || v < 0 || v > 5000 || (meters && !okH(v)) || (['w', 'h', 'dw', 'dd', 'dh'].includes(k) && v < 1)) { toast('Dieser Wert passt nicht.'); return drawSheet(); } }
+  edit(f => {
+    const len = room && o.edge != null ? edge(room.pts, o.edge).len : 0, W = o.w ?? DEV[o.type]?.w;
+    const fit = off => (o.off = r1(M.fitOff(len, off, W)));
+    if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v); else if (k === 'dr') fit(len - v);
+    else if (k === 'w' || k === 'dw') { o.w = len ? Math.min(v, r1(len)) : v; if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'dd') o.d = v; else if (k === 'dh') o.h = v;
+    else if (k === 'h') o.h = Math.min(v, room.height - o.sill); else if (k === 'sill') { o.sill = Math.min(v, room.height - 20); o.h = Math.min(o.h, room.height - o.sill); }
+    else if (k === 'name') o.name = v.trim() || o.name; else if (k === 'type') { o.type = v; delete o.z; }
+    else if (k === 'z' && room) o.z = clamp(v, 0, room.height); else o[k] = v;
+    if (k === 'height') f.openings.forEach(q => { if (q.room === o.id) { q.sill = Math.min(q.sill, v - 20); q.h = Math.min(q.h, v - q.sill); } });
+  });
+}
+
+function click(e) {
+  const b = e.target.closest('button'); if (!b || b.closest('#dlg')) return; const d = b.dataset;
+  if (d.v) return setView(d.v);
+  if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter und Türen lassen sich antippen.'); } } return bar(); }
+  if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
+  if (d.t) return needRoom() && setTool({ mode: 'device', type: d.t }); if (d.o) return needRoom() && setTool({ mode: 'opening', type: d.o }); if (d.l) return setTool({ mode: 'line', type: d.l, pts: [] });
+  if (d.r) { app.tray = null; drawSheet(); bar(); return d.r === 'mass' ? roomDialog() : d.r === 'scan' ? startScan() : setTool({ mode: 'room', pts: [] }); }
+  if (d.c) return edit(() => (app.selected().color = d.c));
+  if (d.p) { const o = app.selected(), k = app.sel.kind;
+    if (d.p === 'del') { edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : 'Gelöscht'); }
+    if (d.p === 'rot') return edit(f => (k === 'rooms' ? M.rotateRoom(f, o) : (o.rot = ((o.rot || 0) + 90) % 360)));
+    if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
+    if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
+  switch (d.b) {
+    case 'home': return home(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
+    case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
+  }
+}
+const needRoom = () => app.floor.rooms.length || (toast('Lege zuerst einen Raum an.'), false);
+function layersDialog() {
+  const L = [...Object.entries(CATS).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandmaße', '#41545E']];
+  const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(k === 'dims' ? app.layers.dims : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
+  $('[data-x]', f).textContent = 'Fertig'; f.onchange = e => { app.layers[e.target.name] = e.target.checked; app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+}
+function floorsDialog() {
+  const p = app.project, f = dialog('Etagen', `<div class="menu">${p.floors.map((x, i) => `<div class="fl"><button type="button" data-i="${i}" ${i === app.fi ? 'aria-current="true"' : ''}>${esc(x.name)}<small>${x.rooms.length} Räume</small></button><button type="button" class="ib" data-rn="${i}" aria-label="Umbenennen">${ic('pen')}</button>${p.floors.length > 1 ? `<button type="button" class="ib red" data-dl="${i}" aria-label="Löschen">${ic('trash')}</button>` : ''}</div>`).join('')}</div><button type="button" class="btn wide" data-nw>${ic('plus')}Etage darüber anlegen</button>`);
+  f.onclick = e => { const b = e.target.closest('button'); if (!b) return; const { i, rn, dl } = b.dataset;
+    if (i != null) { closeDialog(); setFloor(+i); }
+    if (rn != null) dialog('Etage umbenennen', field('name', 'Name', p.floors[rn].name), g => { edit(() => (p.floors[rn].name = g.elements.name.value.trim() || p.floors[rn].name)); }, 'Speichern');
+    if (dl != null) dialog('Etage löschen?', `<p>„${esc(p.floors[dl].name)}“ mit ${p.floors[dl].rooms.length} Räumen wird gelöscht.</p>`, () => { edit(() => p.floors.splice(+dl, 1)); setFloor(0); }, 'Löschen', true);
+    if ('nw' in b.dataset) { const n = p.floors.length, names = ['Erdgeschoss', '1. Obergeschoss', '2. Obergeschoss', '3. Obergeschoss']; const g = dialog('Neue Etage', field('name', 'Name', names[n] || `Etage ${n + 1}`) + (app.floor.rooms.length ? `<label class="tg"><span>Räume von „${esc(app.floor.name)}“ übernehmen</span><input type="checkbox" name="cp"></label>` : ''), q => { edit(() => { const nf = M.newFloor(q.elements.name.value.trim() || 'Etage'); if (q.elements.cp?.checked) nf.rooms = app.floor.rooms.map(r => ({ ...structuredClone(r), id: M.uid() })); p.floors.push(nf); }); closeDialog(); setFloor(p.floors.length - 1); }, 'Anlegen'); void g; }
+  };
+}
+function joystick() {
+  const j = $('#joy'), n = $('i', j); let id = null; const R = 44;
+  const mv = e => { const b = j.getBoundingClientRect(); let x = (e.clientX - b.left - b.width / 2) / R, y = (e.clientY - b.top - b.height / 2) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } n.style.transform = `translate(${x * R}px,${y * R}px)`; app.v3.move = { x, y }; app.v3.wake(); };
+  j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => e.pointerId === id && mv(e);
+  j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
+}
+RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
+RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => { importText(t); };
+function importText(t) { try { const p = M.parseProject(t); if (app.projects.has(p.id)) { p.id = M.uid(); p.name += ' (Import)'; } app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); home(); toast(`„${p.name}“ importiert`); } catch (e) { toast(e.message); } }
+
+let broken = 0;
+for (const t of Br.loadAll()) try { const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
+home(); if (broken) toast(`${broken} Projekt konnte nicht gelesen werden.`);
+

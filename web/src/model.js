@@ -1,0 +1,306 @@
+import { area, clockwise, edge, onEdge, project, dist, bbox, centroid, clamp, inside, segDist, r1 } from './geom.js';
+import { DEV, OPEN, LINES, floorFor } from './catalog.js';
+
+export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
+// Weltweit eindeutige Kennungen, damit später mehrere Geräte dasselbe Projekt abgleichen können
+export const uid = () => (globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('')).replaceAll('-', '').slice(0, 20);
+
+export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [] });
+export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), floors: [newFloor('Erdgeschoss')] });
+
+export const byId = (a, id) => a.find(o => o.id === id);
+export const floorHeight = f => Math.max(0, ...f.rooms.map(r => r.height)) || 250;
+
+export function addRoom(f, { name, pts, height = 250, floor }) {
+  pts = clockwise(pts.map(p => ({ x: r1(p.x), y: r1(p.y) })));
+  const room = { id: uid(), name: name || 'Raum', pts, height, floor: floor || floorFor(name || ''), color: '#F6F3EC' };
+  f.rooms.push(room);
+  return room;
+}
+export const rect = (x, y, w, h) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+export const lshape = (x, y, w, h, cw, ch) => // Ecke rechts unten ausgespart
+  [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h - ch }, { x: x + w - cw, y: y + h - ch }, { x: x + w - cw, y: y + h }, { x, y: y + h }];
+export function freeSpot(f) {
+  if (!f.rooms.length) return { x: 0, y: 0 };
+  const b = bbox(f.rooms.flatMap(r => r.pts));
+  return { x: b.x1 + INNER, y: b.y0 };
+}
+
+export function devPos(f, d) { // Grundpunkt + Richtung in den Raum
+  const r = byId(f.rooms, d.room);
+  if (d.edge != null && r) {
+    const e = edge(r.pts, d.edge % r.pts.length);
+    const p = onEdge(e, clamp(d.off, 0, e.len));
+    return { ...p, n: e.n, rot: Math.atan2(e.d.y, e.d.x) };
+  }
+  const rot = ((d.rot || 0) * Math.PI) / 180;
+  return { x: d.x, y: d.y, rot, n: { x: -Math.sin(rot), y: Math.cos(rot) } };
+}
+export const devZ = (f, d) => {
+  const t = DEV[d.type];
+  if (t.mount === 'ceiling') return (byId(f.rooms, d.room)?.height ?? floorHeight(f)) - (d.type === 'pendel' ? 0 : 1);
+  return t.mount === 'floor' ? 0 : t.real ? d.z + (d.h ?? t.h) / 2 : d.z;
+};
+export function nearestWall(f, p, max = Infinity) {
+  let best = null;
+  for (const r of f.rooms) r.pts.forEach((_, i) => {
+    const e = edge(r.pts, i);
+    let dd = segDist(p, e.a, e.b);
+    if (project(p, e).dn < 0) dd += 3; // bei Doppelwand den Raum bevorzugen, in dem der Finger liegt
+    if (dd < max && (!best || dd < best.dd)) best = { room: r, i, e, off: clamp(project(p, e).off, 0, e.len), dd };
+  });
+  return best;
+}
+export const roomAt = (f, p) => f.rooms.findLast(r => inside(p, r.pts));
+
+export function addDevice(f, type, p, opts = {}) {
+  const t = DEV[type];
+  const d = { id: uid(), type, z: t.z, circuit: '', note: '' };
+  if (t.mount === 'wall') {
+    const w = nearestWall(f, p);
+    if (!w) return null;
+    Object.assign(d, { room: w.room.id, edge: w.i, off: r1(fitOff(w.e.len, w.off, t.w)) });
+  } else {
+    const r = roomAt(f, p);
+    Object.assign(d, { room: r?.id ?? null, x: r1(p.x), y: r1(p.y), rot: 0 });
+  }
+  if (type === 'spuele' || type === 'herd') delete d.circuit, (d.circuit = '');
+  Object.assign(d, opts);
+  f.devices.push(d);
+  return d;
+}
+export const fitOff = (len, off, w) => (w >= len ? len / 2 : clamp(off, w / 2, len - w / 2));
+
+export function addOpening(f, type, p) {
+  const t = OPEN[type], w = nearestWall(f, p);
+  if (!w) return null;
+  const width = Math.min(t.w, w.e.len);
+  const o = { id: uid(), type, room: w.room.id, edge: w.i, off: r1(fitOff(w.e.len, w.off, width)), w: width,
+    h: Math.min(t.h, w.room.height - t.sill), sill: t.sill, hinge: 0, side: 0 };
+  f.openings.push(o);
+  return o;
+}
+// Gegenüberliegende Raumwand hinter einer Öffnung
+export function neighbor(f, o) {
+  const r = byId(f.rooms, o.room); if (!r) return null;
+  const e = edge(r.pts, o.edge % r.pts.length), c = onEdge(e, o.off);
+  let best = null;
+  for (const q of f.rooms) if (q !== r) q.pts.forEach((_, i) => {
+    const g = edge(q.pts, i);
+    if (g.n.x * e.n.x + g.n.y * e.n.y > -0.995) return;
+    const pr = project(c, g), gap = -pr.dn;
+    if (gap < -1 || gap > OUTER * 2 || pr.off < o.w / 2 - 3 || pr.off > g.len - o.w / 2 + 3) return;
+    if (!best || gap < best.gap) best = { room: q, i, off: pr.off, gap: Math.max(gap, 0) };
+  });
+  return best;
+}
+// Löcher je Wand: eigene Öffnungen plus die der Nachbarräume
+export function wallHoles(f) {
+  const map = {}, put = (r, i, h) => (map[`${r}:${i}`] ??= []).push(h);
+  for (const o of f.openings) {
+    const r = byId(f.rooms, o.room); if (!r) continue;
+    const mk = off => ({ x0: off - o.w / 2, x1: off + o.w / 2, z0: o.sill, z1: o.sill + o.h, o });
+    put(r.id, o.edge % r.pts.length, mk(o.off));
+    const nb = neighbor(f, o);
+    if (nb) put(nb.room.id, nb.i, { ...mk(nb.off), foreign: true });
+  }
+  return map;
+}
+
+export function moveRoom(f, r, dx, dy) {
+  const mv = p => { p.x = r1(p.x + dx); p.y = r1(p.y + dy); };
+  r.pts.forEach(mv);
+  f.devices.forEach(d => d.room === r.id && d.edge == null && mv(d));
+  const box = f.rooms.filter(q => q !== r);
+  f.lines.forEach(l => l.pts.forEach(p => { // Leitungspunkte, die nur in diesem Raum liegen
+    const old = { x: p.x - dx, y: p.y - dy };
+    if (!p.dev && inRoom({ x: p.x + dx, y: p.y + dy }, r) && !box.some(q => inside(p, q.pts))) mv(p); void old;
+  }));
+}
+const inRoom = (p, r) => inside(p, r.pts) || r.pts.some((a, i) => segDist(p, a, r.pts[(i + 1) % r.pts.length]) < 3);
+
+export function snapRoom(f, r, thr) { // zieht den Raum an Nachbarwände (Wandstärke dazwischen) oder auf Fluchten
+  let bx = null, by = null;
+  const cand = (best, v) => (Math.abs(v) <= thr && (!best || Math.abs(v) < Math.abs(best.v)) ? { v } : best);
+  for (let i = 0; i < r.pts.length; i++) {
+    const e = edge(r.pts, i);
+    for (const q of f.rooms) if (q !== r) for (let j = 0; j < q.pts.length; j++) {
+      const g = edge(q.pts, j), anti = e.n.x * g.n.x + e.n.y * g.n.y < -0.99;
+      const same = e.n.x * g.n.x + e.n.y * g.n.y > 0.99;
+      if (!anti && !same) continue;
+      if (Math.abs(e.n.x) > 0.99) bx = cand(bx, g.a.x + (anti ? -g.n.x * INNER : 0) - e.a.x);
+      if (Math.abs(e.n.y) > 0.99) by = cand(by, g.a.y + (anti ? -g.n.y * INNER : 0) - e.a.y);
+    }
+  }
+  return { x: bx?.v ?? 0, y: by?.v ?? 0 };
+}
+export function rotateRoom(f, r) {
+  const c = centroid(r.pts), rot = p => { const x = p.x - c.x, y = p.y - c.y; p.x = r1(c.x - y); p.y = r1(c.y + x); };
+  r.pts.forEach(rot);
+  f.devices.forEach(d => { if (d.room === r.id && d.edge == null) { rot(d); d.rot = ((d.rot || 0) + 90) % 360; } });
+}
+export function setEdgeLength(f, r, i, len) { // verschiebt die folgende Wand parallel
+  const n = r.pts.length, e = edge(r.pts, i), k = len - e.len;
+  const a = r.pts[(i + 1) % n], b = r.pts[(i + 2) % n];
+  for (const p of [a, b]) { p.x = r1(p.x + e.d.x * k); p.y = r1(p.y + e.d.y * k); }
+  refit(f, r);
+}
+export function refit(f, r) { // Bauteile nach Größenänderung wieder auf die Wand holen
+  const W = o => o.w ?? DEV[o.type]?.w ?? 0;
+  for (const o of [...f.openings, ...f.devices]) if (o.room === r.id && o.edge != null) {
+    const len = edge(r.pts, o.edge).len;
+    if (OPEN[o.type]) o.w = Math.min(o.w, r1(len));
+    o.off = r1(fitOff(len, o.off, W(o)));
+  }
+}
+export function removeRoom(f, r) {
+  f.rooms = f.rooms.filter(x => x !== r);
+  f.openings = f.openings.filter(o => o.room !== r.id);
+  const gone = f.devices.filter(d => d.room === r.id);
+  gone.forEach(d => freeze(f, d, r));
+  f.devices = f.devices.filter(d => d.room !== r.id);
+}
+function freeze(f, d, r) { // Leitungsenden behalten ihre Lage
+  const p = d.edge != null ? onEdge(edge(r.pts, d.edge), d.off) : d;
+  f.lines.forEach(l => l.pts.forEach(q => { if (q.dev === d.id) { q.x = p.x; q.y = p.y; delete q.dev; } }));
+}
+export function removeObj(f, kind, o) {
+  if (kind === 'rooms') return removeRoom(f, o);
+  if (kind === 'devices') { const r = byId(f.rooms, o.room); freeze(f, o, r ?? { pts: [] }); }
+  f[kind] = f[kind].filter(x => x !== o);
+}
+export function duplicateRoom(f, r) {
+  const s = freeSpot(f), b = bbox(r.pts), dx = s.x - b.x0, dy = s.y - b.y0;
+  const c = structuredClone(r); c.id = uid(); c.name = r.name + ' 2';
+  c.pts.forEach(p => { p.x += dx; p.y += dy; });
+  f.rooms.push(c);
+  for (const k of ['openings', 'devices']) for (const o of f[k].filter(o => o.room === r.id)) {
+    const q = { ...o, id: uid(), room: c.id };
+    if (q.edge == null) { q.x += dx; q.y += dy; }
+    f[k].push(q);
+  }
+  return c;
+}
+
+export const lineZ = (f, l) => l.z ?? (LINES[l.type].top != null ? floorHeight(f) - LINES[l.type].top : LINES[l.type].z);
+export const linePts = (f, l) => l.pts.map(p => {
+  const d = p.dev && byId(f.devices, p.dev);
+  return d ? { ...devPos(f, d), dev: d } : p;
+});
+export function linePath3(f, l) { // {x,y,z} inklusive der senkrechten Stücke an den Anschlüssen
+  const z = lineZ(f, l), pts = linePts(f, l), out = [];
+  pts.forEach((p, i) => {
+    const q = { x: p.x + (p.dev && p.n ? p.n.x * 2 : 0), y: p.y + (p.dev && p.n ? p.n.y * 2 : 0) };
+    const dz = p.dev ? devZ(f, p.dev) : null;
+    if (dz != null && Math.abs(dz - z) > 1) {
+      if (i > 0) out.push({ ...q, z });
+      out.push({ ...q, z: dz });
+      if (i < pts.length - 1) out.push({ ...q, z });
+    } else out.push({ ...q, z });
+  });
+  return out;
+}
+export function lineLength(f, l) {
+  const p = linePath3(f, l); let s = 0;
+  for (let i = 1; i < p.length; i++) s += Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y, p[i].z - p[i - 1].z);
+  return s;
+}
+export function snapPoint(f, p, { devR = 0, wallR = 0, prev = null, grid = 5 } = {}) {
+  let best = null;
+  for (const d of f.devices) { const q = devPos(f, d), dd = dist(p, q); if (dd < devR && (!best || dd < best.dd)) best = { x: q.x, y: q.y, dev: d.id, dd }; }
+  if (best) { delete best.dd; return best; }
+  let q = { x: p.x, y: p.y };
+  if (prev) { // waagerecht / senkrecht einrasten
+    const a = Math.abs(q.x - prev.x), b = Math.abs(q.y - prev.y);
+    if (b < a * 0.16) q.y = prev.y; else if (a < b * 0.16) q.x = prev.x;
+  }
+  const w = wallR && nearestWall(f, p, wallR);
+  if (w) return roundP(onEdge(w.e, project(q, w.e).off < 0 || project(q, w.e).off > w.e.len ? w.off : project(q, w.e).off, 2));
+  if (grid) { if (!prev || q.x !== prev.x) q.x = Math.round(q.x / grid) * grid; if (!prev || q.y !== prev.y) q.y = Math.round(q.y / grid) * grid; }
+  return roundP(q);
+}
+const roundP = p => ({ x: r1(p.x), y: r1(p.y) });
+
+// ---- Scan übernehmen --------------------------------------------------------
+export function squareUp(pts, tol = 12) {
+  const n = pts.length;
+  let li = 0; for (let i = 0; i < n; i++) if (edge(pts, i).len > edge(pts, li).len) li = i;
+  const d = edge(pts, li).d, a = -Math.atan2(d.y, d.x), c = Math.cos(a), s = Math.sin(a);
+  const rot = pts.map(p => ({ x: p.x * c - p.y * s, y: p.x * s + p.y * c }));
+  const kind = rot.map((_, i) => { const g = Math.abs((Math.atan2(edge(rot, i).d.y, edge(rot, i).d.x) * 180) / Math.PI); return Math.min(g, 180 - g) < tol ? 'h' : Math.abs(g - 90) < tol ? 'v' : 'x'; });
+  if (n % 2 || kind.some((k, i) => k === 'x' || k === kind[(i + 1) % n])) return { pts: rot, squared: false };
+  const val = rot.map((p, i) => { const q = rot[(i + 1) % n]; return kind[i] === 'h' ? (p.y + q.y) / 2 : (p.x + q.x) / 2; });
+  return { squared: true, pts: rot.map((_, i) => { const j = (i + n - 1) % n; return kind[i] === 'h' ? { x: val[j], y: val[i] } : { x: val[i], y: val[j] }; }) };
+}
+export function importScan(f, scan, name) {
+  let pts = scan.pts.map(p => ({ x: p[0], y: p[1] })), n = pts.length;
+  if (n < 3) throw new Error('Scan enthält zu wenige Ecken');
+  const lens0 = pts.map((_, i) => edge(pts, i).len);
+  const flip = area(pts) < 0;
+  const free0 = (scan.devices || []).filter(d => d.edge == null);
+  // Bauteile ohne Wand relativ zum Polygon mitdrehen
+  const sq = squareUp(pts), c0 = centroid(pts), c1 = centroid(sq.pts);
+  let li = 0; for (let i = 0; i < n; i++) if (lens0[i] > lens0[li]) li = i;
+  const ed = edge(pts, li).d, a = -Math.atan2(ed.y, ed.x);
+  const turn = p => ({ x: c1.x + (p.x - c0.x) * Math.cos(a) - (p.y - c0.y) * Math.sin(a), y: c1.y + (p.x - c0.x) * Math.sin(a) + (p.y - c0.y) * Math.cos(a) });
+  let out = sq.pts;
+  const lens1 = out.map((_, i) => edge(out, i).len);
+  if (flip) out = [...out].reverse();
+  const s = freeSpot(f), b = bbox(out), dx = s.x - b.x0, dy = s.y - b.y0;
+  const room = addRoom(f, { name, height: Math.round(scan.height || 250), pts: out.map(p => ({ x: p.x + dx, y: p.y + dy })) });
+  const map = (i, off) => { // Kante + Abstand in neue Reihenfolge und Länge
+    const o = off * (lens1[i] / lens0[i]);
+    return flip ? { edge: (((n - 2 - i) % n) + n) % n, off: lens1[i] - o } : { edge: i, off: o };
+  };
+  for (const o of scan.openings || []) {
+    const t = OPEN[o.type]; if (!t) continue;
+    const m = map(o.edge, o.off), len = edge(room.pts, m.edge).len, w = Math.min(Math.round(o.w), len);
+    f.openings.push({ id: uid(), type: o.type, room: room.id, edge: m.edge, off: r1(fitOff(len, m.off, w)), w, h: Math.round(o.h), sill: Math.round(o.sill), hinge: 0, side: 0 });
+  }
+  for (const d of (scan.devices || [])) if (DEV[d.type] && d.edge != null) {
+    const m = map(d.edge, d.off), t = DEV[d.type], len = edge(room.pts, m.edge).len;
+    f.devices.push({ id: uid(), type: d.type, room: room.id, edge: m.edge, off: r1(fitOff(len, m.off, t.w)), z: t.real || d.z == null ? t.z : Math.round(d.z), circuit: '', note: '' });
+  }
+  for (const d of free0) if (DEV[d.type]) { const p = turn(d); f.devices.push({ id: uid(), type: d.type, room: room.id, x: r1(p.x + dx), y: r1(p.y + dy), rot: 0, z: 0, circuit: '', note: '' }); }
+  return room;
+}
+
+// ---- Prüfen / Import --------------------------------------------------------
+export function parseProject(text) {
+  let p; try { p = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Projektdatei.'); }
+  if (p?.format !== FORMAT || !Array.isArray(p.floors)) throw new Error('Das ist keine RaumStrom-Projektdatei.');
+  if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
+  const num = v => Number.isFinite(v), str = v => (typeof v === 'string' ? v.slice(0, 500) : '');
+  const ID = /^[\w-]{1,40}$/;
+  if (!ID.test(p.id)) p.id = uid();
+  p.name = str(p.name) || 'Import'; p.updated = num(p.updated) ? p.updated : Date.now();
+  p.floors = p.floors.filter(f => f && Array.isArray(f.rooms)).map(f => {
+    const g = { id: ID.test(f.id) ? f.id : uid(), name: str(f.name) || 'Etage' };
+    g.rooms = f.rooms.filter(r => ID.test(r?.id) && Array.isArray(r.pts) && r.pts.length > 2 && r.pts.every(q => num(q?.x) && num(q?.y)))
+      .map(r => ({ id: r.id, name: str(r.name), pts: clockwise(r.pts.map(q => ({ x: q.x, y: q.y }))), height: num(r.height) ? clamp(r.height, 100, 1000) : 250, floor: str(r.floor) || 'parkett', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#F6F3EC' }));
+    const okWall = o => { const r = byId(g.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
+    g.openings = (f.openings || []).filter(o => ID.test(o?.id) && Object.hasOwn(OPEN, o.type) && okWall(o) && num(o.w) && num(o.h) && num(o.sill))
+      .map(o => ({ id: o.id, type: o.type, room: o.room, edge: o.edge, off: o.off, w: o.w, h: o.h, sill: o.sill, hinge: o.hinge ? 1 : 0, side: o.side ? 1 : 0 }));
+    g.devices = (f.devices || []).filter(d => ID.test(d?.id) && Object.hasOwn(DEV, d.type) && (d.edge != null ? okWall(d) : num(d.x) && num(d.y))).map(d => {
+      const o = { id: d.id, type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
+      if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
+      for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
+      return o;
+    });
+    g.lines = (f.lines || []).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
+      .map(l => ({ id: l.id, type: l.type, note: str(l.note), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
+    return g;
+  });
+  if (!p.floors.length) p.floors = [newFloor('Erdgeschoss')];
+  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: num(p.created) ? p.created : Date.now(), updated: p.updated, floors: p.floors };
+}
+export function materials(p) {
+  const dev = {}, line = {}, open = {};
+  for (const f of p.floors) {
+    f.devices.forEach(d => (dev[d.type] = (dev[d.type] || 0) + 1));
+    f.openings.forEach(o => (open[o.type] = (open[o.type] || 0) + 1));
+    f.lines.forEach(l => (line[l.type] = (line[l.type] || 0) + lineLength(f, l) / 100));
+  }
+  return { dev, line, open };
+}
+export { area };

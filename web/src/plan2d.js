@@ -1,0 +1,243 @@
+import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp } from './geom.js';
+import { DEV, OPEN, LINES, CATS } from './catalog.js';
+import { devPos, neighbor, linePts, byId, OUTER } from './model.js';
+import { esc, fmt, m2 } from './util.js';
+
+const INK = '#1E2F38', PAPER = '#FBFCFA';
+const TINT = { parkett: '#F6EBDA', dielen: '#FAF3E6', fliesen: '#E9F0F2', fliesen2: '#DDE3E6', teppich: '#EEEAF0', beton: '#ECECEA' };
+const P = pts => pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('');
+export const CSS = `text{font-family:'Barlow Semi Condensed',Barlow,sans-serif;text-anchor:middle;dominant-baseline:central;stroke:none}
+.sy path,.sy circle,.sy rect,.sy ellipse,.op path,.op rect,.w,.ln{vector-effect:non-scaling-stroke}.sy{fill:none;stroke-linecap:round;stroke-linejoin:round}.sy text{font-weight:600}`;
+
+export const devW = d => d.w ?? DEV[d.type].w;
+export const devD = d => d.d ?? DEV[d.type].d;
+export function symbolSvg(type, color, size = 40) { // für Auswahlkacheln und Legende
+  const t = DEV[type], asp = t.real ? Math.min(1, t.d / t.w) : 1, tall = t.real ? Math.min(1, t.w / t.d) : 1;
+  return `<svg class="sy" viewBox="-58 -58 116 116" width="${size}" height="${size}" stroke="${color}" color="${color}" stroke-width="1.6">${sym(t, 0, [Math.max(tall, .45), Math.max(asp, .34)])}</svg>`;
+}
+function sym(t, deg, [sx, sy]) {
+  const k = Math.min(sx, sy) * (t.real ? 1.15 : 1);
+  const texts = [];
+  const body = t.sym.replace(/<text x="(-?[\d.]+)" y="(-?[\d.]+)" font-size="(\d+)"[^>]*>(.*?)<\/text>/g, (_, x, y, s, c) => {
+    texts.push(`<text x="${x * sx}" y="${y * sy}" font-size="${s * k}" fill="currentColor" transform="rotate(${-deg} ${x * sx} ${y * sy})">${c}</text>`); return '';
+  }).replaceAll('class="f"', 'fill="currentColor"');
+  return `<g transform="scale(${sx} ${sy})">${body}</g>${texts.join('')}`;
+}
+
+export const visible = (layers, cat) => layers[cat] !== false;
+
+// Position der Symbole; übereinander montierte Bauteile werden in den Raum hinein gestaffelt
+export function layout(f, S, layers) {
+  const out = [], byWall = {};
+  for (const d of f.devices) {
+    const t = DEV[d.type]; if (!visible(layers, t.cat)) continue;
+    const p = devPos(f, d), it = { d, t, p, deg: (p.rot * 180) / Math.PI };
+    if (t.real) {
+      const w = devW(d), dd = devD(d), k = t.mount === 'wall' ? dd / 2 : 0;
+      Object.assign(it, { x: p.x + p.n.x * k, y: p.y + p.n.y * k, w, h: dd });
+    } else if (t.mount === 'wall') {
+      const l = (byWall[d.room + ':' + d.edge] ??= []); l.push(it);
+    } else Object.assign(it, { x: p.x, y: p.y, w: S, h: S });
+    out.push(it);
+  }
+  for (const l of Object.values(byWall)) {
+    l.sort((a, b) => a.d.z - b.d.z);
+    const put = [];
+    for (const it of l) {
+      let row = 0; while (put.some(q => q.row === row && Math.abs(q.d.off - it.d.off) < S * 0.72)) row++;
+      it.row = row; put.push(it);
+      const k = S * (0.5 + row * 0.86);
+      Object.assign(it, { x: it.p.x + it.p.n.x * k, y: it.p.y + it.p.n.y * k, w: S, h: S });
+    }
+  }
+  return out;
+}
+
+function freeLabel(r, items, segs, hw, hh) {
+  const c0 = labelPoint(r.pts), b = bbox(r.pts); let best = c0, bs = -1e9;
+  const cs = [c0]; for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) cs.push({ x: b.x0 + (b.w * i) / 10, y: b.y0 + (b.h * j) / 10 });
+  for (const c of cs) {
+    const pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh], [0, -hh], [0, hh], [-hw, 0], [hw, 0], [0, 0]].map(([x, y]) => ({ x: c.x + x, y: c.y + y }));
+    let v = -Math.hypot(c.x - c0.x, c.y - c0.y) / Math.max(b.w, b.h) * 1.5; v -= pts.filter(p => !inside(p, r.pts)).length * 3;
+    for (const it of items) { const rad = Math.min(it.w, it.h) / 2, dx = Math.max(Math.abs(it.x - c.x) - hw, 0), dy = Math.max(Math.abs(it.y - c.y) - hh, 0); if (it.t.id !== 'fbh' && Math.hypot(dx, dy) < rad) v -= 4; }
+    for (const [p, q] of segs) if (pts.some((a, i) => i < 4 && cross(a, pts[(i + 1) % 4], p, q)) || pts.some(a => segDist(a, p, q) < 3)) v -= 1.2;
+    if (v > bs) { bs = v; best = c; }
+  }
+  return best;
+}
+const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+const cross = (a, b, c, d) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
+
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false } = {}) {
+  const S = clamp(30 / s, 26, print ? 26 : 60), px = 1 / s, o = [];
+  const rooms = f.rooms;
+  o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
+  for (const r of rooms) o.push(`<path d="${P(r.pts)}Z" fill="${TINT[r.floor] || '#F4F4F0'}"${sel === r.id ? ` stroke="#E2661F" stroke-width="${3 * px}"` : ''}/>`);
+  // Öffnungen
+  for (const q of f.openings) {
+    const r = byId(rooms, q.room); if (!r) continue;
+    const e = edge(r.pts, q.edge), c = onEdge(e, q.off), nb = neighbor(f, q), D = nb ? nb.gap : OUTER;
+    const deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI, w = q.w, T = OPEN[q.type], on = sel === q.id, col = on ? '#E2661F' : INK;
+    let g = `<rect x="${-w / 2}" y="${-D - 0.6}" width="${w}" height="${D + 1.2}" fill="${PAPER}" stroke="none"/>`;
+    if (T.kind === 'window') g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="${on ? '#FCE6D8' : '#D6E9F2'}"/><path d="M${-w / 2} ${-D / 2}H${w / 2}${q.type !== 'fenster' ? `M0 ${-D}V0` : ''}"/>`;
+    else if (q.type === 'schiebe') g += `<path d="M${-w / 2} ${-D / 2}H${w / 2}" stroke-dasharray="4 3"/><rect x="${q.hinge ? -w / 2 : 0}" y="${2}" width="${w / 2}" height="5" fill="${PAPER}"/>`;
+    else if (q.type === 'durchgang') g += `<path d="M${-w / 2} 0H${w / 2}M${-w / 2} ${-D}H${w / 2}" stroke-dasharray="5 4"/>`;
+    else {
+      const y0 = q.side ? -D : 0, k = q.side ? -1 : 1;
+      const leaf = (hx, dir, L) => `<path d="M${hx} ${y0}V${y0 + k * L}" stroke-width="2.4"/><path d="M${hx} ${y0 + k * L}A${L} ${L} 0 0 ${(dir > 0) === (k > 0) ? 0 : 1} ${hx + dir * L} ${y0}" stroke-width="1" opacity=".65"/>`;
+      g += q.type === 'tuer2' ? leaf(-w / 2, 1, w / 2) + leaf(w / 2, -1, w / 2) : q.hinge ? leaf(w / 2, -1, w) : leaf(-w / 2, 1, w);
+    }
+    if (on) g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="#E2661F" opacity=".35" stroke="none"/>`;
+    o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})" fill="none" stroke="${col}" stroke-width="1.4">${g}</g>`);
+  }
+  const items = layout(f, S, layers);
+  // Raumnamen dorthin, wo möglichst nichts anderes gezeichnet ist
+  const segs = visible(layers, 'lines') ? f.lines.filter(l => visible(layers, LINES[l.type].cat)).flatMap(l => { const q = linePts(f, l); return q.slice(1).map((p, i) => [q[i], p]); }) : [];
+  const swings = f.openings.filter(q => /^(tuer|haus)/.test(q.type) && !q.side && byId(rooms, q.room)).map(q => { const p = onEdge(edge(byId(rooms, q.room).pts, q.edge), q.off, q.w * .4); return { ...p, w: q.w * .8, h: q.w * .8, t: {} }; });
+  for (const r of rooms) {
+    const b = bbox(r.pts), fs = clamp(14 / s, 9, Math.min(34, Math.max(12, b.w / 6))), hw = r.name.length * fs * 0.25 + 4, c = freeLabel(r, [...items, ...swings], segs, hw, fs * 1.15);
+    if (r.name) o.push(`<text x="${c.x}" y="${c.y - fs * 0.55}" font-size="${fs}" font-weight="600" fill="${INK}">${esc(r.name)}</text><text x="${c.x}" y="${c.y + fs * 0.55}" font-size="${fs * 0.82}" fill="#5B6B73">${fmt(area(r.pts) / 1e4, 1)} m²</text>`);
+  }
+  const draw = it => {
+    const { d, t } = it, col = CATS[t.cat].color, on = sel === d.id;
+    const sc = t.real ? [it.w / 100, it.h / 100] : [S / 100, S / 100];
+    const bg = t.real ? (t.id === 'fbh' ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
+      : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>`;
+    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(t, it.deg, sc)}</g>`;
+  };
+  o.push(...items.filter(i => i.t.real).map(draw));
+  if (visible(layers, 'lines')) for (const l of f.lines) {
+    const t = LINES[l.type]; if (!visible(layers, t.cat)) continue;
+    const d = P(linePts(f, l));
+    if (sel === l.id) o.push(`<path class="ln" d="${d}" fill="none" stroke="#FFC9A6" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>`);
+    o.push(`<path class="ln" d="${d}" fill="none" stroke="${t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
+  }
+  o.push(...items.filter(i => !i.t.real).map(draw));
+  if (print) for (const it of items) if (it.d.circuit) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="9" font-weight="600" fill="${INK}">${esc(it.d.circuit)}</text>`);
+  // Maße
+  for (const r of rooms) if (dims || sel === r.id) r.pts.forEach((_, i) => {
+    const e = edge(r.pts, i); if (e.len < 20) return;
+    const chip = sel === r.id && !print, c = onEdge(e, e.len / 2, chip ? 0 : 11 * Math.max(px, 0.9));
+    const w = 46 * px, h = 24 * px, t = m2(e.len);
+    let deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI; if (deg > 90.1 || deg <= -90) deg += 180;
+    o.push(chip ? `<g transform="translate(${c.x} ${c.y})"><rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="#E2661F"/><text font-size="${14 * px}" font-weight="600" fill="#fff">${t}</text></g>`
+      : `<text x="${c.x}" y="${c.y}" transform="rotate(${deg} ${c.x} ${c.y})" font-size="${print ? 11 : 11 * Math.max(px, 0.9)}" fill="#41545E">${t}</text>`);
+  });
+  return o.join('');
+}
+
+export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, print = true, pad = 45, bg = '#fff' } = {}) {
+  if (!f.rooms.length) return '';
+  const b = bbox(f.rooms.flatMap(r => r.pts)), W = b.w + pad * 2, H = b.h + pad * 2;
+  const s = h ? Math.min(w / W, h / H) : w / W; h ??= H * s;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, print })}</g></svg>`;
+}
+
+export class Plan {
+  constructor(host, app) {
+    this.host = host; this.app = app; this.v = { x: 0, y: 0, s: 1 }; this.ptr = new Map();
+    host.innerHTML = `<svg id="plan"><style>${CSS}</style><defs><pattern id="gr" patternUnits="userSpaceOnUse"><path fill="none" stroke="#DCE5E3" stroke-width="1"/></pattern><pattern id="gR" patternUnits="userSpaceOnUse"><path fill="none" stroke="#C6D3D1" stroke-width="1"/></pattern></defs><rect id="g1" width="100%" height="100%" fill="url(#gr)"/><rect id="g2" width="100%" height="100%" fill="url(#gR)"/><g id="world"></g></svg>`;
+    this.svg = host.firstChild; this.world = this.svg.querySelector('#world');
+    const on = (t, fn) => host.addEventListener(t, fn, { passive: false });
+    on('pointerdown', e => this.down(e)); on('pointermove', e => this.move(e));
+    on('pointerup', e => this.up(e)); on('pointercancel', e => this.up(e, true));
+    on('wheel', e => { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY); });
+  }
+  toWorld(x, y) { return { x: (x - this.v.x) / this.v.s, y: (y - this.v.y) / this.v.s }; }
+  zoom(k, cx, cy) {
+    const s = clamp(this.v.s * k, 0.12, 8), f = s / this.v.s;
+    this.v = { s, x: cx - (cx - this.v.x) * f, y: cy - (cy - this.v.y) * f }; this.render();
+  }
+  fit() {
+    const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
+    const b = f.rooms.length ? bbox(f.rooms.flatMap(r => r.pts)) : { x0: 0, y0: 0, w: 600, h: 600 };
+    const s = clamp(Math.min((W - 40) / (b.w + 60), (H - 84) / (b.h + 60)), 0.12, 3);
+    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.render();
+  }
+  render() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
+  draw() {
+    const { app, v } = this, f = app.floor; if (!f) return;
+    for (const [id, st] of [['gr', 50], ['gR', 100]]) {
+      const p = this.svg.querySelector('#' + id), g = st * v.s;
+      for (const [k, x] of [['width', g], ['height', g], ['x', v.x], ['y', v.y]]) p.setAttribute(k, x);
+      p.firstChild.setAttribute('d', `M0 0H${g}M0 0V${g}`);
+    }
+    this.svg.querySelector('#g1').style.display = v.s > 0.3 ? '' : 'none';
+    this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
+    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true });
+    const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
+    if (r) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
+    const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
+    if (l) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
+    const t = app.tool;
+    if (t?.pts?.length) {
+      const c = t.mode === 'line' ? LINES[t.type].color : '#E2661F';
+      const q = t.mode === 'line' ? linePts(f, t) : t.pts;
+      h += `<path class="ln" d="${P(q)}" fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round"/>` + q.map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="${(i ? 6 : 10) * px}" fill="${i ? c : '#fff'}" stroke="${c}" stroke-width="${3 * px}"/>`).join('');
+      if (t.mode === 'room') for (let i = 1; i < q.length; i++) { const x = (q[i].x + q[i - 1].x) / 2, y = (q[i].y + q[i - 1].y) / 2; h += `<text x="${x}" y="${y - 12 * px}" font-size="${14 * px}" font-weight="600" fill="#B84A10">${m2(dist(q[i], q[i - 1]))}</text>`; }
+    }
+    this.world.innerHTML = h;
+  }
+  hit(p) {
+    const { app, v } = this, f = app.floor, tol = 14 / v.s, S = clamp(30 / v.s, 26, 60);
+    const items = layout(f, S, app.layers);
+    let best = null;
+    for (const it of items) if (!it.t.real) { const d = dist(p, it); if (d < Math.max(S * 0.55, tol) && (!best || d < best.d)) best = { d, kind: 'devices', id: it.d.id }; }
+    if (best) return best;
+    if (visible(app.layers, 'lines')) for (const l of f.lines) if (visible(app.layers, LINES[l.type].cat)) {
+      const q = linePts(f, l); for (let i = 1; i < q.length; i++) { const d = segDist(p, q[i - 1], q[i]); if (d < tol * 0.7 && (!best || d < best.d)) best = { d, kind: 'lines', id: l.id }; }
+    }
+    if (best) return best;
+    for (const o of f.openings) {
+      const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge), q = project(p, e);
+      if (Math.abs(q.off - o.off) < o.w / 2 && q.dn < tol && q.dn > -OUTER - tol * 0.5) return { kind: 'openings', id: o.id };
+    }
+    for (const it of [...items].reverse()) if (it.t.real) {
+      const a = (-it.deg * Math.PI) / 180, dx = p.x - it.x, dy = p.y - it.y;
+      if (Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < Math.max(it.w / 2, tol) && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < Math.max(it.h / 2, tol)) return { kind: 'devices', id: it.d.id };
+    }
+    const r = f.rooms.findLast(r => inside(p, r.pts)); return r ? { kind: 'rooms', id: r.id } : null;
+  }
+  pos(e) { const b = this.host.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+  down(e) {
+    e.preventDefault(); document.activeElement?.blur?.();
+    try { this.host.setPointerCapture(e.pointerId); } catch { /* synthetisch */ }
+    const q = this.pos(e); this.ptr.set(e.pointerId, q);
+    if (this.ptr.size > 1) { if (this.g?.drag) this.app.dragCancel(); this.g = { pinch: this.pinch() }; return; }
+    const p = this.toWorld(q.x, q.y), { app } = this, tol = 18 / this.v.s, f = app.floor;
+    this.g = { q0: q, q, p0: p, moved: false };
+    if (app.tool || !app.sel) return;
+    const o = app.selected();
+    if (app.sel.kind === 'rooms') {
+      const i = o.pts.findIndex(a => dist(a, p) < tol); if (i >= 0) { this.g.drag = { corner: i }; return; }
+      const m = o.pts.findIndex((_, i) => { const ed = edge(o.pts, i); return ed.len > 20 && dist(onEdge(ed, ed.len / 2), p) < tol * 1.1; });
+      if (m >= 0) { this.g.dim = m; return; }
+      if (inside(p, o.pts) && this.hit(p)?.id === o.id) this.g.drag = {};
+    } else if (app.sel.kind === 'lines') { const i = linePts(f, o).findIndex(a => dist(a, p) < tol); if (i >= 0) this.g.drag = { point: i }; }
+    else if (this.hit(p)?.id === o.id) this.g.drag = {};
+  }
+  pinch() { const [a, b] = [...this.ptr.values()]; return { d: dist(a, b) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+  move(e) {
+    if (!this.ptr.has(e.pointerId) || !this.g) return;
+    const q = this.pos(e); this.ptr.set(e.pointerId, q); const g = this.g;
+    if (g.pinch) {
+      if (this.ptr.size < 2) return;
+      const n = this.pinch(); this.v.x += n.x - g.pinch.x; this.v.y += n.y - g.pinch.y; this.zoom(n.d / g.pinch.d, n.x, n.y); g.pinch = n; return;
+    }
+    if (!g.q0) return;
+    if (!g.moved && dist(q, g.q0) < 8) return;
+    if (!g.moved) { g.moved = true; if (g.drag) this.app.dragStart(); }
+    if (g.drag) this.app.dragMove(g.drag, g.p0, this.toWorld(q.x, q.y), 14 / this.v.s);
+    else { this.v.x += q.x - g.q.x; this.v.y += q.y - g.q.y; this.render(); }
+    g.q = q;
+  }
+  up(e, cancel) {
+    if (!this.ptr.delete(e.pointerId)) return; const g = this.g;
+    if (g?.pinch) { if (!this.ptr.size) this.g = null; return; }
+    this.g = null; if (!g) return;
+    if (g.moved) { if (g.drag) cancel ? this.app.dragCancel() : this.app.dragEnd(); return; }
+    if (cancel) return;
+    if (g.dim != null) return this.app.editEdge(g.dim);
+    this.app.tap(g.p0, this.app.tool ? null : this.hit(g.p0));
+  }
+}

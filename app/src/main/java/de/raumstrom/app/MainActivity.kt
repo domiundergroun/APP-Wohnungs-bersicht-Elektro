@@ -1,0 +1,148 @@
+package de.raumstrom.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.io.File
+
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var store: ProjectStore
+    private var printView: WebView? = null
+    private var pending: ByteArray? = null
+    private var ready = false
+    private var incoming: String? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        store = ProjectStore(File(filesDir, "projects"))
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = true }
+        val root = FrameLayout(this)
+        val nav = android.view.View(this).apply { setBackgroundColor(Color.WHITE) }
+        web = WebView(this)
+        root.addView(nav, FrameLayout.LayoutParams(-1, 0, android.view.Gravity.BOTTOM)); root.addView(web, FrameLayout.LayoutParams(-1, -1))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, i ->
+            val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = i.getInsets(WindowInsetsCompat.Type.ime())
+            val bottom = maxOf(b.bottom, ime.bottom)
+            (web.layoutParams as FrameLayout.LayoutParams).setMargins(b.left, b.top, b.right, bottom); web.requestLayout()
+            nav.layoutParams.height = bottom; nav.requestLayout()
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(root)
+
+        val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        web.setBackgroundColor(Color.rgb(238, 243, 241))
+        web.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false; textZoom = 100 }
+        web.addJavascriptInterface(Bridge(), "Native")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = assets.shouldInterceptRequest(r.url)
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.host != "appassets.androidplatform.net"
+            override fun onPageFinished(v: WebView, url: String) { ready = true; incoming?.let { js("RS.openText(${JSONObject.quote(it)})") }; incoming = null }
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { recreate(); return true }
+        }
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        if (state == null) handle(intent)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+    }
+
+    private fun js(code: String) = web.evaluateJavascript(code, null)
+    private fun toast(s: String) = js("RS.toast(${JSONObject.quote(s)})")
+
+    @Deprecated("Vor Android 13") override fun onBackPressed() = back()
+    private fun back() { if (!ready) finish() else web.evaluateJavascript("RS.onBack()") { if (it != "true") finish() } }
+
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
+    override fun onPause() { if (ready) js("RS.flush()"); super.onPause() }
+    override fun onDestroy() { web.destroy(); super.onDestroy() }
+
+    private fun handle(i: Intent?) {
+        val uri = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> @Suppress("DEPRECATION") i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return
+        val t = read(uri) ?: return
+        if (ready) js("RS.openText(${JSONObject.quote(t)})") else incoming = t
+    }
+
+    /** Liest nur Inhalte anderer Apps (content://) und höchstens 20 MB. */
+    private fun read(uri: Uri): String? = runCatching {
+        require(uri.scheme == "content")
+        contentResolver.openInputStream(uri)!!.use { s ->
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(65536)
+            while (true) { val n = s.read(buf); if (n < 0) break; out.write(buf, 0, n); require(out.size() < 20_000_000) }
+            out.toString("UTF-8")
+        }
+    }.getOrElse { if (ready) toast("Die Datei konnte nicht gelesen werden."); null }
+
+    private fun launch(i: Intent, code: Int) = try { startActivityForResult(i, code) } catch (_: ActivityNotFoundException) { toast("Auf diesem Gerät fehlt eine passende App dafür.") }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        val uri = data?.data
+        when (code) {
+            SAVE -> { val b = pending; pending = null
+                if (result == RESULT_OK && uri != null && b != null) toast(if (runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(b) } }.isSuccess) "Gespeichert" else "Speichern fehlgeschlagen") }
+            IMPORT -> if (result == RESULT_OK && uri != null) read(uri)?.let { js("RS.onImport(${JSONObject.quote(it)})") }
+            SCAN -> if (result == RESULT_OK) data?.getStringExtra("scan")?.let { js("RS.onScan(${JSONObject.quote(it)})") }
+        }
+    }
+
+    @Suppress("unused")
+    private inner class Bridge {
+        @JavascriptInterface fun loadAll() = store.loadAll()
+        @JavascriptInterface fun save(id: String, json: String) = store.save(id, json)
+        @JavascriptInterface fun remove(id: String) = store.remove(id)
+        @JavascriptInterface fun scan() = runOnUiThread { launch(Intent(this@MainActivity, ScanActivity::class.java), SCAN) }
+        @JavascriptInterface fun importFile() = runOnUiThread { launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT) }
+        @JavascriptInterface fun saveAs(name: String, mime: String, b64: String) = runOnUiThread {
+            pending = Base64.decode(b64, Base64.DEFAULT)
+            launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), SAVE)
+        }
+        @JavascriptInterface fun share(name: String, mime: String, b64: String) = runOnUiThread {
+            val dir = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+            val f = File(dir, File(name).name).apply { writeBytes(Base64.decode(b64, Base64.DEFAULT)) }
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
+            val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri(name, uri)
+            startActivity(Intent.createChooser(send, name))
+        }
+        @JavascriptInterface fun print(title: String, html: String) = runOnUiThread {
+            printView = WebView(this@MainActivity).apply {
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(v: WebView, url: String) {
+                        val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
+                        runCatching { getSystemService(PrintManager::class.java).print(title, v.createPrintDocumentAdapter(title), attrs) }.onFailure { toast("Drucken wird auf diesem Gerät nicht unterstützt.") }
+                    }
+                }
+                loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            }
+        }
+    }
+
+    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3 }
+}

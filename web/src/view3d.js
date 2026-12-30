@@ -198,7 +198,7 @@ export class View3D {
     const sky = n ? (walk ? '#101A2C' : '#1A2630') : walk ? '#BFDDF0' : '#EEF3F1'; this.scene.background = new THREE.Color(sky); this.groundMat.color.set(n ? '#1B2830' : walk ? '#9DB38C' : '#EEF3F1'); this.scene.fog = new THREE.Fog(sky, walk ? 25 : R * 5, walk ? 85 : R * 14);
     for (const [id, m] of Object.entries(this.roomMats)) { const on = this.isLit(id) && this.lamps.some(l => l.room === id); for (const k of ['wall', 'floor', 'ceil']) { m[k].emissive.set(on ? '#FFC98A' : '#000'); m[k].emissiveIntensity = on ? (n ? (k === 'floor' ? .1 : .2) : .04) : 0; } }
     const lit = this.lamps.filter(l => { const on = this.isLit(l.room); const s = on ? this.lampOn : this.lampOff; l.mat.color.copy(s.color); l.mat.emissive.copy(s.emissive); l.mat.emissiveIntensity = on ? s.emissiveIntensity : 0; return on && l.floor; });
-    const here = walk && this.curRoom?.id, pick = here ? lit.filter(l => l.room === here) : Object.values(Object.groupBy(lit, l => l.room)).map(a => a[0]);
+    const here = walk && this.curRoom?.id, pick = here ? lit.filter(l => l.room === here) : lit.filter((l, i) => lit.findIndex(m => m.room === l.room) === i);
     this.pool.forEach((p, i) => { const l = pick[i]; p.intensity = l ? (n ? 7 : 2.5) / Math.max(1, here ? Math.min(pick.length, 4) * .7 : 1) : 0; if (l) p.position.copy(l.at); });
     this.r.shadowMap.needsUpdate = true;
   }

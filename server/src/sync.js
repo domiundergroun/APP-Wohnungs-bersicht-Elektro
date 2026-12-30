@@ -11,12 +11,12 @@ export function cleanPerms(p) { const o = {}; for (const a of Object.keys(A.AREA
 
 export function load(db, project) {
   const m = new Map();
-  for (const r of db.all('SELECT * FROM obj WHERE project=? ORDER BY seq', project)) m.set(r.id, { id: r.id, seq: r.seq, k: r.k, f: r.f, d: JSON.parse(r.d), g: JSON.parse(r.g), m: r.m ? JSON.parse(r.m) : [], rev: r.rev, del: r.del });
+  for (const r of db.all('SELECT * FROM obj WHERE project=? ORDER BY seq', project)) m.set(r.id, { id: r.id, seq: r.seq, k: r.k, f: r.f, d: JSON.parse(db.dec(r.d)), g: JSON.parse(r.g), m: r.m ? JSON.parse(r.m) : [], rev: r.rev, del: r.del });
   return m;
 }
 const store = (db, project, o) => db.run(`INSERT INTO obj(project,id,seq,k,f,d,g,m,rev,del) VALUES(?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(project,id) DO UPDATE SET f=excluded.f, d=excluded.d, g=excluded.g, m=excluded.m, rev=excluded.rev, del=excluded.del`,
-  project, o.id, o.seq, o.k, o.f, JSON.stringify(o.d), JSON.stringify(o.g), o.m.length ? JSON.stringify(o.m) : null, o.rev, o.del);
+  project, o.id, o.seq, o.k, o.f, db.enc(JSON.stringify(o.d)), JSON.stringify(o.g), o.m.length ? JSON.stringify(o.m) : null, o.rev, o.del);
 
 export function toProject(db, p, perms = A.fullPerms()) {
   const all = load(db, p.id), seen = new Map();
@@ -43,7 +43,7 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   const say = (id, k, r, message) => { back.add(id); if (results.length < 200) results.push({ id, k, r, message }); };
   const touch = (o, groups, at) => { for (const g of groups) o.g[g] = { r: R, a: at, s: session, u: user.id }; o.rev = R; dirty.add(o); };
   const foreign = o => Object.values(o.g).some(g => g.r > base && g.s !== session);
-  const conflict = (o, g, winner, loser, kept, lost) => db.run('INSERT INTO conflicts(project,at,label,field,winner,loser,kept,lost) VALUES(?,?,?,?,?,?,?,?)', project.id, now, label(o), FIELD[g] ?? g, winner, loser, JSON.stringify(kept), JSON.stringify(lost));
+  const conflict = (o, g, winner, loser, kept, lost) => db.run('INSERT INTO conflicts(project,at,label,field,winner,loser,kept,lost) VALUES(?,?,?,?,?,?,?,?)', project.id, now, db.enc(label(o)), FIELD[g] ?? g, winner, loser, db.enc(JSON.stringify(kept)), db.enc(JSON.stringify(lost)));
   const revive = (o, at) => { o.del = 0; live++; touch(o, [], at); };
 
   // Sorgt dafür, dass Etage und Raum eines Objekts da sind. false = nicht möglich
@@ -140,7 +140,7 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   if (dirty.size) {
     for (const o of dirty) store(db, project.id, o);
     project.rev = R; project.updated = now;
-    db.run('UPDATE projects SET rev=?, updated=?, name=? WHERE id=?', R, now, project.name, project.id);
+    db.run('UPDATE projects SET rev=?, updated=?, name=? WHERE id=?', R, now, db.enc(project.name), project.id);
   }
   const changes = [];
   for (const o of all.values()) {

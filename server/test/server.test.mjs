@@ -54,11 +54,11 @@ test('Durchprobieren wird gebremst, Cookie braucht den Zusatz-Kopf, fremde Pfade
 test('Backup: verschlüsseln, einspielen, Abholschlüssel, Update-Sicherung', async () => {
   const w = await boot(), a = await ready(w); await w.call('POST', '/projects', { project }, a);
   assert.equal((await w.call('PUT', '/admin/backup/password', { password: PW }, a)).s, 200); const b = (await w.call('POST', '/admin/backup/run', {}, a)).j; assert.equal(b.ok, true);
-  const f = (await w.call('GET', '/admin/backup', undefined, a)).j.files[0]; assert.equal(f.encrypted, true); const buf = (await w.call('GET', '/admin/backup/files/' + f.name, undefined, a)).j; assert.ok(!buf.includes('SQLite'));
+  const f = (await w.call('GET', '/admin/backup', undefined, a)).j.files[0]; assert.match(f.name, /\.rmb$/); const buf = (await w.call('GET', '/admin/backup/files/' + f.name, undefined, a)).j; assert.ok(!buf.includes('SQLite'));
   assert.ok(!JSON.stringify((await w.call('GET', '/admin/backup', undefined, a)).j).includes(PW));
   const key = (await w.call('POST', '/admin/backup/pull', {}, a)).j.key; assert.equal((await w.call('GET', '/backup/latest', undefined, 'x')).s, 401); assert.deepEqual((await w.call('GET', '/backup/latest', undefined, key)).j, buf);
-  const old = (await w.call('POST', '/projects/projekt-eins/sync', {}, a)).j; await w.call('DELETE', '/projects/projekt-eins', undefined, a); await w.call('PUT', '/admin/backup/password', { password: '' }, a);
-  assert.match((await w.call('POST', '/admin/backup/restore', { name: f.name }, a)).j.message, /verschlüsselt/); assert.match((await w.call('POST', '/admin/backup/restore', { name: f.name, password: 'falsch' }, a)).j.message, /stimmt nicht/);
+  const old = (await w.call('POST', '/projects/projekt-eins/sync', {}, a)).j; await w.call('DELETE', '/projects/projekt-eins', undefined, a); await w.call('PUT', '/admin/backup/password', { password: 'ein-anderer-Schluessel' }, a);
+  assert.match((await w.call('POST', '/admin/backup/restore', { name: f.name }, a)).j.message, /stimmt nicht/); assert.match((await w.call('POST', '/admin/backup/restore', { name: f.name, password: 'falsch' }, a)).j.message, /stimmt nicht/);
   assert.equal((await w.call('POST', '/admin/backup/upload', new Uint8Array([1, 2, 3]), a)).s, 400);
   assert.equal((await w.call('POST', '/admin/backup/upload', new Uint8Array(buf), a, { 'x-backup-password': PW })).s, 200);
   const n = (await w.call('POST', '/projects/projekt-eins/sync', { epoch: old.epoch, since: old.rev, pv: old.pv }, a)).j; assert.equal(n.full, true); assert.notEqual(n.epoch, old.epoch);

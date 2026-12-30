@@ -73,9 +73,9 @@ export function setupOnline(app, ui) {
     account: () => (cloud.loggedIn ? account() : login()),
     settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
     setKeep: v => { try { localStorage[KEEP] = v ? '1' : '0'; } catch { /* egal */ } },
-    leave() { cloud.leave(); app.rec = null; },
+    leave() { cloud.leave(); app.rec = null; setTimeout(() => cloud.refresh().catch(() => {}), 1500); },
     rebase: (p, n) => (n < app.log.length ? applyOps(p, app.log.slice(n)) : p),
-    start(account, wraps) { cloud.restore(account, wraps); cloud.refresh().catch(() => {}); },
+    start(account, wraps) { cloud.restore(account, wraps); cloud.refresh().catch(() => {}); setInterval(() => !app.project && !document.hidden && cloud.refresh().catch(() => {}), 60000); },
     dialog: team
   };
   const host = () => (cloud.account?.server || '').replace(/^https:\/\//, '');

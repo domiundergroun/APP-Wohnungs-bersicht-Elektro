@@ -94,9 +94,10 @@ function settingsDialog() {
   b.onclick = async () => { const u = U.known(); if (u) return installUpdate(u); b.disabled = true; s.textContent = 'Suche läuft …'; try { await U.check(); draw(); } catch (e) { draw(e.message); } b.disabled = false; };
 }
 function installUpdate(u) {
-  if (!u) return; const f = dialog(`Update auf Version ${u.version}`, `${u.notes ? `<div class="notes">${esc(u.notes)}</div>` : ''}<p class="hint" id="up">Wird geladen …</p><progress max="100"></progress>`), p = $('#up', f), g = $('progress', f);
-  const cb = m => { if (!p.isConnected) return; if (m.error) { p.textContent = m.error; g.hidden = true; } else if (m.state) { p.textContent = m.state; g.hidden = !!m.done; } else { g.value = m.percent; p.textContent = `Wird geladen … ${m.percent} %${u.size ? ` von ${fmt(u.size / 1e6)} MB` : ''}`; } };
-  if (!Br.update(u, cb)) cb({ error: 'Updates installiert nur die Android-App.' });
+  if (!u) return; const f = dialog(`Update auf Version ${u.version}`, `${u.notes ? `<div class="notes">${esc(u.notes)}</div>` : ''}<p class="hint" id="up">Wird geladen …</p><progress max="100"></progress><button type="button" class="btn wide" hidden>Noch einmal versuchen</button>`), p = $('#up', f), g = $('progress', f), b = $('.wide', f); $('[data-x]', f).textContent = 'Schließen';
+  const go = () => { b.hidden = true; g.hidden = false; g.removeAttribute('value'); p.textContent = 'Wird geladen …'; if (!Br.update(u, cb)) cb({ error: 'Updates installiert nur die Android-App.' }); };
+  const cb = m => { if (!p.isConnected) return; if (m.error || m.done) { b.hidden = !Br.native; b.textContent = m.done ? 'Installation öffnen' : 'Noch einmal versuchen'; } if (m.error) { p.textContent = m.error; g.hidden = true; } else if (m.state) { p.textContent = m.state; g.hidden = !!m.done; } else { g.value = m.percent; p.textContent = `Wird geladen … ${m.percent} %${u.size ? ` von ${fmt(u.size / 1e6)} MB` : ''}`; } };
+  b.onclick = go; go();
 }
 async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.known()?.version; try { const u = await U.check(); if (u && u.version !== had && !app.project && !$('#dlg')) home(); } catch { /* ohne Netz einfach beim nächsten Start */ } }
 

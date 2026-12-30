@@ -27,7 +27,7 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
         if (!url.startsWith(SOURCE)) return error("Diese Quelle ist nicht erlaubt.")
         if (busy) return; busy = true
         Thread {
-            try { load(url, sha256); check(); act.runOnUiThread { install() } }
+            try { if (sha256.isEmpty() || !file.exists() || sum() != sha256) load(url, sha256); check(); act.runOnUiThread { install() } }
             catch (e: Refused) { file.delete(); error(e.message!!) }
             catch (_: IOException) { file.delete(); error("Der Download ist abgebrochen. Bitte die Internetverbindung prüfen und noch einmal versuchen.") }
             finally { busy = false }
@@ -45,9 +45,12 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
                     if (total > 0) { val p = (sum * 100 / total).toInt(); if (p != shown) { shown = p; tell(JSONObject().put("percent", p)) } } }
             } }
             if (total > 0 && sum != total) throw IOException("unvollständig")
-            if (sha256.isNotEmpty() && md.digest().joinToString("") { "%02x".format(it) } != sha256) throw Refused("Die Datei ist beschädigt angekommen. Bitte noch einmal versuchen.")
+            if (sha256.isNotEmpty() && hex(md) != sha256) throw Refused("Die Datei ist beschädigt angekommen. Bitte noch einmal versuchen.")
         } finally { c.disconnect() }
     }
+
+    private fun sum() = MessageDigest.getInstance("SHA-256").let { md -> file.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }; hex(md) }
+    private fun hex(md: MessageDigest) = md.digest().joinToString("") { "%02x".format(it) }
 
     private fun check() {
         val pm = act.packageManager

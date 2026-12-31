@@ -2,6 +2,7 @@ import * as Br from './bridge.js';
 import * as M from './model.js';
 import { area, edge, dist, clamp, r1, selfIntersects, clockwise } from './geom.js';
 import { DEV, CATS, OPEN, LINES, FLOORS, WALLS, ROOMS } from './catalog.js';
+import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
 import { report, csv, planPng, fileName } from './export.js';
@@ -14,7 +15,7 @@ import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import I from './icons.js';
 
 globalThis.RS = {};
-const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
+const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, sub: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
 const root = $('#app');
 const ic = n => `<i class="ic">${I[n]}</i>`;
 
@@ -108,6 +109,7 @@ function installUpdate(u) {
   b.onclick = go; go();
 }
 async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.known()?.version; try { const u = await U.check(); if (u && u.version !== had && root.classList.contains('home') && !$('#dlg')) home(); } catch { /* ohne Netz einfach beim nächsten Start */ } }
+addEventListener('visibilitychange', () => document.hidden || autoUpdate()); // die App bleibt oft tagelang offen
 
 function projectMenu(p) {
   const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button>${online.publishItem()}<button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
@@ -170,14 +172,13 @@ function exportDialog(p) {
 }
 
 // ---------- Editor ----------
-const DOCK = [['raum', 'room', 'Räume'], ['open', 'door', 'Türen'], ['strom', 'plug', 'Elektro'], ['daten', 'net', 'Daten'], ['wasser', 'drop', 'Wasser'], ['heizung', 'heat', 'Heizung'], ['geraet', 'fridge', 'Geräte'], ['line', 'route', 'Leitung']];
 function open(p, rec = null) {
   Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
   root.className = 'ed'; root.onclick = null;
   root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
   <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
   <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><div class="rochip">Nur ansehen</div><div class="ur"><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
-  <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(([k, i, n]) => `<button data-d="${k}">${ic(i)}<span>${n}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
+  <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(d => `<button data-d="${d.id}">${ic(d.icon)}<span>${d.name}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
   app.plan = new Plan($('#s2'), app); app.v3 = new View3D($('#s3'), app);
   root.onclick = click; joystick(); bar(); drawSheet(); app.plan.fit();
   new ResizeObserver(() => app.plan?.resized()).observe($('#s2'));
@@ -192,7 +193,8 @@ function bar() {
   hint(); rights();
 }
 // Was dieser Nutzer nicht bearbeiten darf, wird gar nicht erst angeboten
-const mayDock = k => (k === 'raum' ? app.mayNew('room') : k === 'open' ? app.mayNew('opening') : k === 'line' ? Object.keys(LINES).some(i => app.mayNew('line', i)) : Object.values(DEV).some(d => (d.cat === k || (k === 'strom' && d.cat === 'licht')) && app.mayNew('device', d.id)));
+const mayTab = t => (t.room ? app.mayNew('room') : t.open ? app.mayNew('opening') : t.dev ? t.dev.some(i => app.mayNew('device', i)) : t.line.some(i => app.mayNew('line', i)));
+const mayDock = k => DOCK.find(d => d.id === k).tabs.some(mayTab);
 function rights() {
   if (!app.project) return; let n = 0; document.querySelectorAll('#dock [data-d]').forEach(b => { b.hidden = !!app.rec && !mayDock(b.dataset.d); n += !b.hidden; });
   root.classList.toggle('ro', !n); if (app.tray && !mayDock(app.tray)) { app.tray = null; drawSheet(); }
@@ -300,10 +302,12 @@ const lineIco = t => `<svg width="44" height="44" viewBox="0 0 44 44"><path d="M
 function openIco(id) { const f = M.newFloor(''), r = M.addRoom(f, { name: '', pts: M.rect(0, 0, 220, 130) }); r.name = ''; M.addOpening(f, id, { x: 110, y: 1 }); return floorSvg(f, { w: 84, h: 46, pad: 26, print: false, bg: 'none' }).replace(/<text[^]*?<\/text>/g, ''); }
 function drawSheet() {
   const s = $('#sheet'), k = app.tray; let h = '';
-  if (k === 'raum') h = head('Raum anlegen') + `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`;
-  else if (k === 'open') h = head('Türen und Fenster') + `<div class="tiles w3">${Object.entries(OPEN).map(([i, o]) => tile('o', i, openIco(i), o.name)).join('')}</div>`;
-  else if (k === 'line') h = head('Leitung zeichnen') + `<div class="tiles">${Object.entries(LINES).filter(([i]) => app.mayNew('line', i)).map(([i, l]) => tile('l', i, lineIco(l), l.name)).join('')}</div>`;
-  else if (k) { const cs = (k === 'strom' ? ['strom', 'licht'] : [k]).filter(c => Object.values(DEV).some(d => d.cat === c && app.mayNew('device', d.id))); h = head(cs.map(c => CATS[c].name).join(' und '), '', (k === 'strom' || k === 'daten') && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '') + cs.map(c => (cs.length > 1 ? `<h3>${CATS[c].name}</h3>` : '') + `<div class="tiles">${Object.values(DEV).filter(d => d.cat === c).map(d => tile('t', d.id, symbolSvg(d.id, CATS[c].color, 44), d.name)).join('')}</div>`).join(''); }
+  if (k) {
+    const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
+    h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
+      t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`
+      : `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
+  }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
   if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
@@ -343,6 +347,7 @@ function click(e) {
   if (d.v) return setView(d.v);
   if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter und Türen lassen sich antippen.'); } } return bar(); }
   if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
+  if (d.sub) { app.sub[app.tray] = d.sub; return drawSheet(); }
   if (d.t) return needRoom() && setTool({ mode: 'device', type: d.t }); if (d.o) return needRoom() && setTool({ mode: 'opening', type: d.o }); if (d.l) return setTool({ mode: 'line', type: d.l, pts: [] });
   if (d.r) { app.tray = null; drawSheet(); bar(); return d.r === 'mass' ? roomDialog() : d.r === 'scan' ? startScan() : setTool({ mode: 'room', pts: [] }); }
   if (d.hz) { const t = app.tool, o = app.selected(), std = M.stdOf(app.project), top = z => Math.min(z, M.byId(app.floor.rooms, o?.room)?.height ?? 1000);

@@ -4,13 +4,15 @@ import android.app.Instrumentation
 import android.os.Bundle
 
 /** Prüft auf einem Gerät oder im Emulator, ob das Erkennungsmodell rechnet und der Schlüsselspeicher arbeitet: `am instrument -w de.raumstrom.app.test/de.raumstrom.app.ModelCheck`.
- * Mit `-e server https://10.0.2.2:PORT -e passwort STARTPASSWORT` stattdessen die Verbindung zu einem frischen Raumader-Server. */
+ * Mit `-e server https://10.0.2.2:PORT -e passwort STARTPASSWORT` stattdessen die Verbindung zu einem frischen Raumader-Server.
+ * Mit `-e update SHA256` die Prüfung einer schon nach cache/update/Raumader.apk gelegten APK bis zum Installationsfenster von Android. */
 class ModelCheck : Instrumentation() {
     private var args = Bundle()
     override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); args = arguments ?: args; start() }
     override fun onStart() {
         val out = Bundle()
         args.getString("server")?.let { try { out.putString("netz", net(it, args.getString("passwort")!!)) } catch (e: Throwable) { out.putString("netzfehler", e.stackTraceToString().take(1500)) }; return finish(0, out) }
+        args.getString("update")?.let { try { out.putString("update", update(it)) } catch (e: Throwable) { out.putString("updatefehler", e.stackTraceToString().take(1500)) }; return finish(0, out) }
         try {
             check(android.system.Os.getenv("ORT_DISABLE_TELEMETRY") == "1") { "Nutzungsdaten nicht abgeschaltet" }
             val t0 = System.nanoTime(); val m = SegModel(targetContext.assets.open("modell/openings.onnx").use { it.readBytes() }); val t1 = System.nanoTime()
@@ -24,6 +26,20 @@ class ModelCheck : Instrumentation() {
         val all = targetContext.packageManager.getPackageInfo(targetContext.packageName, android.content.pm.PackageManager.GET_PROVIDERS).providers.orEmpty().map { it.name }
         out.putString("sender", all.filter { "onnx" in it }.ifEmpty { listOf("keiner") }.joinToString()); out.putString("dateien", targetContext.dataDir.walk().filter { it.isFile && "pruefung" !in it.path }.map { it.relativeTo(targetContext.dataDir).path }.sorted().joinToString())
         finish(0, out)
+    }
+
+    /** Activity ohne Oberfläche, weil die WebView in manchen Emulatoren abstürzt. */
+    class Bare : android.app.Activity() {
+        override fun startActivity(i: android.content.Intent) = baseContext.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        override fun startActivityForResult(i: android.content.Intent, code: Int) = startActivity(i)
+    }
+    private fun update(sum: String): String {
+        val told = java.util.concurrent.LinkedBlockingQueue<org.json.JSONObject>(); lateinit var u: Updater
+        runOnMainSync { u = Updater(newActivity(Bare::class.java, targetContext, null, targetContext.applicationContext as android.app.Application, android.content.Intent().setClassName(targetContext, "de.raumstrom.app.MainActivity"), android.content.pm.ActivityInfo(), "", null, null, null) as Bare) { told.add(it) } }
+        val url = "https://github.com/domiundergroun/x/raw/download/Raumader-9.9.apk"; val seen = mutableListOf<String>()
+        u.start(url.replace("domiundergroun", "fremd"), sum); u.start(url, ""); repeat(2) { seen += told.poll(5, java.util.concurrent.TimeUnit.SECONDS)?.optString("error") ?: "nichts" }; check(seen.all { "nicht erlaubt" in it }) { seen }
+        u.start(url, sum); val r = told.poll(240, java.util.concurrent.TimeUnit.SECONDS); if (r != null && "bestätigen" in r.optString("state")) Thread.sleep(150_000) // so lange liest der Installer die Datei aus der App
+        return "$r"
     }
 
     /** Der Weg der ersten Anmeldung mit der Verschlüsselung dieses Geräts: Schlüssel sehen, merken, nur noch diesen annehmen. */

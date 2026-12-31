@@ -3,7 +3,7 @@
 Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Projekte liegen auf dem Handy oder auf dem eigenen Raumader-Server, an dem mehrere gleichzeitig arbeiten können.
 
 ## Installieren
-1. Unter [Releases](../../releases) die neueste `Raumader-x.y.apk` auf dem Handy laden und öffnen.
+1. Die [neueste APK](https://github.com/domiundergroun/APP-Wohnungs-bersicht-Elektro/raw/download/Raumader.apk) auf dem Handy laden und öffnen.
 2. Android fragt einmal, ob diese Quelle Apps installieren darf.
 
 Danach meldet die App neue Versionen selbst (Einstellungen, „Automatisch nach Updates suchen“). Installiert wird erst nach Zustimmung.
@@ -29,18 +29,18 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 - **Dateien:** Projektdateien und Sicherungen lassen sich mit einem Passwort verschlüsseln (`geheim.js`, AES-256-GCM, PBKDF2 mit 600.000 Runden). Ohne Haken sind sie lesbar, ebenso Bild, PDF und Materialliste.
 - **Import:** Jede Datei wird geprüft und neu aufgebaut, unbekannte Angaben fallen weg. Schickt eine andere App eine Datei, fragt Raumader erst nach.
 - **Keine Nutzungsdaten:** Die offizielle Fassung von ONNX Runtime will von sich aus Nutzungsdaten an Microsoft senden. Das ist abgeschaltet (`App.kt`) und der Sender aus der App entfernt (Manifest). Die Nutzungsstatistik der WebView ist abgewählt.
-- **Updates:** nur aus diesem Repository, nur mit derselben Signatur wie die installierte App und nur mit höherer Versionsnummer.
+- **Updates:** nur aus dem Zweig `download` dieses Repositorys, nur mit passender Prüfsumme, nur mit derselben Signatur wie die installierte App und nur mit höherer Versionsnummer.
 
 ## Aufbau
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
-  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
+  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Reiter der unteren Leiste. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
 - Voreingestellter Server: `server.properties` im Hauptverzeichnis mit einer Zeile `adresse=192.0.2.7:8443`, wahlweise mit `#Prüfcode` dahinter. Ohne die Datei fragt die App nach der Adresse. Sie steht nicht im Repository, ist aber in der fertigen APK lesbar
 - Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
 - Signatur: Schlüsseldatei und `keystore.properties` ins Hauptverzeichnis legen. Beide gehören nie ins Repository. Updates installieren sich nur mit demselben Schlüssel
-- Veröffentlichung: Release mit einer Datei `Raumader-<Version>.apk`. Die App nimmt die höchste Version, prüft SHA-256, App-Kennung und Signatur
+- Veröffentlichung: `node tools/veroeffentlichen.mjs <APK> <Datei mit Neuerungen>` legt die APK und eine `version.json` in den Zweig `download`. Die App sieht beim Öffnen höchstens einmal je Stunde dort nach und prüft vor dem Installieren SHA-256, App-Kennung, Signatur und Versionsnummer. Versionen bis 2.2.1 suchten bei den GitHub-Releases
 
 ## Automatische Erkennung (Version 1.1)
 Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
@@ -48,7 +48,7 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 2. `OpeningDetector` legt viele Bilder auf die bekannten Wandebenen, findet Rechtecke und misst die Kanten im entzerrten Wandbild nach. Reine Rechenlogik ohne Android, getestet in `OpeningDetectorTest` (nachgestellter Raum mit Bildfehlern, Lagefehlern und ungenau gesetzten Ecken).
 3. `WallScanner` holt Bild, Lage und falls vorhanden Tiefe von ARCore.
 
-`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen), mit `-e server` und `-e passwort` auch die Verbindung zu einem frischen Server.
+`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen), mit `-e server` und `-e passwort` auch die Verbindung zu einem frischen Server, mit `-e update` die Prüfung eines Updates.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

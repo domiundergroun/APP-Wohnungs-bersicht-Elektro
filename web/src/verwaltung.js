@@ -3,9 +3,10 @@
 import * as Br from './bridge.js';
 import { fileName } from './export.js';
 import { codeOf, inviteOf, startPassword } from './vertrauen.js';
+import { BASE } from './update.js';
 import { $, esc } from './util.js';
 
-const APP = 'https://github.com/domiundergroun/APP-Wohnungs-bersicht-Elektro/releases/latest';
+const APP = BASE + 'Raumader.apk'; // immer die neueste Version
 const MINI = 'raumader.verwaltung.schmal', HOUR = 60;
 const date = t => (t ? new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : 'nie');
 const ago = t => { if (!t) return 'noch nie'; const m = Math.round((Date.now() - t) / 6e4), h = Math.round(m / HOUR), d = Math.round(m / HOUR / 24); return m < 2 ? 'gerade eben' : m < HOUR ? `vor ${m} Minuten` : h < 24 ? `vor ${h} ${h === 1 ? 'Stunde' : 'Stunden'}` : d < 2 ? 'gestern' : d < 30 ? `vor ${d} Tagen` : `am ${new Date(t).toLocaleDateString('de-DE')}`; };

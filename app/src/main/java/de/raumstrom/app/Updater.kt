@@ -24,10 +24,10 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
     private val file get() = File(File(act.cacheDir, "update").apply { mkdirs() }, "Raumader.apk")
 
     fun start(url: String, sha256: String) {
-        if (!SOURCE.matches(url)) return error("Diese Quelle ist nicht erlaubt.")
+        if (!SOURCE.matches(url) || !SUM.matches(sha256)) return error("Diese Quelle ist nicht erlaubt.")
         if (busy) return; busy = true
         Thread {
-            try { if (sha256.isEmpty() || !file.exists() || sum() != sha256) load(url, sha256); check(); act.runOnUiThread { install() } }
+            try { if (!file.exists() || sum() != sha256) load(url, sha256); check(); act.runOnUiThread { install() } }
             catch (e: Refused) { file.delete(); error(e.message!!) }
             catch (_: IOException) { file.delete(); error("Der Download ist abgebrochen. Bitte die Internetverbindung prüfen und noch einmal versuchen.") }
             finally { busy = false }
@@ -45,7 +45,7 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
                     if (total > 0) { val p = (sum * 100 / total).toInt(); if (p != shown) { shown = p; tell(JSONObject().put("percent", p)) } } }
             } }
             if (total > 0 && sum != total) throw IOException("unvollständig")
-            if (sha256.isNotEmpty() && hex(md) != sha256) throw Refused("Die Datei ist beschädigt angekommen. Bitte noch einmal versuchen.")
+            if (hex(md) != sha256) throw Refused("Die Datei ist beschädigt angekommen. Bitte noch einmal versuchen.")
         } finally { c.disconnect() }
     }
 
@@ -83,5 +83,5 @@ class Updater(private val act: Activity, private val tell: (JSONObject) -> Unit)
 
     private fun error(s: String) = tell(JSONObject().put("error", s))
     private class Refused(m: String) : Exception(m)
-    companion object { const val ALLOW = 4; private const val MAX = 300_000_000L; val SOURCE = Regex("https://github\\.com/domiundergroun/[\\w.-]+/releases/download/[\\w.-]+/Raumader-[\\d.]+\\.apk") }
+    companion object { const val ALLOW = 4; private const val MAX = 300_000_000L; val SOURCE = Regex("https://github\\.com/domiundergroun/[\\w.-]+/raw/download/Raumader-[\\d.]+\\.apk"); private val SUM = Regex("[0-9a-f]{64}") }
 }

@@ -36,6 +36,9 @@ class MainActivity : Activity() {
     private var incoming: String? = null
     private lateinit var vault: Vault
     private val account by lazy { File(noBackupFilesDir, "account.json") }
+    private val http = Http()
+    private val pool = java.util.concurrent.Executors.newCachedThreadPool()
+    private var transfer: ((Uri?) -> Unit)? = null // Backup laden oder hochladen: wartet auf die Dateiauswahl
     private val updater = Updater(this) { m -> runOnUiThread { if (ready) js("RS.onUpdate($m)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -90,7 +93,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     override fun onPause() { if (ready) js("RS.flush()"); super.onPause() }
-    override fun onDestroy() { (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy(); printView?.destroy(); super.onDestroy() }
+    override fun onDestroy() { (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy(); printView?.destroy(); pool.shutdownNow(); super.onDestroy() }
 
     private fun handle(i: Intent?) {
         val uri = when (i?.action) {
@@ -114,7 +117,7 @@ class MainActivity : Activity() {
         runOnUiThread { if (isDestroyed) return@runOnUiThread; if (t != null) done(t) else if (ready) toast("Die Datei konnte nicht gelesen werden.") }
     }.start()
 
-    private fun launch(i: Intent, code: Int) = try { startActivityForResult(i, code) } catch (_: ActivityNotFoundException) { toast("Auf diesem Gerät fehlt eine passende App dafür.") }
+    private fun launch(i: Intent, code: Int) = try { startActivityForResult(i, code); true } catch (_: ActivityNotFoundException) { toast("Auf diesem Gerät fehlt eine passende App dafür."); false }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
@@ -123,13 +126,43 @@ class MainActivity : Activity() {
             SAVE -> { val b = pending; pending = null
                 if (result == RESULT_OK && uri != null && b != null) toast(if (runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(b) } }.isSuccess) "Gespeichert" else "Speichern fehlgeschlagen") }
             IMPORT -> if (result == RESULT_OK && uri != null) read(uri) { js("RS.onImport(${JSONObject.quote(it)})") }
+            FILE -> { val t = transfer; transfer = null; t?.invoke(uri.takeIf { result == RESULT_OK }) }
             Updater.ALLOW -> updater.install(asked = true)
             SCAN -> if (result == RESULT_OK) data?.getStringExtra("scan")?.let { js("RS.onScan(${JSONObject.quote(it)})") }
         }
     }
 
+    // ---- Verbindung zum eigenen Server, siehe Http.kt ----
+    private fun answer(id: String, meta: JSONObject, body: String = "") = runOnUiThread { if (ready && !isDestroyed) js("RS.onHttp(${JSONObject.quote(id)},$meta,${JSONObject.quote(body)})") }
+    /** Führt eine Anfrage im Hintergrund aus und meldet Ergebnis oder Grund des Scheiterns an die Oberfläche. */
+    private fun ask(id: String, work: () -> Http.Answer) = pool.execute {
+        try { val a = work(); answer(id, JSONObject().put("status", a.status).put("pin", a.pin).put("trusted", a.trusted), a.body) }
+        catch (_: Http.WrongPin) { answer(id, JSONObject().put("error", "pin")) }
+        catch (_: Exception) { answer(id, JSONObject().put("error", "net")) }
+    }
+    private fun map(json: String) = JSONObject(json).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+    /** Erst die Datei wählen lassen, dann übertragen. Ohne Auswahl kommt „cancel“ zurück. */
+    private fun withFile(id: String, i: Intent, work: (Uri) -> Http.Answer) = runOnUiThread {
+        transfer = { uri -> if (uri == null) answer(id, JSONObject().put("error", "cancel")) else { answer(id, JSONObject().put("started", true)); ask(id) { work(uri) } } }
+        if (!launch(i.addCategory(Intent.CATEGORY_OPENABLE), FILE)) transfer?.also { transfer = null }?.invoke(null)
+    }
+
     @Suppress("unused")
     private inner class Bridge {
+        @JavascriptInterface fun http(id: String, method: String, url: String, headers: String, body: String?, pin: String, ms: Int) { http.known(id); ask(id) { http.call(id, method, url, map(headers), pin, ms, body?.toByteArray()) } }
+        @JavascriptInterface fun httpAbort(id: String) = pool.execute { http.abort(id) }
+        @JavascriptInterface fun probe(id: String, url: String) = ask(id) { http.probe(id, url) }
+        /** Antwort eines Abrufs direkt in eine Datei schreiben, ohne Umweg über die Oberfläche. Ein abgebrochener Rest wird wieder gelöscht. */
+        @JavascriptInterface fun download(id: String, url: String, headers: String, pin: String, name: String, mime: String) = withFile(id, Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).putExtra(Intent.EXTRA_TITLE, name)) { uri ->
+            var good = false
+            try { http.call(id, "GET", url, map(headers), pin, 120_000, sink = { contentResolver.openOutputStream(uri, "wt")!! }).also { good = it.status == 200 } }
+            finally { if (!good) runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } }
+        }
+        @JavascriptInterface fun upload(id: String, url: String, headers: String, pin: String) = withFile(id, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")) { uri ->
+            require(uri.scheme == "content" && uri.authority != "$packageName.files")
+            contentResolver.openInputStream(uri)!!.use { http.call(id, "POST", url, map(headers), pin, 600_000, send = it) }
+        }
+        @JavascriptInterface fun shareText(text: String) = runOnUiThread { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)) }
         @JavascriptInterface fun loadAll() = store.loadAll()
         @JavascriptInterface fun save(id: String, json: String) = store.save(id, json)
         @JavascriptInterface fun remove(id: String) = store.remove(id)
@@ -144,6 +177,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun encrypts(): Boolean = vault.works
         @JavascriptInterface fun device(): String = "${Build.MANUFACTURER} ${Build.MODEL}".take(60)
         @JavascriptInterface fun browse(url: String) = runOnUiThread { if (url.startsWith("https://")) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) } catch (_: ActivityNotFoundException) { toast("Es ist kein Browser installiert.") } }
+        /** Übergibt den Schlüssel für die Anmeldung in zwei Schritten an eine Code-App auf diesem Handy. */
+        @JavascriptInterface fun codeApp(uri: String) = runOnUiThread { if (uri.startsWith("otpauth://totp/")) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) } catch (_: ActivityNotFoundException) { toast("Es ist keine Code-App installiert.") } }
         @JavascriptInterface fun update(url: String, sha256: String) = updater.start(url, sha256)
         @JavascriptInterface fun importFile() = runOnUiThread { launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT) }
         @JavascriptInterface fun saveAs(name: String, mime: String, b64: String) = runOnUiThread {
@@ -173,5 +208,5 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3; const val ACCOUNT = "konto"; const val HOST = "appassets.androidplatform.net"; var lastCrash = 0L }
+    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3; const val FILE = 5; const val ACCOUNT = "konto"; const val HOST = "appassets.androidplatform.net"; var lastCrash = 0L }
 }

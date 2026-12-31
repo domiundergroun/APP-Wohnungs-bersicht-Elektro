@@ -35,3 +35,36 @@ export const device = () => (N ? N.device() : 'Browser');
 export function browse(url) { if (N) N.browse(url); else window.open(url, '_blank', 'noopener'); }
 export function update(u, cb) { if (!N?.update) return false; globalThis.RS.onUpdate = cb; N.update(u.url, u.sha256); return true; }
 export function scan(std, cb) { if (!N) return false; globalThis.RS.onScan = cb; N.scan(JSON.stringify(std)); return true; }
+
+// ---- Verbindung zum eigenen Server. In der App über Http.kt, weil nur dort der Schlüssel des Servers geprüft werden kann; im Browser über fetch. ----
+const wait = new Map(); let no = 0;
+const fault = code => Object.assign(new Error(code), { code });
+function ask(start, onStart) {
+  globalThis.RS.onHttp = (id, meta, body) => { const w = wait.get(id); if (!w) return; if (meta.started) return w.onStart?.(); wait.delete(id); meta.error ? w.bad(fault(meta.error)) : w.ok({ ...meta, body }); };
+  const id = 'h' + ++no; return Object.assign(new Promise((ok, bad) => { wait.set(id, { ok, bad, onStart }); start(id); }), { id });
+}
+/** Wie fetch, zusätzlich mit pin: SHA-256 des Serverschlüssels, der allein gilt; leer heißt normale Prüfung. */
+export async function request(url, { method = 'GET', headers = {}, body, signal, pin = '', ms = 60000 } = {}) {
+  if (!N?.http) return fetch(url, { method, headers, body, signal, cache: 'no-store', credentials: 'omit' });
+  if (signal?.aborted) throw fault('abort');
+  const p = ask(id => N.http(id, method, url, JSON.stringify(headers), body ?? null, pin, ms + 5000)), stop = () => N.httpAbort(p.id); signal?.addEventListener('abort', stop);
+  try { const r = await p; return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.body) }; } finally { signal?.removeEventListener('abort', stop); }
+}
+/** Erster Kontakt: Antwort der öffentlichen Auskunft, dazu der Schlüssel des Servers und ob Android ihm ohnehin vertraut. */
+export async function probe(url) {
+  if (N?.probe) { const r = await ask(id => N.probe(id, url)); return { status: r.status, pin: r.pin, trusted: r.trusted, body: r.body }; }
+  const r = await fetch(url, { cache: 'no-store', credentials: 'omit' }); return { status: r.status, pin: '', trusted: true, body: await r.text() };
+}
+/** Antwort in eine Datei speichern, deren Ort man vorher wählt. → { status, body } */
+export async function download(url, headers, pin, name, mime, onStart) {
+  if (N?.download) return ask(id => N.download(id, url, JSON.stringify(headers), pin, name, mime), onStart);
+  const r = await fetch(url, { headers }); if (!r.ok) return { status: r.status, body: await r.text() }; await shareFile(name, mime, new Uint8Array(await r.arrayBuffer())); return { status: 200, body: '' };
+}
+/** Eine gewählte Datei unverändert hochladen. */
+export async function upload(url, headers, pin, onStart) {
+  if (N?.upload) return ask(id => N.upload(id, url, JSON.stringify(headers), pin), onStart);
+  const f = await new Promise((ok, bad) => { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => (i.files[0] ? ok(i.files[0]) : bad(fault('cancel'))); i.oncancel = () => bad(fault('cancel')); i.click(); });
+  onStart?.(); const r = await fetch(url, { method: 'POST', headers, body: f }); return { status: r.status, body: await r.text() };
+}
+export function shareText(text) { if (N?.shareText) N.shareText(text); else navigator.clipboard?.writeText(text); }
+export function codeApp(uri) { if (N?.codeApp) N.codeApp(uri); else location.href = uri; }

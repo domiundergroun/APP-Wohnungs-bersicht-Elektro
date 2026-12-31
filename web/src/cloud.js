@@ -2,17 +2,13 @@
 // Ein Online-Projekt ist lokal ein Datensatz { project, state, hidden, keep, server, user, … }; die Rechenregeln stehen in abgleich.js.
 import { newState, stamp, prepare, finish, diff, toFlat, fromFlat, setGroups, fullPerms, canEdit } from './abgleich.js';
 import { FORMAT, VERSION, takeHidden, withHidden } from './model.js';
+import { address, nonce, proof, serverUrl } from './vertrauen.js';
+export { serverUrl };
 
 export const WRAP = 'raumader-online';
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
-const OFFLINE = 'Keine Verbindung zum Server.';
-
-/** Adresse so annehmen, wie man sie tippt: IP oder Name, mit oder ohne https://, ohne Pfad. */
-export function serverUrl(text) {
-  let t = String(text).trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, ''); if (!t || /[\s@?#\\]/.test(t)) return null;
-  if (/^[0-9a-f:]+$/i.test(t) && t.split(':').length > 2) t = `[${t}]`; // IPv6 ohne Klammern
-  try { const u = new URL('https://' + t); return u.hostname ? u.origin : null; } catch { return null; }
-}
+const OFFLINE = 'Keine Verbindung zum Server.', STRANGE = 'Unter dieser Adresse antwortet kein Raumader-Server.', OTHER = 'Dieser Server hat einen anderen Prüfcode als bisher. Die App hat deshalb nichts gesendet.';
+const lost = e => (e instanceof ApiError ? e : e?.code === 'pin' ? new ApiError(0, 'pin', OTHER) : new ApiError(0, 'offline', OFFLINE));
 
 /** Verschiebt jemand einen Raum, wandern hier auch Bauteile mit, die er nicht bearbeiten darf. Das rechnet der Server selbst nach, gesendet gäbe es nur eine Ablehnung. */
 const own = (state, o) => o.del || o.k === 'meta' || canEdit(state.perms, o.k, o.neu ? o.set : state.shadow.find(s => s.id === o.id)?.d);
@@ -27,7 +23,7 @@ export function applyOps(project, ops) {
   const { floors, ...head } = project; return fromFlat(flat, head);
 }
 
-/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, setTimeout … }; on: { change(), foreign(rec, ops), note(text), idle() } */
+/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, probe, download, upload } aus bridge.js; on: { change(), foreign(rec, ops), note(text), idle() } */
 export class Cloud {
   constructor(env, on) { Object.assign(this, { env, on, recs: new Map(), list: [], account: null, net: 'aus', current: null, creating: new Set() }); }
 
@@ -37,9 +33,12 @@ export class Cloud {
     for (const w of wraps) if (w?.project?.id && w.state) this.recs.set(w.project.id, { ...w, pending: stamp(w.state, withHidden(w.project, w.hidden || [])) });
   }
   get loggedIn() { return !!this.account?.token; }
+  /** Mit einem Startpasswort angemeldet: Bis zum eigenen Passwort lässt der Server nichts anderes zu. */
+  get locked() { return this.loggedIn && !!this.account.user.mustChange; }
+  get isAdmin() { return this.loggedIn && !this.locked && this.account.user.role === 'admin'; }
   saveAccount() { this.env.saveAccount(this.account ? { ...this.account, list: this.list } : null); }
   /** Gehört die Kopie zum angemeldeten Konto? Nur dann wird abgeglichen. */
-  mine(rec) { return this.loggedIn && !rec.dead && rec.server === this.account.server && rec.user === this.account.user.id; }
+  mine(rec) { return this.loggedIn && !this.locked && !rec.dead && rec.server === this.account.server && rec.user === this.account.user.id; }
   full(rec) { return withHidden(rec.project, rec.hidden); }
   /** Nach jeder Bearbeitung und nach jedem Abgleich. Ohne gewünschte Kopie bleibt nur liegen, was noch nicht übertragen ist. */
   store(rec) {
@@ -51,36 +50,69 @@ export class Cloud {
   perms(rec) { return rec?.state.perms || fullPerms(); }
 
   // ---- Verbindung ----
-  async api(method, path, body, { server = this.account?.server, token = this.account?.token, ms = 20000, signal } = {}) {
+  async api(method, path, body, { server = this.account?.server, token = this.account?.token, pin = server === this.account?.server ? this.account?.pin : '', ms = 20000, signal } = {}) {
     const c = new AbortController(), t = setTimeout(() => c.abort(), ms), stop = () => c.abort(); signal?.addEventListener('abort', stop); let r;
     try {
-      r = await this.env.fetch(`${server}/api${path}`, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), signal: c.signal, cache: 'no-store', credentials: 'omit' });
+      r = await this.env.fetch(`${server}/api${path}`, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), signal: c.signal, pin: pin || '', ms });
       const j = await r.json().catch(() => null);
       if (r.ok && j) { if (token && server === this.account?.server) this.setNet('online'); return j; }
-      if (!j?.error) throw new ApiError(0, 'offline', r.ok || r.status < 500 ? 'Unter dieser Adresse antwortet kein Raumader-Server.' : 'Der Server ist gerade nicht bereit.');
+      if (!j?.error) throw new ApiError(0, 'offline', r.ok || r.status < 500 ? STRANGE : 'Der Server ist gerade nicht bereit.');
       const e = new ApiError(r.status, j.error, String(j.message || 'Der Server hat die Anfrage abgelehnt.')); throw e;
     } catch (e) {
-      const x = e instanceof ApiError ? e : new ApiError(0, 'offline', OFFLINE);
-      if (token && token === this.account?.token) { if (x.status === 401 && x.code === 'auth') { this.account.token = ''; this.saveAccount(); this.setNet('login'); } else if (!x.status && !signal?.aborted) this.setNet('offline'); }
+      const x = lost(e);
+      if (token && token === this.account?.token) { if (x.status === 401 && x.code === 'auth') { this.account.token = ''; this.saveAccount(); this.setNet('login'); } else if (x.code === 'change') { this.account.user = { ...this.account.user, mustChange: true }; this.saveAccount(); this.setNet('change'); } else if (!x.status && !signal?.aborted) this.setNet(x.code === 'pin' ? 'pin' : 'offline'); }
       throw x;
     } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
   }
-  setNet(n) { if (this.net !== n) { this.net = n; this.on.change(); } }
-  info(server) { return this.api('GET', '/info', null, { server, token: '', ms: 12000 }); }
-  register(server, b) { return this.api('POST', '/register', b, { server, token: '' }); }
-  async login(server, user, password, device, otp) {
-    const r = await this.api('POST', '/login', { user, password, device, ...(otp ? { otp } : {}) }, { server, token: '' });
-    if (this.account?.server !== server || this.account?.user?.id !== r.user.id) this.list = [];
-    this.account = { server, token: r.token, user: r.user }; this.net = 'online'; this.saveAccount(); this.on.change(); await this.refresh();
+  /** online, offline, login: neu anmelden, change: erst eigenes Passwort, pin: fremder Schlüssel, aus: abgemeldet */
+  setNet(n) { if (n === 'online' && this.locked) n = 'change'; if (this.net !== n) { this.net = n; this.on.change(); } }
+  /**
+   * Server unter der getippten Adresse oder Einladung finden und feststellen, ob es der richtige ist, bevor ein Passwort gesendet wird.
+   * how: known (schon gemerkt), public (allgemein anerkanntes Zertifikat), code (Prüfcode passt), proof (Server kennt das Startpasswort),
+   * ask (unbekannt: Prüfcode von einem Menschen vergleichen lassen; changed, wenn vorher ein anderer galt).
+   */
+  async reach(text, password) {
+    const a = address(text); if (!a) throw new ApiError(0, 'input', 'Bitte die Adresse des Servers prüfen, z. B. die IP-Adresse.'); let err;
+    for (const server of a.servers) {
+      const old = this.account?.server === server ? this.account.pin || '' : ''; let changed = false;
+      if (old && old.startsWith(a.code)) try { return { server, pin: old, how: 'known', info: await this.api('GET', '/info', null, { server, token: '', pin: old, ms: 12000 }) }; } catch (e) { if (e.code !== 'pin') { err ??= e; continue; } changed = true; }
+      const n = nonce(), r = await this.env.probe(`${server}/api/info?n=${n}`).catch(() => null); if (!r) { err ??= new ApiError(0, 'offline', OFFLINE); continue; }
+      let info = null; try { info = JSON.parse(r.body); } catch { /* kein Raumader-Server */ } if (r.status !== 200 || !info?.api) { err = new ApiError(0, 'offline', STRANGE); continue; }
+      const found = { server, pin: r.trusted ? '' : r.pin, info };
+      if (a.code) { if (r.pin.startsWith(a.code)) return { ...found, how: 'code' }; throw new ApiError(0, 'pin', 'Der Prüfcode aus der Einladung passt nicht zu diesem Server. Die App hat deshalb nichts gesendet. Frag den Admin nach einer neuen Einladung.'); }
+      if (r.trusted) return { ...found, how: 'public' };
+      if (info.proof) {
+        for (const p of new Set([password, password?.trim()])) if (p && (await proof(p, n, r.pin)) === info.proof) return { ...found, how: 'proof', password: p };
+        throw new ApiError(0, 'start', password ? 'Das Startpasswort passt nicht zu diesem Server. Gib es genau so ein, wie es in der Compose-Datei steht.' : 'Auf diesem Server hat sich der Admin noch nicht zum ersten Mal angemeldet.');
+      }
+      return { ...found, how: 'ask', changed };
+    }
+    throw err;
   }
-  async logout() { try { await this.api('POST', '/logout', {}, { ms: 5000 }); } catch { /* auch ohne Netz abmelden */ } this.stop(); this.account = { server: this.account.server, token: '', user: this.account.user }; this.list = []; this.net = 'aus'; this.saveAccount(); this.on.change(); }
+  register(server, b, pin) { return this.api('POST', '/register', b, { server, token: '', pin }); }
+  async login(server, user, password, device, otp, pin = '') {
+    const r = await this.api('POST', '/login', { user, password, device, ...(otp ? { otp } : {}) }, { server, token: '', pin });
+    if (this.account?.server !== server || this.account?.user?.id !== r.user.id) this.list = [];
+    this.account = { server, pin, token: r.token, user: r.user }; this.overview = null; this.net = this.locked ? 'change' : 'online'; this.saveAccount(); this.on.change(); await this.refresh();
+  }
+  async password(old, password) { await this.api('POST', '/password', { old, password }); this.account.user = { ...this.account.user, mustChange: false }; this.saveAccount(); this.setNet('online'); if (this.current) this.watch(this.current); this.refresh().catch(() => {}); }
+  /** Nach dem Einspielen eines Backups von einem anderen Server gilt dessen Schlüssel. */
+  takePin(pin) { if (this.account?.pin && /^[0-9a-f]{64}$/.test(pin || '')) { this.account.pin = pin; this.saveAccount(); } }
+  /** Datei laden (name, mime) oder hochladen. null, wenn keine Datei gewählt wurde. */
+  async file(path, { name, mime = 'application/octet-stream', headers = {}, onStart }) {
+    const a = this.account, url = `${a.server}/api${path}`, h = { Authorization: 'Bearer ' + a.token, ...headers }; let r, j = null;
+    try { r = await (name ? this.env.download(url, h, a.pin || '', name, mime, onStart) : this.env.upload(url, h, a.pin || '', onStart)); } catch (e) { if (e.code === 'cancel') return null; throw lost(e); }
+    try { j = JSON.parse(r.body); } catch { /* Datei statt Antwort */ } if (r.status >= 200 && r.status < 300) return j ?? {}; throw new ApiError(r.status, j?.error || 'server', String(j?.message || 'Der Server hat die Anfrage abgelehnt.'));
+  }
+  async logout() { try { await this.api('POST', '/logout', {}, { ms: 5000 }); } catch { /* auch ohne Netz abmelden */ } this.stop(); this.account = { server: this.account.server, pin: this.account.pin, token: '', user: this.account.user }; this.list = []; this.net = 'aus'; this.saveAccount(); this.on.change(); }
 
   /** Projektliste holen, dann alle Offline-Kopien auf den neuesten Stand bringen und Liegengebliebenes senden. */
   async refresh() {
     if (!this.loggedIn) return; if (this.refreshing) return this.refreshing;
     return (this.refreshing = (async () => {
       try {
-        const [me, l] = await Promise.all([this.api('GET', '/me'), this.api('GET', '/projects')]); this.account.user = me.user; this.list = l.projects; this.saveAccount(); this.on.change();
+        const me = await this.api('GET', '/me'); this.account.user = me.user; if (this.locked) { this.saveAccount(); return this.setNet('change'); }
+        const [l, o] = await Promise.all([this.api('GET', '/projects'), this.isAdmin ? this.api('GET', '/admin/overview').catch(() => null) : null]); this.list = l.projects; this.overview = o; this.saveAccount(); this.on.change();
         for (const rec of [...this.recs.values()]) if (rec !== this.current && this.mine(rec)) {
           const e = this.list.find(x => x.id === rec.project.id); if (e) rec.lead = e.lead;
           if (rec.pending || !e || e.rev !== rec.state.since || e.epoch !== rec.state.epoch) await this.sync(rec).catch(() => {});

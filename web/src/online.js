@@ -1,7 +1,9 @@
 // Oberfläche für Server, Anmeldung, Online-Projekte und Rechte. Die Technik dahinter steht in cloud.js.
 import * as Br from './bridge.js';
 import * as M from './model.js';
-import { Cloud, serverUrl, applyOps } from './cloud.js';
+import { Cloud, applyOps } from './cloud.js';
+import { codeOf, userIn } from './vertrauen.js';
+import { setupAdmin } from './verwaltung.js';
 import { AREAS, canEdit } from './abgleich.js';
 import { $, esc } from './util.js';
 
@@ -13,8 +15,8 @@ const when = t => (t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', mon
 
 export function setupOnline(app, ui) {
   const { dialog, closeDialog, field, toast, ic } = ui, others = () => app.rec?.online || [];
-  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: (...a) => fetch(...a) }, {
-    change: () => (app.project ? badge() : ui.refreshHome()),
+  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: Br.request, probe: Br.probe, download: Br.download, upload: Br.upload }, {
+    change: () => { if (admin.on && !cloud.isAdmin) ui.home(); app.project ? badge() : ui.refreshHome(); },
     foreign(rec, ops) { if (app.rec !== rec) return; const fid = app.floor?.id; app.log.push(...ops); app.project = rec.project; const i = app.project.floors.findIndex(f => f.id === fid); app.fi = Math.max(0, i); ui.redraw(); },
     note: t => toast(t),
     // Fremde Änderungen warten, solange gezogen, gezeichnet oder getippt wird
@@ -38,9 +40,9 @@ export function setupOnline(app, ui) {
       for (const e of cloud.list) if (!cloud.recs.has(e.id)) out.push({ id: e.id, name: e.name, info: cloud.net === 'online' ? 'Nur online' : 'Zum Öffnen ist eine Verbindung nötig', icon: 'cloud' });
       return out;
     },
-    title() { const a = cloud.account, t = { online: 'verbunden', offline: 'keine Verbindung', login: 'bitte neu anmelden', aus: 'abgemeldet' }[cloud.net]; return a ? `<div class="srv"><h2>Online-Projekte</h2><button data-a="acc">${ic(cloud.net === 'online' ? 'cloud' : 'cloudoff')}${esc(a.user?.name || '')}, ${t}</button></div>` : ''; },
+    title() { const a = cloud.account, t = { online: 'verbunden', offline: 'keine Verbindung', login: 'bitte neu anmelden', change: 'bitte Passwort festlegen', pin: 'Server prüfen', aus: 'abgemeldet' }[cloud.net], wait = cloud.overview?.pending; return a ? `<div class="srv"><h2>Online-Projekte</h2><button data-a="acc">${ic(cloud.net === 'online' ? 'cloud' : 'cloudoff')}${esc(a.user?.name || '')}, ${t}</button></div>${cloud.isAdmin ? `<button class="btn wide vw2" data-a="adm">${ic('users')}Verwaltung${wait ? `<em>${wait} ${wait === 1 ? 'wartet' : 'warten'}</em>` : ''}</button>` : ''}` : ''; },
     foot: () => (cloud.account ? '' : `<button class="btn ghost" data-a="login">${ic('cloud')}Online arbeiten: mit Server verbinden</button>`),
-    empty: () => (cloud.loggedIn ? `<p class="hint">Dir ist noch kein Online-Projekt zugeteilt.${cloud.account.user.canCreate ? ' Über das Menü eines Projekts kannst du es online stellen.' : ''}</p>` : ''),
+    empty: () => (cloud.loggedIn && !cloud.locked ? `<p class="hint">Dir ist noch kein Online-Projekt zugeteilt.${cloud.account.user.canCreate ? ' Über das Menü eines Projekts kannst du es online stellen.' : ''}</p>` : ''),
     has: id => cloud.recs.has(id) || !!cloud.entry(id),
     async open(id) {
       let r = cloud.recs.get(id);
@@ -71,7 +73,9 @@ export function setupOnline(app, ui) {
       }, 'Online stellen');
     },
     loggedIn: () => cloud.loggedIn,
-    account: () => (cloud.loggedIn ? account() : login()),
+    account: () => (cloud.locked ? passwort() : cloud.net === 'pin' ? login() : cloud.loggedIn ? account() : login()),
+    /** Nach dem Start: Wer sein eigenes Passwort noch nicht festgelegt hat, wird gleich danach gefragt. */
+    resume() { if (cloud.locked) passwort(); },
     settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
     setKeep: v => { try { localStorage[KEEP] = v ? '1' : '0'; } catch { /* egal */ } },
     leave() { cloud.leave(); app.rec = null; setTimeout(() => cloud.refresh().catch(() => {}), 1500); },
@@ -87,40 +91,71 @@ export function setupOnline(app, ui) {
     b.innerHTML = ic(ok ? 'cloud' : 'cloudoff') + (r.pending && !ok ? `<em class="w">${r.pending > 99 ? '99+' : r.pending}</em>` : o.length ? `<em>${o.length + 1}</em>` : '');
     b.setAttribute('aria-label', ok ? (o.length ? `Online mit ${names(o)}` : 'Online') : 'Keine Verbindung'); const s = $('#team'); if (s) { s.innerHTML = teamHtml(); $('#pm').innerHTML = rightsHtml(r); }
   }
-  const teamHtml = () => { const r = app.rec, ok = cloud.mine(r) && cloud.net === 'online', o = others(); return `<p><b>${r.dead ? 'Dieses Projekt ist nicht mehr mit dir geteilt.' : ok ? (r.pending ? 'Änderungen werden übertragen.' : 'Alles übertragen.') : cloud.net === 'login' ? 'Bitte neu anmelden.' : 'Keine Verbindung. Du kannst normal weiterarbeiten.'}</b><br>${r.dead ? (r.pending ? `${r.pending} ${r.pending === 1 ? 'Änderung wurde' : 'Änderungen wurden'} nicht mehr übertragen. ` : '') + 'Über das Projekt-Menü auf der Startseite kannst du es als eigenes Projekt behalten. ' : !ok && r.pending ? changes(r.pending) + '. ' : ''}Letzter Abgleich: ${when(r.at)}.</p><p>${o.length ? `Gerade dabei: ${esc(names(o))}.` : ok ? 'Gerade ist niemand sonst im Projekt.' : ''}</p>`; };
+  const teamHtml = () => { const r = app.rec, ok = cloud.mine(r) && cloud.net === 'online', o = others(); return `<p><b>${r.dead ? 'Dieses Projekt ist nicht mehr mit dir geteilt.' : ok ? (r.pending ? 'Änderungen werden übertragen.' : 'Alles übertragen.') : cloud.net === 'login' ? 'Bitte neu anmelden.' : cloud.net === 'pin' ? 'Dieser Server hat einen anderen Prüfcode als bisher. Es wird nichts gesendet.' : cloud.net === 'change' ? 'Lege erst dein eigenes Passwort fest.' : 'Keine Verbindung. Du kannst normal weiterarbeiten.'}</b><br>${r.dead ? (r.pending ? `${r.pending} ${r.pending === 1 ? 'Änderung wurde' : 'Änderungen wurden'} nicht mehr übertragen. ` : '') + 'Über das Projekt-Menü auf der Startseite kannst du es als eigenes Projekt behalten. ' : !ok && r.pending ? changes(r.pending) + '. ' : ''}Letzter Abgleich: ${when(r.at)}.</p><p>${o.length ? `Gerade dabei: ${esc(names(o))}.` : ok ? 'Gerade ist niemand sonst im Projekt.' : ''}</p>`; };
   const rightsHtml = r => { const p = cloud.perms(r); return Object.entries(AREAS).map(([k, n]) => `<span>${esc(n)}</span><b class="l${p[k] ?? 0}">${LV[p[k] ?? 0]}</b>`).join(''); };
   function team() {
-    const r = app.rec, f = dialog('Zusammenarbeit', `<div id="team">${teamHtml()}</div><label class="tg"><span>Kopie auf dem Handy behalten</span><input type="checkbox" name="keep" ${r.keep ? 'checked' : ''}></label><h3>Deine Rechte</h3><div class="pm" id="pm">${rightsHtml(r)}</div><button type="button" class="btn wide" data-now ${r.dead ? 'hidden' : ''}>${cloud.net === 'login' ? 'Neu anmelden' : 'Jetzt abgleichen'}</button>`);
+    const r = app.rec, f = dialog('Zusammenarbeit', `<div id="team">${teamHtml()}</div><label class="tg"><span>Kopie auf dem Handy behalten</span><input type="checkbox" name="keep" ${r.keep ? 'checked' : ''}></label><h3>Deine Rechte</h3><div class="pm" id="pm">${rightsHtml(r)}</div><button type="button" class="btn wide" data-now ${r.dead ? 'hidden' : ''}>${['login', 'pin'].includes(cloud.net) ? 'Neu anmelden' : cloud.net === 'change' ? 'Passwort festlegen' : 'Jetzt abgleichen'}</button>`);
     f.parentNode.dataset.free = 1; $('[data-x]', f).textContent = 'Fertig'; f.elements.keep.onchange = e => { r.keep = e.target.checked; cloud.store(r); };
-    $('[data-now]', f).onclick = async e => { if (cloud.net === 'login') return login(); const b = e.currentTarget; b.disabled = true; try { await cloud.sync(r); } catch (x) { toast(x.message); } b.disabled = false; badge(); };
+    $('[data-now]', f).onclick = async e => { if (['login', 'pin', 'change'].includes(cloud.net)) return online.account(); const b = e.currentTarget; b.disabled = true; try { await cloud.sync(r); } catch (x) { toast(x.message); } b.disabled = false; badge(); };
   }
 
   // ---- Anmelden, Konto beantragen, Konto ----
-  const pw = (n, l, extra = '') => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" type="password" autocomplete="${n === 'pw' ? 'current-password' : 'new-password'}" ${extra}></span></label>`;
-  function login(then) {
-    const a = cloud.account; let neu = false, busy = false;
-    const f = dialog('Mit Server verbinden', `${field('srv', 'Adresse des Servers', (a?.server || '').replace(/^https:\/\//, ''), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}<div class="nm" hidden>${field('nm', 'Dein Name', '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', a?.user?.user || '', '', 'autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div><button type="button" class="btn ghost wide" data-neu>Noch kein Konto? Zugang beantragen</button>`, g => {
-      if (busy) return 'Einen Moment …'; const v = n => g.elements[n].value.trim(), srv = serverUrl(v('srv')), er = $('.err', g), pass = g.elements.pw.value;
-      if (!srv) return 'Bitte die Adresse des Servers eintragen, z. B. die IP-Adresse.'; if (!v('us') || !pass || (neu && !v('nm'))) return 'Bitte alle Felder ausfüllen.'; if (neu && pass.length < 10) return 'Das Passwort braucht mindestens 10 Zeichen.';
+  const pw = (n, l) => ui.secret(n, l, `autocomplete="${n === 'pw' ? 'current-password' : 'new-password'}"`);
+  const busyWin = (title, body, run, okText) => { // Aktion mit Netz: Fenster bleibt bei einem Fehler offen
+    let busy = false; return dialog(title, body, g => { if (busy) return 'Einen Moment …'; const er = $('.err', g), bad = run(g.elements, true); if (typeof bad === 'string') return bad; busy = true; bad.then(() => er.isConnected && closeDialog(), e => (er.isConnected ? (er.textContent = e.message) : toast(e.message))).finally(() => (busy = false)); return 'Einen Moment …'; }, okText);
+  };
+  const plain = a => (a?.server || '').replace(/^https:\/\//, '');
+
+  /** v: { srv, us, pass, name, neu } vorausgefüllt; hit: schon erkannter Server; go: gleich absenden. */
+  function login(then, v = {}, hit = null, go = false) {
+    const a = cloud.account; let neu = !!v.neu, busy = false;
+    const f = dialog('Mit Server verbinden', `${field('srv', 'Adresse des Servers oder Einladung', v.srv ?? plain(a), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}<div class="nm" hidden>${field('nm', 'Dein Name', v.name || '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', v.us ?? a?.user?.user ?? '', '', 'autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div>${a ? '' : '<p class="hint st">Neuer Server? Melde dich mit dem Benutzernamen und dem Startpasswort aus der Compose-Datei an.</p>'}<button type="button" class="btn ghost wide" data-neu></button>`, g => {
+      if (busy) return 'Einen Moment …'; const E = g.elements, val = n => E[n].value.trim(), er = $('.err', g), now = { srv: val('srv'), us: val('us'), pass: E.pw.value, name: val('nm'), neu };
+      if (!now.srv) return 'Bitte die Adresse des Servers eintragen, z. B. die IP-Adresse.'; if (!now.us || !now.pass || (neu && !now.name)) return 'Bitte alle Felder ausfüllen.'; if (neu && now.pass.length < 10) return 'Das Passwort braucht mindestens 10 Zeichen.';
       busy = true; (async () => {
         try {
-          const info = await cloud.info(srv); if (info.setup) throw new Error('Der Server ist noch nicht eingerichtet. Öffne die Adresse zuerst im Browser und lege den ersten Admin an.'); if (info.api > 1) throw new Error('Der Server ist neuer als die App. Bitte die App aktualisieren.');
-          if (neu) { if (info.registration === false) throw new Error('Auf diesem Server legt nur ein Admin neue Konten an.'); await cloud.register(srv, { user: v('us'), name: v('nm'), password: pass }); if (er.isConnected) dialog('Zugang beantragt', '<p>Ein Admin muss dein Konto noch freischalten. Danach kannst du dich hier mit Benutzername und Passwort anmelden.</p>'); return; }
-          await cloud.login(srv, v('us'), pass, Br.device(), $('.ot', g).hidden ? '' : v('otp').replace(/\s/g, '')); if (er.isConnected) closeDialog(); if (!app.project) ui.home(); if (app.rec && cloud.mine(app.rec)) cloud.watch(app.rec); if (typeof then === 'function') then(); else toast(`Angemeldet als ${cloud.account.user.name}`);
+          if (!hit) { const r = await cloud.reach(now.srv, neu ? '' : now.pass); if (!er.isConnected) return; if (r.info.api > 1) throw new Error('Der Server ist neuer als die App. Bitte die App aktualisieren.'); if (r.how === 'ask') return compare(r, () => login(then, now, r, true), () => login(then, now)); hit = r; }
+          if (neu) { if (hit.info.registration === false) throw new Error('Auf diesem Server legt nur ein Admin neue Konten an.'); await cloud.register(hit.server, { user: now.us, name: now.name, password: now.pass }, hit.pin); if (er.isConnected) dialog('Zugang beantragt', '<p>Ein Admin muss dein Konto noch freischalten. Danach kannst du dich hier mit Benutzername und Passwort anmelden.</p>'); return; }
+          const pass = hit.password ?? now.pass; await cloud.login(hit.server, now.us, pass, Br.device(), $('.ot', g).hidden ? '' : val('otp').replace(/\s/g, ''), hit.pin); if (er.isConnected) closeDialog(); if (!app.project) ui.home();
+          const done = () => { if (app.rec && cloud.mine(app.rec)) cloud.watch(app.rec); if (typeof then === 'function') then(); else toast(`Angemeldet als ${cloud.account.user.name}`); }; if (cloud.locked) passwort(pass, then ? done : null); else done();
         } catch (e) { // Konto mit Anmeldung in zwei Schritten: erst jetzt nach dem Code fragen
           if (er.isConnected) { er.textContent = e.message; if (e.code === 'otp' || e.code === 'otp_wrong') { $('.ot', g).hidden = false; g.elements.otp.value = ''; g.elements.otp.focus(); } }
         } finally { busy = false; }
       })(); return 'Verbindung wird aufgebaut …';
-    }, 'Anmelden');
-    f.parentNode.dataset.free = 1; $('[data-neu]', f).onclick = e => { neu = !neu; $('.nm', f).hidden = !neu; $('h2', f).textContent = neu ? 'Zugang beantragen' : 'Mit Server verbinden'; $('footer .pri', f).textContent = neu ? 'Beantragen' : 'Anmelden'; e.currentTarget.textContent = neu ? 'Ich habe schon ein Konto' : 'Noch kein Konto? Zugang beantragen'; $('.err', f).textContent = ''; };
+    }, 'Anmelden'), E = f.elements;
+    // Eine ganze Einladung im Adressfeld füllt auch die anderen Felder
+    E.srv.oninput = () => { hit = null; const t = E.srv.value, u = userIn(t); if (!u && !/Adresse:/.test(t)) return; E.srv.value = /(\S+#[0-9a-f-]+)/i.exec(t)?.[1] ?? /Adresse:\s*(\S+)/.exec(t)?.[1] ?? t; if (u) E.us.value = u; const p = /Startpasswort:\s*(\S+)/.exec(t)?.[1]; if (p) E.pw.value = p; };
+    E.pw.oninput = () => { if (hit?.password != null) hit = null; };
+    const mode = () => { $('.nm', f).hidden = !neu; const st = $('.st', f); if (st) st.hidden = neu; $('h2', f).textContent = neu ? 'Zugang beantragen' : 'Mit Server verbinden'; $('footer .pri', f).textContent = neu ? 'Beantragen' : 'Anmelden'; $('[data-neu]', f).textContent = neu ? 'Ich habe schon ein Konto' : 'Noch kein Konto? Zugang beantragen'; $('.err', f).textContent = ''; };
+    f.parentNode.dataset.free = 1; mode(); $('[data-neu]', f).onclick = () => { neu = !neu; mode(); }; if (v.pass) E.pw.value = v.pass; if (go) f.requestSubmit();
+  }
+  /** Unbekannter Server: Ein Mensch vergleicht den Prüfcode, bevor die App ein Passwort sendet. */
+  function compare(r, yes, no) {
+    const f = dialog(r.changed ? 'Der Server hat sich geändert' : 'Ist das der richtige Server?', `<p>${r.changed ? 'Unter dieser Adresse antwortet ein Server mit einem anderen Prüfcode als bisher. Das ist nur richtig, wenn er neu aufgesetzt wurde. Frag den Admin.' : 'Mit diesem Server war die App noch nie verbunden. Vergleiche den Prüfcode mit dem in der App eines Admins, dort unter „Verwaltung“ und „Einstellungen“.'}</p><pre class="code big">${codeOf(r.pin)}</pre><p class="hint">Sind die Codes verschieden, brich ab. Mit einer Einladung vom Admin entfällt dieser Schritt.</p>`, () => { yes(); }, 'Code ist gleich'); $('[data-x]', f).onclick = e => { e.stopPropagation(); no(); };
+  }
+
+  // ---- Passwort und Anmeldung in zwei Schritten ----
+  /** old: gerade eingegebenes Startpasswort. Solange eins gilt, lässt der Server nichts anderes zu. */
+  function passwort(old = null, then) {
+    const first = cloud.locked, f = busyWin(first ? 'Lege dein eigenes Passwort fest' : 'Passwort ändern', `${first ? '<p class="hint">Das Startpasswort gilt nur für die erste Anmeldung.</p>' : ''}${old == null ? pw('pw', first ? 'Startpasswort' : 'Bisheriges Passwort') : ''}${pw('n1', 'Neues Passwort, mindestens 10 Zeichen')}${pw('n2', 'Neues Passwort wiederholen')}`, E => {
+      const n = E.n1.value; if (n.length < 10) return 'Das neue Passwort braucht mindestens 10 Zeichen.'; if (n !== E.n2.value) return 'Die beiden neuen Passwörter sind verschieden.';
+      return cloud.password(old ?? E.pw.value, n).then(() => { closeDialog(); toast(first ? 'Passwort festgelegt' : 'Passwort geändert. Andere Geräte müssen sich neu anmelden.'); if (!first) return; if (then) then(); else if (cloud.isAdmin && !app.project) admin.open(); });
+    }, first ? 'Festlegen' : 'Ändern'); if (first) { f.parentNode.dataset.free = 1; const x = $('[data-x]', f); x.textContent = 'Abmelden'; x.onclick = () => cloud.logout().then(() => { if (!app.project) ui.home(); }); }
+  }
+  function otp(then = () => {}) {
+    const u = () => cloud.account.user, ask = pw('pw', 'Zur Sicherheit dein Passwort'), set = v => { u().otp = v; cloud.saveAccount(); then(); };
+    if (u().otp) return busyWin('Zwei Schritte ausschalten?', `<p>Danach reicht zum Anmelden wieder das Passwort.</p>${ask}`, E => cloud.api('POST', '/otp/off', { password: E.pw.value }).then(() => { set(false); toast('Ausgeschaltet'); }), 'Ausschalten');
+    busyWin('Anmeldung in zwei Schritten', `<p>Beim Anmelden fragt der Server dann zusätzlich nach einem Code. Du brauchst dafür eine Code-App, zum Beispiel Google Authenticator oder Aegis.</p>${ask}`, E => cloud.api('POST', '/otp/start', { password: E.pw.value }).then(r => {
+      const f = busyWin('Code-App verbinden', `<button type="button" class="btn wide" data-c>${ic('phone')}In der Code-App auf diesem Handy öffnen</button><p class="hint">Oder diesen Schlüssel dort von Hand eintragen, zeitbasiert mit sechs Stellen:</p><pre class="code">${esc(r.secret.match(/.{1,4}/g).join(' '))}</pre>${field('code', 'Code aus der Code-App', '', '', 'inputmode="numeric" maxlength="7"')}<p class="hint">Deine anderen Geräte werden danach einmal abgemeldet.</p>`, G => cloud.api('POST', '/otp/confirm', { code: G.code.value }).then(() => { set(true); toast('Anmeldung in zwei Schritten ist an'); }), 'Einschalten'); f.parentNode.dataset.free = 1; $('[data-c]', f).onclick = () => Br.codeApp(r.uri);
+    }), 'Weiter');
   }
   function account() {
-    const a = cloud.account, f = dialog(a.user.name, `<p class="hint">Angemeldet als ${esc(a.user.user)} auf ${esc(host())}</p><div class="menu">${a.user.role === 'admin' ? `<button type="button" data-k="adm">${ic('users')}Adminbereich öffnen</button>` : ''}<button type="button" data-k="pw">${ic('pen')}Passwort ändern</button><button type="button" data-k="out" class="red">${ic('x')}Abmelden</button></div>`); $('[data-x]', f).textContent = 'Fertig';
+    const a = cloud.account, f = dialog(a.user.name, `<p class="hint">Angemeldet als ${esc(a.user.user)} auf ${esc(host())}</p><div class="menu">${cloud.isAdmin && !admin.on ? `<button type="button" data-k="adm">${ic('users')}Verwaltung</button>` : ''}<button type="button" data-k="pw">${ic('key')}Passwort ändern</button><button type="button" data-k="otp">${ic('lock')}Anmeldung in zwei Schritten<small>${a.user.otp ? 'an' : 'aus'}</small></button><button type="button" data-k="out" class="red">${ic('x')}Abmelden</button></div>`); $('[data-x]', f).textContent = 'Fertig';
     f.onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
-      if (k === 'adm') Br.browse(a.server + '/');
-      if (k === 'pw') dialog('Passwort ändern', pw('pw', 'Bisheriges Passwort') + pw('n1', 'Neues Passwort, mindestens 10 Zeichen') + pw('n2', 'Neues Passwort wiederholen'), g => { const n = g.elements.n1.value, er = $('.err', g); if (n.length < 10) return 'Das neue Passwort braucht mindestens 10 Zeichen.'; if (n !== g.elements.n2.value) return 'Die beiden neuen Passwörter sind verschieden.'; cloud.api('POST', '/password', { old: g.elements.pw.value, password: n }).then(() => { closeDialog(); toast('Passwort geändert. Andere Geräte müssen sich neu anmelden.'); }, x => { er.textContent = x.message; }); return 'Einen Moment …'; }, 'Ändern');
+      if (k === 'adm') { closeDialog(); if (app.project) ui.home(); admin.open(); } if (k === 'pw') passwort(); if (k === 'otp') otp(admin.on ? admin.load : undefined);
       if (k === 'out') { const n = [...cloud.recs.values()].reduce((s, r) => s + (r.pending || 0), 0); dialog('Abmelden?', `<p>Offline-Kopien bleiben auf dem Handy, werden aber nicht mehr abgeglichen.${n ? ` <b>${changes(n)}.</b> Sie werden nach der nächsten Anmeldung übertragen.` : ''}</p>`, () => { cloud.logout().then(() => { if (!app.project) ui.home(); toast('Abgemeldet'); }); }, 'Abmelden', true); }
     };
   }
+  const admin = (online.admin = setupAdmin(cloud, ui, { passwort: () => passwort(), otp, menu: account }));
   return online;
 }

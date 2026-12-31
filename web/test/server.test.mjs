@@ -1,14 +1,14 @@
 // App-Seite gegen den echten Server aus ../server: mehrere Geräte, Funklöcher, Rechte. Läuft nur, wenn der Server im Repository liegt.
-import { test } from 'node:test'; import assert from 'node:assert/strict'; import * as fs from 'node:fs'; import * as os from 'node:os'; import * as path from 'node:path';
-import { Cloud, WRAP, applyOps } from '../src/cloud.js'; import * as A from '../src/abgleich.js'; import * as M from '../src/model.js'; import { demoProject } from '../src/demo.js';
-const app = new URL('../../server/src/app.js', import.meta.url), skip = !fs.existsSync(app) && 'ohne Server', PW = 'geheim-genug-1', wait = ms => new Promise(r => setTimeout(r, ms));
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import * as fs from 'node:fs'; import * as os from 'node:os'; import * as path from 'node:path'; import https from 'node:https'; import { createHash } from 'node:crypto';
+import { Cloud, WRAP, applyOps } from '../src/cloud.js'; import * as A from '../src/abgleich.js'; import * as M from '../src/model.js'; import { demoProject } from '../src/demo.js'; import { codeOf, inviteOf } from '../src/vertrauen.js';
+const app = new URL('../../server/src/app.js', import.meta.url), skip = !fs.existsSync(app) && 'ohne Server', PW = 'geheim-genug-1', START = 'Xk7!mPq2wZr9Lt4v', wait = ms => new Promise(r => setTimeout(r, ms));
 const rnd = seed => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296), log = process.env.RS_LOG ? console.log : () => {};
 
 async function boot() {
-  const { createApp } = await import(app), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), s = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version: '1', adminDir: 'admin', setupCode: () => 'ABCD', log() {} });
+  const { createApp } = await import(app), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), s = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version: '1', admin: { user: 'chef', password: START }, log() {} });
   await new Promise(r => s.server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${s.server.address().port}`;
   const call = async (m, p, b, t) => { const r = await fetch(base + '/api' + p, { method: m, headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) }, body: b && JSON.stringify(b) }), j = await r.json().catch(() => null); assert.ok(r.ok, `${m} ${p} ${r.status} ${JSON.stringify(j)}`); return j; };
-  const chef = (await call('POST', '/setup', { code: 'ABCD', user: 'chef', name: 'Chef', password: PW })).token;
+  const chef = (await call('POST', '/login', { user: 'chef', password: START })).token; await call('POST', '/password', { old: START, password: PW }, chef);
   const add = async user => { await call('POST', '/register', { user, name: user.toUpperCase(), password: PW }); const id = (await call('GET', '/admin/users', null, chef)).users.find(u => u.user === user).id; await call('PATCH', '/admin/users/' + id, { status: 'active', canCreate: true }, chef); return id; };
   return { base, call, chef, add, rights: (pid, uid, areas) => call('PUT', `/admin/projects/${pid}/members/${uid}`, { areas }, chef), close: () => s.close() };
 }
@@ -72,4 +72,26 @@ test('Anmeldung in zwei Schritten am echten Server: Passwort allein genügt nich
   const { secret } = await S.call('POST', '/otp/start', { password: PW }, t); await S.call('POST', '/otp/confirm', { code: otpCode(secret, step) }, t);
   const q = phone(S), go = otp => q.c.login('https://s.test', 'chef', PW, 'Test', otp); await assert.rejects(go(), e => e.code === 'otp' && e.message.length > 10); await assert.rejects(go('000000'), e => e.code === 'otp_wrong'); await assert.rejects(go(otpCode(secret, step)), e => e.code === 'otp_wrong');
   assert.ok(!q.c.loggedIn); await go(otpCode(secret, step + 1)); assert.ok(q.c.loggedIn); await S.close();
+});
+
+/** Netz mit Prüfung des Serverschlüssels, wie Http.kt es in der App macht. */
+function pinned(port, sent) {
+  const go = (url, o = {}, any) => new Promise((ok, bad) => { const q = https.request(url.replace(/^https:\/\/[^/]+/, 'https://127.0.0.1:' + port), { method: o.method, headers: o.headers, rejectUnauthorized: false, agent: false }); let pin;
+    q.on('socket', s => s.on('secureConnect', () => { pin = createHash('sha256').update(s.getPeerX509Certificate().publicKey.export({ type: 'spki', format: 'der' })).digest('hex'); if (!any && pin !== o.pin) return q.destroy(Object.assign(new Error('pin'), { code: 'pin' })); sent.push(new URL(url).pathname); q.end(o.body); }));
+    q.on('response', async r => { let t = ''; for await (const d of r) t += d; ok({ ok: r.statusCode < 300, status: r.statusCode, json: async () => JSON.parse(t), body: t, pin, trusted: false }); }); q.on('error', bad); });
+  return { fetch: go, probe: u => go(u, {}, true) };
+}
+test('Vom leeren Server bis zur zweiten Person: Startpasswort, eigenes Zertifikat, Einladung, Backup mit neuem Schlüssel', { skip, timeout: 60000 }, async () => {
+  const { createApp } = await import(app), mk = async () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), s = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version: '1', tls: true, admin: { user: 'admin', password: START }, log() {} }); await new Promise(r => s.server.listen(0, '127.0.0.1', r)); return s; };
+  const s = await mk(), sent = [], dev = (port, log = []) => new Cloud({ save: () => true, remove() {}, saveAccount() {}, ...pinned(port, log) }, { change() {}, foreign() {}, note() {}, idle: async () => {} }), port = s.server.address().port, a = dev(port, sent);
+  await assert.rejects(a.reach('192.0.2.7:8443', 'falsch'), e => e.code === 'start'); assert.deepEqual([...new Set(sent)], ['/api/info']);
+  const r = await a.reach('192.0.2.7:8443', START); assert.equal(r.how, 'proof'); assert.equal(r.pin, s.pin); await a.login(r.server, 'admin', r.password, 'Test', '', r.pin); assert.ok(a.locked); await assert.rejects(a.api('GET', '/projects'), e => e.code === 'change');
+  await assert.rejects(a.password(START, START), /unterscheiden/); await a.password(START, PW); assert.ok(a.isAdmin); await a.refresh(); assert.equal(a.overview.pending, 0); assert.equal((await dev(port).reach('192.0.2.7:8443', PW)).how, 'ask', 'nach der Einrichtung gibt es keinen Nachweis mehr');
+  await a.api('POST', '/admin/users', { name: 'Anna', user: 'anna', password: 'abcd-efgh-jkmn-pqrs', role: 'user' }); const b = dev(port), i = await b.reach(inviteOf(a.account.server, a.account.pin)); assert.equal(i.how, 'code'); await b.login(i.server, 'anna', 'abcd-efgh-jkmn-pqrs', 'Test', '', i.pin); assert.ok(b.locked && !b.isAdmin); await b.password('abcd-efgh-jkmn-pqrs', PW); assert.ok(!b.locked);
+  // Umzug: Backup eines anderen Servers bringt dessen Schlüssel mit, die App übernimmt ihn aus der geprüften Antwort
+  const t = await mk(), n = dev(t.server.address().port), x = await n.reach('192.0.2.8:8443', START); await n.login(x.server, 'admin', START, 'Test', '', x.pin); await n.password(START, PW + 'x'); await a.api('POST', '/admin/backup/run', {}); const file = (await a.api('GET', '/admin/backup')).files[0].name, key = (await a.api('POST', '/admin/backup/key', { password: PW })).key;
+  const get = await new Promise((ok, bad) => https.get(`https://127.0.0.1:${port}/api/admin/backup/files/${file}`, { rejectUnauthorized: false, agent: false, headers: { Authorization: 'Bearer ' + a.account.token } }, async q => { const l = []; for await (const d of q) l.push(d); ok(Buffer.concat(l)); }).on('error', bad));
+  n.env.upload = async (url, headers, pin) => pinned(t.server.address().port, []).fetch(url, { method: 'POST', headers, pin, body: get }); const back = await n.file('/admin/backup/upload', { headers: { 'X-Backup-Password': encodeURIComponent(key) } }); assert.equal(back.pin, a.account.pin); assert.notEqual(back.pin, x.pin);
+  await assert.rejects(n.api('GET', '/me'), e => e.code === 'pin'); n.takePin(back.pin); const again = await n.reach('192.0.2.8:8443', PW); assert.equal(again.how, 'known'); await n.login(again.server, 'admin', PW, 'Test', '', again.pin); assert.ok(n.isAdmin); assert.match(codeOf(n.account.pin), /^([0-9a-f]{4}-){7}[0-9a-f]{4}$/);
+  await s.close(); await t.close();
 });

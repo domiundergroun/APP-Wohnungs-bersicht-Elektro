@@ -11,7 +11,9 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 
 ## Online arbeiten
 - Den Server aufsetzen: siehe [Anleitung](server/README.md).
-- In der App auf „Online arbeiten“ tippen, IP-Adresse oder Namen des Servers eintragen, anmelden oder Zugang beantragen.
+- In der App auf „Online arbeiten“ tippen, IP-Adresse des Servers eintragen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht.
+- Admins finden auf der Startseite die **Verwaltung**: Benutzer freischalten und anlegen, Projekte und Rechte je Bereich zuteilen, Backup, Papierkorb, Server-Updates, Protokoll, Einstellungen.
+- Weitere Personen bekommen von dort eine Einladung zum Verschicken. Sie wird als Ganzes in das Adressfeld eingefügt.
 - Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
@@ -22,7 +24,8 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 
 - **Auf dem Handy:** Projekte und Anmeldung liegen mit AES-256-GCM verschlüsselt im privaten Speicher der App (`Vault.kt`). Der Datenschlüssel ist mit einem Schlüssel aus dem Android Keystore verpackt, der das Gerät nicht verlassen kann. Das Passwort wird nie gespeichert. Projekte aus Versionen vor 2.1 werden beim ersten Start übernommen.
 - **Keine Android-Sicherung:** Weil der Schlüssel im Handy bleibt, wäre sie unlesbar und ist abgeschaltet. Zum Umziehen auf ein anderes Handy: Einstellungen, „Alle Projekte sichern“, oder die Projekte online stellen.
-- **Unterwegs:** nur HTTPS, unverschlüsselte Verbindungen sperrt Android für diese App. Es gelten nur Zertifikate, denen Android selbst vertraut.
+- **Unterwegs:** nur HTTPS, unverschlüsselte Verbindungen sperrt Android für diese App. Der eigene Server hat meist nur eine IP-Adresse und ein selbst erzeugtes Zertifikat. Die App merkt sich deshalb beim ersten Verbinden seinen öffentlichen Schlüssel und nimmt danach nur noch genau diesen an (`Http.kt`). Bei der ersten Anmeldung beweist der Server mit dem Startpasswort, dass er der richtige ist, bevor die App es sendet. Sonst entscheidet der Prüfcode aus der Einladung oder ein Vergleich von Hand (`vertrauen.js`). Für alle anderen Verbindungen gelten nur Zertifikate, denen Android selbst vertraut.
+- **Startpasswörter:** gelten nur für die erste Anmeldung, der Server lässt bis zum Wechsel nichts anderes zu.
 - **Dateien:** Projektdateien und Sicherungen lassen sich mit einem Passwort verschlüsseln (`geheim.js`, AES-256-GCM, PBKDF2 mit 600.000 Runden). Ohne Haken sind sie lesbar, ebenso Bild, PDF und Materialliste.
 - **Import:** Jede Datei wird geprüft und neu aufgebaut, unbekannte Angaben fallen weg. Schickt eine andere App eine Datei, fragt Raumader erst nach.
 - **Keine Nutzungsdaten:** Die offizielle Fassung von ONNX Runtime will von sich aus Nutzungsdaten an Microsoft senden. Das ist abgeschaltet (`App.kt`) und der Sender aus der App entfernt (Manifest). Die Nutzungsstatistik der WebView ist abgewählt.
@@ -30,8 +33,8 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 
 ## Aufbau
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
-  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
-- `app/`: Android-Hülle (Kotlin), Speicher, Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
+  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
+- `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
 - Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
@@ -44,7 +47,7 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 2. `OpeningDetector` legt viele Bilder auf die bekannten Wandebenen, findet Rechtecke und misst die Kanten im entzerrten Wandbild nach. Reine Rechenlogik ohne Android, getestet in `OpeningDetectorTest` (nachgestellter Raum mit Bildfehlern, Lagefehlern und ungenau gesetzten Ecken).
 3. `WallScanner` holt Bild, Lage und falls vorhanden Tiefe von ARCore.
 
-`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen).
+`RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen), mit `-e server` und `-e passwort` auch die Verbindung zu einem frischen Server.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

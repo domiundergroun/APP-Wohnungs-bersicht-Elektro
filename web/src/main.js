@@ -55,8 +55,11 @@ function dialog(title, body, ok, okText = 'Fertig', danger) {
 }
 const closeDialog = () => $('#dlg')?.remove();
 const field = (n, l, v, unit = '', extra = '') => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" value="${esc(v)}" autocomplete="off" ${unit ? 'inputmode="decimal"' : ''} ${extra}>${unit ? `<b>${unit}</b>` : ''}</span></label>`;
+/** Passwortfeld mit Auge: Ein zufälliges Startpasswort tippt sich blind schlecht ab. */
+const secret = (n, l, extra = '') => `<label class="f"><span>${l}</span><span class="in pwf"><input name="${n}" type="password" autocapitalize="off" spellcheck="false" ${extra}><button type="button" class="ib" data-eye aria-label="Passwort anzeigen">${ic('eye')}</button></span></label>`;
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-eye]'); if (!b) return; e.preventDefault(); const i = $('input', b.parentNode), on = i.type === 'password'; i.type = on ? 'text' : 'password'; b.innerHTML = ic(on ? 'eyeoff' : 'eye'); b.setAttribute('aria-label', on ? 'Passwort verbergen' : 'Passwort anzeigen'); i.focus(); });
 
-const online = setupOnline(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
+const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
   putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id) });
 
 // ---------- Startseite ----------
@@ -69,7 +72,7 @@ function lists() {
 }
 function refreshHome() { const l = $('#lists'); if (l && !app.project) l.innerHTML = lists(); }
 function home() {
-  if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
+  online.admin.left(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
   root.className = 'home';
   root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
   <main>${updBanner()}<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
@@ -79,7 +82,7 @@ function home() {
     const b = e.target.closest('button'); if (!b) return; const { a, open: o, more } = b.dataset;
     if (o) online.has(o) ? online.open(o) : open(app.projects.get(o)); if (more) online.has(more) ? online.menu(more) : projectMenu(app.projects.get(more));
     if (a === 'imp') importProject(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
-    if (a === 'set') settingsDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'upd') installUpdate(U.known());
+    if (a === 'set') settingsDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'adm') online.admin.open(); if (a === 'upd') installUpdate(U.known());
     if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>', f => { const p = M.newProject(f.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); roomDialog(); }, 'Anlegen').name.focus();
   };
 }
@@ -101,7 +104,7 @@ function installUpdate(u) {
   const cb = m => { if (!p.isConnected) return; if (m.error || m.done) { b.hidden = !Br.native; b.textContent = m.done ? 'Installation öffnen' : 'Noch einmal versuchen'; } if (m.error) { p.textContent = m.error; g.hidden = true; } else if (m.state) { p.textContent = m.state; g.hidden = !!m.done; } else { g.value = m.percent; p.textContent = `Wird geladen … ${m.percent} %${u.size ? ` von ${fmt(u.size / 1e6)} MB` : ''}`; } };
   b.onclick = go; go();
 }
-async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.known()?.version; try { const u = await U.check(); if (u && u.version !== had && !app.project && !$('#dlg')) home(); } catch { /* ohne Netz einfach beim nächsten Start */ } }
+async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.known()?.version; try { const u = await U.check(); if (u && u.version !== had && root.classList.contains('home') && !$('#dlg')) home(); } catch { /* ohne Netz einfach beim nächsten Start */ } }
 
 function projectMenu(p) {
   const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button>${online.publishItem()}<button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
@@ -132,7 +135,7 @@ function takeFile(t, ask) {
   if (own) $('[data-n]', f).onclick = () => done(copy);
 }
 // ---------- Export, auf Wunsch mit Passwort ----------
-const pwField = (n, l) => `<label class="f"><span>${l}</span><span class="in"><input name="${n}" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></span></label>`;
+const pwField = (n, l) => secret(n, l, 'autocomplete="off"');
 const secretFields = () => `<label class="tg"><span>Datei mit Passwort verschlüsseln</span><input type="checkbox" name="geheim"></label><div class="pws" hidden>${pwField('p1', `Passwort, mindestens ${MINPW} Zeichen`)}${pwField('p2', 'Passwort wiederholen')}<p class="hint">Merke dir das Passwort gut. Ohne lässt sich die Datei nicht mehr öffnen.</p></div>`;
 const wireSecret = f => (f.elements.geheim.onchange = e => { $('.pws', f).hidden = !e.target.checked; if (e.target.checked) f.elements.p1.focus(); });
 /** Inhalt der Datei, bei gewünschtem Passwort verschlüsselt; null, wenn die Eingabe noch nicht passt. */
@@ -384,11 +387,11 @@ function joystick() {
   j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => e.pointerId === id && mv(e);
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
-RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
+RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
 RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => takeFile(t, true);
 
 let broken = 0;
 const wraps = [];
 for (const t of Br.loadAll()) try { const w = JSON.parse(t); if (w?.format === WRAP) { wraps.push(w); continue; } const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
-online.start(Br.loadAccount(), wraps); home(); autoUpdate(); broken += Br.unreadable(); if (broken) toast(`${broken === 1 ? 'Ein Projekt konnte' : `${broken} Projekte konnten`} nicht gelesen werden. Die Dateien bleiben erhalten.`);
+online.start(Br.loadAccount(), wraps); home(); autoUpdate(); online.resume(); broken += Br.unreadable(); if (broken) toast(`${broken === 1 ? 'Ein Projekt konnte' : `${broken} Projekte konnten`} nicht gelesen werden. Die Dateien bleiben erhalten.`);
 

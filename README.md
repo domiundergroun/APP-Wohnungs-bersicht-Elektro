@@ -11,14 +11,14 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 
 ## Online arbeiten
 - Den Server aufsetzen: siehe [Anleitung](server/README.md).
-- In der App auf „Online arbeiten“ tippen, IP-Adresse des Servers eintragen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht.
+- In der App auf „Online arbeiten“ tippen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht. Die Adresse des Servers ist voreingestellt, wenn sie beim Bauen hinterlegt wurde. Über „Ändern“ lässt sich jeder andere Server eintragen.
 - Admins finden auf der Startseite die **Verwaltung**: Benutzer freischalten und anlegen, Projekte und Rechte je Bereich zuteilen, Backup, Papierkorb, Server-Updates, Protokoll, Einstellungen.
-- Weitere Personen bekommen von dort eine Einladung zum Verschicken. Sie wird als Ganzes in das Adressfeld eingefügt.
+- Weitere Personen bekommen von dort eine Einladung zum Verschicken. Sie wird als Ganzes in das Feld „Benutzername“ eingefügt.
 - Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
 ## Datenschutz und Sicherheit
-Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Raumader spricht mit genau zwei Gegenstellen: dem selbst eingetragenen Server und GitHub für die Suche nach Updates.
+Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.
 
 Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der [Datenschutzerklärung von Google](https://policies.google.com/privacy) unterliegen.
 
@@ -37,6 +37,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
+- Voreingestellter Server: `server.properties` im Hauptverzeichnis mit einer Zeile `adresse=192.0.2.7:8443`, wahlweise mit `#Prüfcode` dahinter. Ohne die Datei fragt die App nach der Adresse. Sie steht nicht im Repository, ist aber in der fertigen APK lesbar
 - Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
 - Signatur: Schlüsseldatei und `keystore.properties` ins Hauptverzeichnis legen. Beide gehören nie ins Repository. Updates installieren sich nur mit demselben Schlüssel
 - Veröffentlichung: Release mit einer Datei `Raumader-<Version>.apk`. Die App nimmt die höchste Version, prüft SHA-256, App-Kennung und Signatur

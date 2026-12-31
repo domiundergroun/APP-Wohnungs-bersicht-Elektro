@@ -64,14 +64,16 @@ test('Rückgängig nimmt nur die eigene Änderung zurück', () => {
 });
 
 // ---------- Den richtigen Server erkennen ----------
-import { address, codeOf, inviteOf, startPassword, userIn } from '../src/vertrauen.js';
+import { address, codeOf, invitation, inviteOf, startPassword } from '../src/vertrauen.js';
 const PIN = 'a1b2c3d4'.repeat(8), OTHER = '0f'.repeat(32);
 test('Adresse oder Einladung: Port, Prüfcode und Schreibweisen', () => {
   const S = 'https://192.0.2.7';
   assert.deepEqual(address('192.0.2.7'), { servers: [S + ':8443', S], code: '' }); assert.deepEqual(address('192.0.2.7:443'), { servers: [S], code: '' }); assert.deepEqual(address(' https://haus.example:9000/x '), { servers: ['https://haus.example:9000'], code: '' });
   assert.deepEqual(address('2001:db8::1').servers, ['https://[2001:db8::1]:8443', 'https://[2001:db8::1]']); assert.deepEqual(address('[2001:db8::1]:9000').servers, ['https://[2001:db8::1]:9000']);
   const inv = inviteOf(S + ':8443', PIN); assert.equal(inv, '192.0.2.7:8443#a1b2-c3d4-a1b2-c3d4-a1b2-c3d4-a1b2-c3d4'); assert.equal(codeOf(PIN).length, 39);
-  const text = `Zugang zu Raumader Adresse: ${inv.toUpperCase()} Benutzername: anna Startpasswort: x`; assert.deepEqual(address(text), { servers: [S + ':8443'], code: PIN.slice(0, 32) }); assert.equal(userIn(text), 'anna');
+  const text = `Zugang zu Raumader Adresse: ${inv.toUpperCase()} Benutzername: anna Startpasswort: x`; assert.deepEqual(address(text), { servers: [S + ':8443'], code: PIN.slice(0, 32) });
+  const brief = `Zugang zu Raumader\n\nAdresse: ${inv}\nBenutzername: anna\nStartpasswort: ab-cd\n\nBeim ersten Anmelden legst du ein eigenes Passwort fest.`, want = { server: inv, user: 'anna', password: 'ab-cd' }; for (const by of ['\n', ' ', '']) assert.deepEqual(invitation(brief.replaceAll('\n', by)), want); // ein Eingabefeld verschluckt Zeilenumbrüche
+  assert.deepEqual(invitation(`Adresse: ${inv}\n\nDanach „Zugang beantragen“ antippen.`.replaceAll('\n', '')), { server: inv, user: '', password: '' }); for (const t of ['anna', '192.0.2.7', inv, '']) assert.equal(invitation(t), null);
   assert.deepEqual(address(`192.0.2.7:8443#${PIN}`), { servers: [S + ':8443'], code: PIN }); for (const t of ['', 'a b', '192.0.2.7#abcd', '192.0.2.7:8443#' + PIN + 'ff', '192.0.2.7#' + '-'.repeat(40)]) assert.equal(address(t), null, t);
   assert.match(startPassword(), /^([a-z2-9]{4}-){3}[a-z2-9]{4}$/); assert.notEqual(startPassword(), startPassword());
 });

@@ -8,7 +8,7 @@ val ks = Properties().apply { rootProject.file("keystore.properties").takeIf { i
 android {
     namespace = "de.raumstrom.app"
     compileSdk = 36
-    defaultConfig { applicationId = "de.raumstrom.app"; minSdk = 26; targetSdk = 36; versionCode = 6; versionName = "2.2.0"; ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }; if (project.hasProperty("emulator")) ndk { abiFilters += "x86_64" }
+    defaultConfig { applicationId = "de.raumstrom.app"; minSdk = 26; targetSdk = 36; versionCode = 7; versionName = "2.2.1"; ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }; if (project.hasProperty("emulator")) ndk { abiFilters += "x86_64" }
         testInstrumentationRunner = "de.raumstrom.app.ModelCheck" }
     signingConfigs {
         if (ks.isNotEmpty()) create("release") {
@@ -25,7 +25,7 @@ kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.
 
 val web = tasks.register<Exec>("buildWeb") {
     workingDir = rootProject.file("web"); commandLine("npm", "run", "-s", "build")
-    inputs.dir(rootProject.file("web/src")); inputs.file(rootProject.file("web/build.mjs")); outputs.dir("src/main/assets/www")
+    inputs.dir(rootProject.file("web/src")); inputs.file(rootProject.file("web/build.mjs")); inputs.files(rootProject.file("server.properties")); outputs.dir("src/main/assets/www")
 }
 tasks.named("preBuild") { dependsOn(web) }
 

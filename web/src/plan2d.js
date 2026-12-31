@@ -145,16 +145,19 @@ export class Plan {
   }
   toWorld(x, y) { return { x: (x - this.v.x) / this.v.s, y: (y - this.v.y) / this.v.s }; }
   zoom(k, cx, cy) {
-    const s = clamp(this.v.s * k, 0.12, 8), f = s / this.v.s; this.fitted = false;
+    const s = clamp(this.v.s * k, 0.12, 8), f = s / this.v.s; this.fitted = false; this.back = null;
     this.v = { s, x: cx - (cx - this.v.x) * f, y: cy - (cy - this.v.y) * f }; this.render();
   }
   /** Neue Fenstergröße (Fold auf- oder zugeklappt, gedreht): Gesamtansicht neu einpassen, sonst die Bildmitte halten. Panels ändern den Maßstab nie. */
   resized() {
     const W = this.host.clientWidth, H = this.host.clientHeight; if (!W || !H) return;
-    const o = this.size, win = innerWidth !== this.win; this.size = [W, H]; this.win = innerWidth; if (!o) return this.render();
-    if (win && this.fitted) return this.fit();
+    const o = this.size, win = innerWidth !== this.win, kb = this.typing(), was = this.kb; this.kb = kb; this.size = [W, H]; this.win = innerWidth; if (!o) return this.render();
+    if (this.fitted && (win || (was && !kb && this.small))) return this.fit();
+    if (kb && !was) this.back = { ...this.v }; else if (!kb && was && this.back) { this.v = this.back; this.back = null; } // Tastatur wieder zu: Ausschnitt wie vor dem Tippen
     if (win) { this.v.x += (W - o[0]) / 2; this.v.y += (H - o[1]) / 2; } this.reveal(); this.render();
   }
+  /** Ist die Bildschirmtastatur offen? Dann fehlt bei gleicher Breite Höhe. */
+  typing() { if (innerWidth !== this.win || !(innerHeight <= this.full)) this.full = innerHeight; return innerHeight < this.full - 100; }
   /** Schiebt den Plan gerade so weit, dass das ausgewählte Teil neben oder über dem Eigenschaftenfeld sichtbar bleibt. */
   reveal() {
     const { app, v } = this, f = app.floor, k = app.sel?.kind, o = k && byId(f[k], app.sel.id); if (!o) return; const [W, H] = this.size;
@@ -165,7 +168,7 @@ export class Plan {
     const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
     const b = f.rooms.length ? bbox(f.rooms.flatMap(r => r.pts)) : { x0: 0, y0: 0, w: 600, h: 600 };
     const s = clamp(Math.min((W - 40) / (b.w + 60), (H - 84) / (b.h + 60)), 0.12, 3);
-    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.size = [W, H]; this.win = innerWidth; this.render();
+    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.small = this.typing(); this.back = null; this.size = [W, H]; this.win = innerWidth; this.render();
   }
   render() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
@@ -241,7 +244,7 @@ export class Plan {
     if (!g.moved && dist(q, g.q0) < 8) return;
     if (!g.moved) { g.moved = true; if (g.drag) this.app.dragStart(); }
     if (g.drag) this.app.dragMove(g.drag, g.p0, this.toWorld(q.x, q.y), 14 / this.v.s);
-    else { this.fitted = false; this.v.x += q.x - g.q.x; this.v.y += q.y - g.q.y; this.render(); }
+    else { this.fitted = false; this.back = null; this.v.x += q.x - g.q.x; this.v.y += q.y - g.q.y; this.render(); }
     g.q = q;
   }
   up(e, cancel) {

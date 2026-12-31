@@ -2,7 +2,7 @@
 import * as Br from './bridge.js';
 import * as M from './model.js';
 import { Cloud, applyOps } from './cloud.js';
-import { codeOf, userIn } from './vertrauen.js';
+import { HOME, codeOf, invitation } from './vertrauen.js';
 import { setupAdmin } from './verwaltung.js';
 import { AREAS, canEdit } from './abgleich.js';
 import { $, esc } from './util.js';
@@ -41,7 +41,7 @@ export function setupOnline(app, ui) {
       return out;
     },
     title() { const a = cloud.account, t = { online: 'verbunden', offline: 'keine Verbindung', login: 'bitte neu anmelden', change: 'bitte Passwort festlegen', pin: 'Server prüfen', aus: 'abgemeldet' }[cloud.net], wait = cloud.overview?.pending; return a ? `<div class="srv"><h2>Online-Projekte</h2><button data-a="acc">${ic(cloud.net === 'online' ? 'cloud' : 'cloudoff')}${esc(a.user?.name || '')}, ${t}</button></div>${cloud.isAdmin ? `<button class="btn wide vw2" data-a="adm">${ic('users')}Verwaltung${wait ? `<em>${wait} ${wait === 1 ? 'wartet' : 'warten'}</em>` : ''}</button>` : ''}` : ''; },
-    foot: () => (cloud.account ? '' : `<button class="btn ghost" data-a="login">${ic('cloud')}Online arbeiten: mit Server verbinden</button>`),
+    foot: () => (cloud.account ? '' : `<button class="btn ghost" data-a="login">${ic('cloud')}Online arbeiten: ${HOME ? 'anmelden' : 'mit Server verbinden'}</button>`),
     empty: () => (cloud.loggedIn && !cloud.locked ? `<p class="hint">Dir ist noch kein Online-Projekt zugeteilt.${cloud.account.user.canCreate ? ' Über das Menü eines Projekts kannst du es online stellen.' : ''}</p>` : ''),
     has: id => cloud.recs.has(id) || !!cloud.entry(id),
     async open(id) {
@@ -76,7 +76,7 @@ export function setupOnline(app, ui) {
     account: () => (cloud.locked ? passwort() : cloud.net === 'pin' ? login() : cloud.loggedIn ? account() : login()),
     /** Nach dem Start: Wer sein eigenes Passwort noch nicht festgelegt hat, wird gleich danach gefragt. */
     resume() { if (cloud.locked) passwort(); },
-    settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
+    settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : HOME ? 'Anmelden' : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
     setKeep: v => { try { localStorage[KEEP] = v ? '1' : '0'; } catch { /* egal */ } },
     leave() { cloud.leave(); app.rec = null; setTimeout(() => cloud.refresh().catch(() => {}), 1500); },
     rebase: (p, n) => (n < app.log.length ? applyOps(p, app.log.slice(n)) : p),
@@ -104,12 +104,12 @@ export function setupOnline(app, ui) {
   const busyWin = (title, body, run, okText) => { // Aktion mit Netz: Fenster bleibt bei einem Fehler offen
     let busy = false; return dialog(title, body, g => { if (busy) return 'Einen Moment …'; const er = $('.err', g), bad = run(g.elements, true); if (typeof bad === 'string') return bad; busy = true; bad.then(() => er.isConnected && closeDialog(), e => (er.isConnected ? (er.textContent = e.message) : toast(e.message))).finally(() => (busy = false)); return 'Einen Moment …'; }, okText);
   };
-  const plain = a => (a?.server || '').replace(/^https:\/\//, '');
+  const plain = a => (a?.server || '').replace(/^https:\/\//, ''), bare = s => s.trim().replace(/#.*$/, '').toLowerCase();
 
-  /** v: { srv, us, pass, name, neu } vorausgefüllt; hit: schon erkannter Server; go: gleich absenden. */
+  /** v: { srv, us, pass, name, neu } vorausgefüllt; hit: schon erkannter Server; go: gleich absenden. Der voreingestellte Server steht nur als Zeile da, das Adressfeld erscheint auf Wunsch. */
   function login(then, v = {}, hit = null, go = false) {
     const a = cloud.account; let neu = !!v.neu, busy = false;
-    const f = dialog('Mit Server verbinden', `${field('srv', 'Adresse des Servers oder Einladung', v.srv ?? plain(a), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}<div class="nm" hidden>${field('nm', 'Dein Name', v.name || '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', v.us ?? a?.user?.user ?? '', '', 'autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div>${a ? '' : '<p class="hint st">Neuer Server? Melde dich mit dem Benutzernamen und dem Startpasswort aus der Compose-Datei an.</p>'}<button type="button" class="btn ghost wide" data-neu></button>`, g => {
+    const title = HOME ? 'Anmelden' : 'Mit Server verbinden', f = dialog(title, `<div class="ro2" data-home hidden><span class="t"><b>Server</b><small>${esc(bare(HOME))}</small></span><button type="button" class="btn sm">Ändern</button></div><div class="sv">${field('srv', 'Adresse des Servers oder Einladung', v.srv ?? (plain(a) || HOME), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}${HOME ? '<button type="button" class="btn ghost wide" data-std>Voreingestellten Server nehmen</button>' : ''}</div><div class="nm" hidden>${field('nm', 'Dein Name', v.name || '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', v.us ?? a?.user?.user ?? '', '', 'placeholder="oder ganze Einladung einfügen" autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div>${a ? '' : '<p class="hint st">Neu eingerichteter Server? Melde dich mit dem Benutzernamen und dem Startpasswort aus der Compose-Datei an.</p>'}<button type="button" class="btn ghost wide" data-neu></button>`, g => {
       if (busy) return 'Einen Moment …'; const E = g.elements, val = n => E[n].value.trim(), er = $('.err', g), now = { srv: val('srv'), us: val('us'), pass: E.pw.value, name: val('nm'), neu };
       if (!now.srv) return 'Bitte die Adresse des Servers eintragen, z. B. die IP-Adresse.'; if (!now.us || !now.pass || (neu && !now.name)) return 'Bitte alle Felder ausfüllen.'; if (neu && now.pass.length < 10) return 'Das Passwort braucht mindestens 10 Zeichen.';
       busy = true; (async () => {
@@ -123,10 +123,13 @@ export function setupOnline(app, ui) {
         } finally { busy = false; }
       })(); return 'Verbindung wird aufgebaut …';
     }, 'Anmelden'), E = f.elements;
-    // Eine ganze Einladung im Adressfeld füllt auch die anderen Felder
-    E.srv.oninput = () => { hit = null; const t = E.srv.value, u = userIn(t); if (!u && !/Adresse:/.test(t)) return; E.srv.value = /(\S+#[0-9a-f-]+)/i.exec(t)?.[1] ?? /Adresse:\s*(\S+)/.exec(t)?.[1] ?? t; if (u) E.us.value = u; const p = /Startpasswort:\s*(\S+)/.exec(t)?.[1]; if (p) E.pw.value = p; };
+    const std = on => { $('[data-home]', f).hidden = !on; $('.sv', f).hidden = on; }, isHome = () => !!HOME && bare(E.srv.value) === bare(HOME); std(isHome());
+    $('[data-home] button', f).onclick = () => { std(false); E.srv.select(); }; if (HOME) $('[data-std]', f).onclick = () => { hit = null; E.srv.value = HOME; std(true); };
+    // Eine ganze Einladung füllt alle Felder, egal in welchem der beiden sie landet
+    const take = el => { const i = invitation(el.value); if (!i) return; hit = null; E.us.value = i.user; if (i.server) { E.srv.value = i.server; std(isHome()); } if (i.password) E.pw.value = i.password; };
+    E.srv.oninput = () => { hit = null; take(E.srv); }; E.us.oninput = () => take(E.us);
     E.pw.oninput = () => { if (hit?.password != null) hit = null; };
-    const mode = () => { $('.nm', f).hidden = !neu; const st = $('.st', f); if (st) st.hidden = neu; $('h2', f).textContent = neu ? 'Zugang beantragen' : 'Mit Server verbinden'; $('footer .pri', f).textContent = neu ? 'Beantragen' : 'Anmelden'; $('[data-neu]', f).textContent = neu ? 'Ich habe schon ein Konto' : 'Noch kein Konto? Zugang beantragen'; $('.err', f).textContent = ''; };
+    const mode = () => { $('.nm', f).hidden = !neu; const st = $('.st', f); if (st) st.hidden = neu; $('h2', f).textContent = neu ? 'Zugang beantragen' : title; $('footer .pri', f).textContent = neu ? 'Beantragen' : 'Anmelden'; $('[data-neu]', f).textContent = neu ? 'Ich habe schon ein Konto' : 'Noch kein Konto? Zugang beantragen'; $('.err', f).textContent = ''; };
     f.parentNode.dataset.free = 1; mode(); $('[data-neu]', f).onclick = () => { neu = !neu; mode(); }; if (v.pass) E.pw.value = v.pass; if (go) f.requestSubmit();
   }
   /** Unbekannter Server: Ein Mensch vergleicht den Prüfcode, bevor die App ein Passwort sendet. */

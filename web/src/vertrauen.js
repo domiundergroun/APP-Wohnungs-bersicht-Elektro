@@ -21,8 +21,13 @@ export function address(text) {
 export const codeOf = pin => pin.slice(0, 32).replace(/.{4}(?=.)/g, '$&-');
 /** Zum Weitergeben: 192.0.2.7:8443#a1b2-…; bei einem allgemein anerkannten Zertifikat reicht die Adresse. */
 export const inviteOf = (server, pin) => server.replace(/^https:\/\//, '') + (pin ? '#' + codeOf(pin) : '');
-/** Benutzername aus einer eingefügten Einladung. */
-export const userIn = text => /Benutzername:\s*(\S+)/.exec(text)?.[1] || '';
+/** Eingefügte Einladung (Text aus verwaltung.js) → { server, user, password }, sonst null. Beim Einfügen in ein einzeiliges Feld können die Zeilenumbrüche fehlen. */
+export function invitation(text) {
+  const t = String(text).replace(/Adresse:|Benutzername:|Startpasswort:|Beim ersten|Danach/g, ' $&'), get = k => new RegExp(`${k}:\\s*(\\S+)`).exec(t)?.[1] || '', r = { server: get('Adresse'), user: get('Benutzername'), password: get('Startpasswort') };
+  return r.server || r.user ? r : null;
+}
+/** Beim Bauen hinterlegter Server aus server.properties, '' ohne. Er steht absichtlich nicht im Quellcode. */
+export const HOME = typeof __SERVER__ === 'string' ? __SERVER__ : '';
 
 export const nonce = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 /** Damit weist der Server nach, dass er das Startpasswort kennt und der gesehene Schlüssel wirklich seiner ist. */

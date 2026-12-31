@@ -27,6 +27,9 @@ function shape() {
   const c = document.documentElement.classList, side = w >= 600 && w > h; for (const [k, on] of [['slim', w < 380], ['wide', w >= 600], ['side', side], ['low', side && h < 480]]) c.toggle(k, on);
 }
 shape(); addEventListener('resize', shape);
+// Geht die Tastatur auf, bleibt oft nur die halbe Höhe: das Feld, in das man tippt, in die Mitte holen
+const inView = () => { const e = document.activeElement; if (e?.closest?.('#dlg,#sheet') && e.matches('input,select')) e.scrollIntoView({ block: innerHeight <= 520 ? 'center' : 'nearest' }); };
+addEventListener('resize', inView); document.addEventListener('focusin', () => requestAnimationFrame(inView));
 
 // ---------- Speichern ----------
 let st;
@@ -47,8 +50,8 @@ let tt; const toast = app.toast = s => { const t = $('#toast'); t.textContent = 
 function dialog(title, body, ok, okText = 'Fertig', danger) {
   closeDialog(); const d = document.createElement('div'); d.id = 'dlg';
   d.innerHTML = `<form class="box" role="dialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2><div class="bd">${body}</div><p class="err" role="alert"></p><footer><button type="button" class="btn ghost" data-x>Abbrechen</button>${ok ? `<button class="btn ${danger ? 'danger' : 'pri'}">${okText}</button>` : ''}</footer></form>`;
-  root.append(d); const fm = $('form', d);
-  let pressed; d.onpointerdown = e => (pressed = e.target === d); // nur echte Tipps neben den Dialog schließen ihn
+  root.append(d); const fm = $('form', d); new MutationObserver(([m]) => m.target.textContent && m.target.scrollIntoView({ block: 'nearest' })).observe($('.err', d), { childList: true });
+  let pressed; d.onpointerdown = e => { pressed = e.target === d; }; // nur echte Tipps neben den Dialog schließen ihn. Nichts zurückgeben: false verwirft den Tipp, dann bekommt kein Feld den Fokus
   d.onclick = e => { if ((e.target === d && pressed) || e.target.closest('[data-x]')) closeDialog(); };
   fm.onsubmit = e => { e.preventDefault(); const r = ok?.(fm); if (typeof r === 'string') $('.err', d).textContent = r; else if ($('#dlg') === d) closeDialog(); };
   return fm;
@@ -384,7 +387,7 @@ function floorsDialog() {
 function joystick() {
   const j = $('#joy'), n = $('i', j); let id = null; const R = 44;
   const mv = e => { const b = j.getBoundingClientRect(); let x = (e.clientX - b.left - b.width / 2) / R, y = (e.clientY - b.top - b.height / 2) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } n.style.transform = `translate(${x * R}px,${y * R}px)`; app.v3.move = { x, y }; app.v3.wake(); };
-  j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => e.pointerId === id && mv(e);
+  j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => { if (e.pointerId === id) mv(e); };
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
 RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };

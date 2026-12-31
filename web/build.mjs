@@ -1,7 +1,11 @@
-import { build } from 'esbuild'; import fs from 'node:fs';
+import { build } from 'esbuild'; import fs from 'node:fs'; import { address } from './src/vertrauen.js';
 const gradle = fs.readFileSync('../app/build.gradle.kts', 'utf8'), version = gradle.match(/versionName = "([^"]+)"/)[1]; // eine Quelle für die Versionsnummer
+// Voreingestellter Server: server.properties im Hauptverzeichnis, eine Zeile „adresse=IP oder Name:Port“, wahlweise mit #Prüfcode. Die Datei gehört nicht ins Repository. RAUMADER_SERVER geht vor (leer: keiner).
+const props = '../server.properties', home = (process.env.RAUMADER_SERVER ?? (fs.existsSync(props) ? fs.readFileSync(props, 'utf8').match(/^\s*adresse\s*=(.*)$/m)?.[1] ?? '?' : '')).trim();
+if (home && address(home)?.servers.length !== 1) throw new Error('server.properties: „adresse=“ braucht IP oder Name mit Port, z. B. 192.0.2.7:8443');
+console.log(home ? 'Voreingestellter Server: ja' : 'Voreingestellter Server: keiner, die App fragt nach der Adresse');
 const out = '../app/src/main/assets/www'; fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-await build({ entryPoints: ['src/main.js', 'src/style.css'], bundle: true, minify: true, format: 'iife', target: 'chrome98', define: { __VERSION__: JSON.stringify(version) }, outdir: out, loader: { '.woff2': 'file', '.woff': 'empty', '.svg': 'text' }, assetNames: '[name]' });
+await build({ entryPoints: ['src/main.js', 'src/style.css'], bundle: true, minify: true, format: 'iife', target: 'chrome98', define: { __VERSION__: JSON.stringify(version), __SERVER__: JSON.stringify(home) }, outdir: out, loader: { '.woff2': 'file', '.woff': 'empty', '.svg': 'text' }, assetNames: '[name]' });
 for (const f of ['index.html', 'check.js']) fs.copyFileSync('src/' + f, `${out}/${f}`);
 // Lizenztexte der verwendeten Bausteine als eine Datei, in der App unter „Lizenzen“ zu lesen
 const lic = [['three.js', 'three/LICENSE'], ['polygon-clipping', 'polygon-clipping/LICENSE.md'], ['Lucide Icons', 'lucide-static/LICENSE'], ['Schrift Barlow', '@fontsource/barlow/LICENSE']].map(([n, f]) => `${n}\n\n${fs.readFileSync('node_modules/' + f, 'utf8').trim()}`);

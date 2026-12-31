@@ -5,7 +5,8 @@ import android.os.Bundle
 
 /** Prüft auf einem Gerät oder im Emulator, ob das Erkennungsmodell rechnet und der Schlüsselspeicher arbeitet: `am instrument -w de.raumstrom.app.test/de.raumstrom.app.ModelCheck`.
  * Mit `-e server https://10.0.2.2:PORT -e passwort STARTPASSWORT` stattdessen die Verbindung zu einem frischen Raumader-Server.
- * Mit `-e update SHA256` die Prüfung einer schon nach cache/update/Raumader.apk gelegten APK bis zum Installationsfenster von Android. */
+ * Mit `-e update SHA256` die Prüfung einer schon nach cache/update/Raumader.apk gelegten APK bis zum Installationsfenster von Android.
+ * Mit `-e foto NAME` die Auswertung eines schon nach cache/NAME gelegten Verteilerfotos, wie nach einer Aufnahme mit der Kamera. */
 class ModelCheck : Instrumentation() {
     private var args = Bundle()
     override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); args = arguments ?: args; start() }
@@ -13,6 +14,7 @@ class ModelCheck : Instrumentation() {
         val out = Bundle()
         args.getString("server")?.let { try { out.putString("netz", net(it, args.getString("passwort")!!)) } catch (e: Throwable) { out.putString("netzfehler", e.stackTraceToString().take(1500)) }; return finish(0, out) }
         args.getString("update")?.let { try { out.putString("update", update(it)) } catch (e: Throwable) { out.putString("updatefehler", e.stackTraceToString().take(1500)) }; return finish(0, out) }
+        args.getString("foto")?.let { try { out.putString("foto", photo(it)) } catch (e: Throwable) { out.putString("fotofehler", e.stackTraceToString().take(1500)) }; return finish(0, out) }
         try {
             check(android.system.Os.getenv("ORT_DISABLE_TELEMETRY") == "1") { "Nutzungsdaten nicht abgeschaltet" }
             val t0 = System.nanoTime(); val m = SegModel(targetContext.assets.open("modell/openings.onnx").use { it.readBytes() }); val t1 = System.nanoTime()
@@ -26,6 +28,16 @@ class ModelCheck : Instrumentation() {
         val all = targetContext.packageManager.getPackageInfo(targetContext.packageName, android.content.pm.PackageManager.GET_PROVIDERS).providers.orEmpty().map { it.name }
         out.putString("sender", all.filter { "onnx" in it }.ifEmpty { listOf("keiner") }.joinToString()); out.putString("dateien", targetContext.dataDir.walk().filter { it.isFile && "pruefung" !in it.path }.map { it.relativeTo(targetContext.dataDir).path }.sorted().joinToString())
         finish(0, out)
+    }
+
+    private fun photo(name: String): String {
+        val t0 = System.nanoTime()
+        fun asset(n: String): ByteArray = targetContext.assets.open("modell/$n").use { it.readBytes() }
+        fun at(s: String) { android.util.Log.i("ModelCheck", "$s nach ${(System.nanoTime() - t0) / 1000000} ms") }
+        at("Start")
+        val im = Photo.load(targetContext, null, java.io.File(targetContext.cacheDir, name)); at("Foto ${im.rgb.w}x${im.rgb.h}, Vorschau ${im.small.size} Byte")
+        val t = PanelReader(asset("ocr_det.onnx"), asset("ocr_rec.onnx"), String(asset("ocr_zeichen.txt")), Runtime.getRuntime().availableProcessors().coerceIn(1, 4)).use { at("Modelle geladen"); it.read(im.rgb) { at("Textstelle"); false } }
+        return "${im.rgb.w}x${im.rgb.h}, ${(System.nanoTime() - t0) / 1000000} ms: ${t.map { it.text }.sorted()}"
     }
 
     /** Activity ohne Oberfläche, weil die WebView in manchen Emulatoren abstürzt. */

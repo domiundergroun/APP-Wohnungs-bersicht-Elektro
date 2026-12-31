@@ -40,7 +40,7 @@ jobs:
       - if: steps.v.outputs.neu
         run: |
           docker buildx build --load -f server/Dockerfile --build-arg VERSION=${{ steps.v.outputs.version }} -t pruefung .
-          docker run -d --name probe pruefung
+          docker run -d --name probe -e ADMIN_PASSWORT="$(openssl rand -hex 16)" pruefung
           for i in $(seq 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' probe)" = healthy ] && exit 0; sleep 2; done
           docker logs probe; exit 1
       - if: steps.v.outputs.neu

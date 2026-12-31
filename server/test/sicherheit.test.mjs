@@ -4,14 +4,16 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createApp } from '../src/app.js';
-import { otpCode, checkOtp } from '../src/crypto.js';
+import https from 'node:https';
+import { createHash } from 'node:crypto';
+import { otpCode, checkOtp, proof } from '../src/crypto.js';
 
-const PW = 'lampe-kabel-dose-7';
-async function boot({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), version = '1' } = {}) {
-  const app = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', keyFile: dir + '/schluessel', version, adminDir: 'admin', setupCode: () => 'ABCD', log() {} });
+const START = 'Q7mK-w4Xz-R9pT-c2Vb', PW = 'lampe-kabel-dose-7';
+async function boot({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), version = '1', tls = false } = {}) {
+  const app = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', keyFile: dir + '/schluessel', version, admin: { user: 'chef', password: START }, tls, log() {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${app.server.address().port}/api`;
   const call = async (m, p, body, t, h = {}) => { const r = await fetch(base + p, { method: m, headers: { ...(t ? { authorization: 'Bearer ' + t } : {}), ...h }, body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body) }), b = Buffer.from(await r.arrayBuffer()); let j; try { j = JSON.parse(b); } catch { j = b; } return { s: r.status, j, h: r.headers }; };
-  return { app, dir, call, setup: async () => (await call('POST', '/setup', { code: 'ABCD', user: 'chef', name: 'Chef', password: PW })).j.token };
+  return { app, dir, call, setup: async () => { const t = (await call('POST', '/login', { user: 'chef', password: START })).j.token; await call('POST', '/password', { old: START, password: PW }, t); return t; } };
 }
 const project = { id: 'projekt-eins', name: 'Geheimhaus Musterweg', created: 1798635317517, std: { dose: 30, schalter: 105, arbeit: 115, tuer: 15, ecke: 15 }, floors: [{ id: 'eg', name: 'Geheimetage', rooms: [{ id: 'bad', name: 'Tresorraum', pts: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 300 }, { x: 0, y: 300 }], height: 250, floor: 'fliesen', color: '#F6F3EC' }], openings: [], devices: [], lines: [] }] };
 const all = dir => fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f)).filter(f => fs.statSync(f).isFile());
@@ -45,8 +47,23 @@ test('Anmeldung in zwei Schritten', async () => {
   const c = otpCode(secret, now()); assert.equal((await w.call('POST', '/login', { user: 'chef', password: PW, otp: c })).s, 200); assert.equal((await w.call('POST', '/login', { user: 'chef', password: PW, otp: c })).j.error, 'otp_wrong');
   assert.equal((await w.call('POST', '/otp/off', { password: PW }, a)).s, 200); assert.equal((await w.call('POST', '/login', { user: 'chef', password: PW })).s, 200); await w.app.close();
 });
-test('Verwaltung meldet nach 12 Stunden Ruhe ab, leichte Passwörter werden abgelehnt', async () => {
-  const w = await boot(); assert.equal((await w.call('POST', '/setup', { code: 'ABCD', user: 'chef', password: 'aaaaaaaaaaaa' })).s, 400); assert.equal((await w.call('POST', '/setup', { code: 'ABCD', user: 'dominik', password: 'Dominik2026!' })).s, 400);
-  const a = await w.setup(), l = await w.call('POST', '/login', { user: 'chef', password: PW, web: 1 }), ck = { cookie: l.h.get('set-cookie').split(';')[0] };
-  w.app.db.run('UPDATE sessions SET seen=seen-?', 13 * 3600e3); assert.equal((await w.call('GET', '/me', undefined, null, ck)).s, 401); assert.equal((await w.call('GET', '/me', undefined, a)).s, 200); await w.app.close();
+test('Start-Admin: Startpasswort muss geändert werden, bevor irgendetwas anderes geht', async () => {
+  const w = await boot(), l = (await w.call('POST', '/login', { user: 'chef', password: START })).j; assert.equal(l.user.mustChange, true);
+  for (const [m, p] of [['GET', '/projects'], ['GET', '/admin/users'], ['GET', '/admin/backup'], ['POST', '/admin/backup/run'], ['POST', '/otp/start'], ['POST', '/projects']]) assert.equal((await w.call(m, p, m === 'POST' ? {} : undefined, l.token)).j.error, 'change', p);
+  assert.equal((await w.call('GET', '/me', undefined, l.token)).j.user.mustChange, true);
+  for (const [password, s] of [[START, 400], ['kurz', 400], ['aaaaaaaaaaaa', 400], ['mein-chef-2026', 400], [PW, 200]]) assert.equal((await w.call('POST', '/password', { old: START, password }, l.token)).s, s, password);
+  assert.equal((await w.call('GET', '/admin/users', undefined, l.token)).s, 200); assert.equal((await w.call('POST', '/login', { user: 'chef', password: START })).s, 401);
+  // Vom Admin vergebene Passwörter gelten ebenfalls nur bis zur ersten Anmeldung
+  assert.equal((await w.call('POST', '/admin/users', { user: 'eva', password: 'von-hand-vergeben' }, l.token)).s, 201); assert.equal((await w.call('POST', '/login', { user: 'eva', password: 'von-hand-vergeben' })).j.user.mustChange, true);
+  await w.app.close(); const w2 = await boot({ dir: w.dir }); assert.equal((await w2.call('POST', '/login', { user: 'chef', password: START })).s, 401); await w2.app.close();
+  for (const password of [undefined, '', 'HIER-EINTRAGEN', 'aaaaaaaaaaaaaaaaaaaaaaaa']) assert.throws(() => createApp({ data: fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), backups: w.dir + '/b', control: w.dir + '/c', admin: { user: 'admin', password }, log() {} }), /ADMIN_PASSWORT/);
+});
+test('Eigenes Zertifikat: bleibt gleich, beweist sich mit dem Startpasswort und zieht mit dem Backup um', async () => {
+  const seen = (port, p) => new Promise((ok, no) => https.get({ port, host: '127.0.0.1', path: '/api' + p, rejectUnauthorized: false, agent: false }, r => { const pin = createHash('sha256').update(r.socket.getPeerX509Certificate().publicKey.export({ type: 'spki', format: 'der' })).digest('hex'); let b = ''; r.on('data', d => (b += d)).on('end', () => ok({ pin, j: JSON.parse(b) })); }).on('error', no));
+  const n = 'ab'.repeat(16), w = await boot({ tls: true }), port = w.app.server.address().port, a = await seen(port, '/info?n=' + n);
+  assert.equal(a.j.pin, a.pin); assert.equal(a.j.proof, proof(START, n, a.pin)); assert.equal((await seen(port, '/info')).j.proof, undefined); await w.app.close();
+  const h = await boot({ dir: w.dir }), t = await h.setup(); assert.equal((await h.call('GET', '/info?n=' + n)).j.proof, undefined);
+  const { key } = (await h.call('POST', '/admin/backup/key', { password: PW }, t)).j; await h.call('POST', '/admin/backup/run', {}, t); const buf = new Uint8Array(fs.readFileSync(`${h.dir}/b/${(await h.call('GET', '/admin/backup', undefined, t)).j.files[0].name}`)); await h.app.close();
+  const again = await boot({ dir: w.dir, tls: true }); assert.equal((await seen(again.app.server.address().port, '/info')).pin, a.pin); await again.app.close();
+  const neu = await boot(), t2 = await neu.setup(); assert.notEqual((await neu.call('GET', '/info')).j.pin, a.pin); assert.equal((await neu.call('POST', '/admin/backup/upload', buf, t2, { 'x-backup-password': key })).j.pin, a.pin); assert.equal((await neu.call('GET', '/info')).j.pin, a.pin); await neu.app.close();
 });

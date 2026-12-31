@@ -1,16 +1,16 @@
 # Raumader-Server: Schnittstelle (API 1)
 
-Basis: `https://<server>/api`. Alles JSON. Anmeldung per `Authorization: Bearer <token>`. CORS ist für alle Ursprünge ohne Cookies offen, der App-Ursprung `https://appassets.androidplatform.net` funktioniert also.
+Basis: `https://<server>:8443/api`. Der Server hat ein eigenes, dauerhaftes Zertifikat. `pin` = SHA-256 (hex) über den öffentlichen Schlüssel (SPKI, DER), nur dieser zählt. Alles JSON. Anmeldung per `Authorization: Bearer <token>`. CORS ist für alle Ursprünge ohne Cookies offen, der App-Ursprung `https://appassets.androidplatform.net` funktioniert also.
 Fehler: HTTP-Status plus `{ "error": "kennung", "message": "Text auf Deutsch zum Anzeigen" }`.
 
 ## Konto
 | Aufruf | Inhalt | Antwort |
 |---|---|---|
-| `GET /info` | ohne Anmeldung | `{ name:"Raumader", version, api:1, registration:true, setup:false }` (`setup:true`: der erste Admin fehlt noch) |
+| `GET /info?n=<32 Hex>` | ohne Anmeldung | `{ name:"Raumader", version, api:1, registration:true, pin, proof? }`. `proof` nur, solange das Startpasswort gilt: HMAC-SHA256 hex, Schlüssel = Startpasswort (UTF-8), Text = `raumader-tls\|<n>\|<pin>` |
 | `POST /register` | `{ user, name, password }` | 201 `{ status:"pending" }`. Ein Admin muss freischalten. Passwort mindestens 10 Zeichen |
-| `POST /login` | `{ user, password, device }` | `{ token, user:{ id, user, name, role, canCreate } }`; 403 `pending` / `blocked`, 401 `login`, 429 `wait`. Bei Anmeldung in zwei Schritten 403 `otp`: noch einmal mit `otp:"123456"` senden, falscher Code 403 `otp_wrong` |
+| `POST /login` | `{ user, password, device }` | `{ token, user:{ id, user, name, role, canCreate, otp, mustChange } }`; 403 `pending` / `blocked`, 401 `login`, 429 `wait`. Bei Anmeldung in zwei Schritten 403 `otp`: noch einmal mit `otp:"123456"` senden, falscher Code 403 `otp_wrong` |
 | `GET /me` | | `{ user }` |
-| `POST /password` | `{ old, password }` | `{ ok }`, andere Geräte werden abgemeldet |
+| `POST /password` | `{ old, password }` | `{ ok }`, andere Geräte werden abgemeldet. Bei `mustChange:true` gehen bis dahin nur `/me`, `/password` und `/logout`, sonst 403 `change` |
 | `POST /logout` | | `{ ok }` |
 
 401 `auth` heißt immer: Token ungültig, neu anmelden, Offline-Kopien behalten.

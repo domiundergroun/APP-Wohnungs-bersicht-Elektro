@@ -1,18 +1,18 @@
 import http from 'node:http';
+import https from 'node:https';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createBackup, hint, dueSlot } from './backup.js';
 import { openDb } from './db.js';
-import { rid, sha, hashPass, checkPass, newOtp, checkOtp } from './crypto.js';
+import { rid, sha, hashPass, hashPassSync, checkPass, newOtp, checkOtp, proof } from './crypto.js';
+import { newIdentity, pinOf } from './tls.js';
 import { runSync, toProject, cleanPerms, permKey } from './sync.js';
 import { AREAS, API, fullPerms, toFlat, diff } from '../../web/src/abgleich.js';
 
 const HTTP = Symbol(), fail = (status, error, message) => Object.assign(new Error(message), { [HTTP]: { status, error } });
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const HOUR = 3600e3, DAY = 24 * HOUR, SESSION = 180 * DAY, WEB_IDLE = 12 * HOUR, WEB_MAX = 7 * DAY;
-const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const HOUR = 3600e3, DAY = 24 * HOUR, SESSION = 180 * DAY;
 
-export function createApp({ data, backups, control, version = '0', trustProxy = false, adminDir, setupCode, keyFile, log = console.log }) {
+export function createApp({ data, backups, control, version = '0', admin: first, tls = false, keyFile, log = console.log }) {
   for (const d of [data, backups, control]) fs.mkdirSync(d, { recursive: true });
   const dbFile = path.join(data, 'raumader.sqlite'); keyFile ??= path.join(data, 'secret.key');
   if (!fs.existsSync(keyFile)) { if (fs.existsSync(dbFile)) throw new Error(`Der Hauptschlüssel fehlt: ${keyFile}`); fs.writeFileSync(keyFile, rid(32), { mode: 0o600 }); }
@@ -22,8 +22,21 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
   // Vor einer neuen Version den alten Stand sichern
   if (db.version() > 0 && db.setting('dek') && db.setting('version') !== version) { const s = backup.snapshot('update'); log(`Neue Version ${version}, Backup ${s.file} angelegt`); }
   db.migrate(); if (!db.dek()) db.unlock(master); backup.key(); if (db.setting('version') !== version) { const old = db.setting('version'); db.set('version', version); db.log('System', old ? `Server von ${old} auf ${version} aktualisiert` : `Server ${version} eingerichtet`); }
+  // ---- Eigenes Zertifikat: liegt verschlüsselt in der Datenbank und zieht deshalb mit dem Backup um ----
+  let ident; const identity = keep => { const s = db.setting('tls'); ident = s ? JSON.parse(db.dec(s)) : keep ?? newIdentity(); if (!s) db.set('tls', db.enc(JSON.stringify(ident))); ident.pin = pinOf(ident); };
+  identity();
+  // ---- Start-Admin aus der Compose-Datei. Sein Passwort gilt nur bis zur ersten Anmeldung. ----
+  if (!db.get("SELECT 1 FROM users WHERE role='admin'")) {
+    if (!first?.user || !first.password) throw new Error('Es gibt noch keinen Admin. Bitte ADMIN_PASSWORT in der Compose-Datei setzen.');
+    if (!/^[\x21-\x7e]{16,100}$/.test(first.password) || new Set(first.password).size < 8) throw new Error('ADMIN_PASSWORT ist zu einfach. Es muss zufällig sein, mindestens 16 Zeichen lang, ohne Leerzeichen und Umlaute.');
+    const id = rid(); db.run("INSERT INTO users(id,user,name,pass,role,status,must_change,created) VALUES(?,?,?,?,'admin','active',1,?)", id, first.user, 'Admin', hashPassSync(first.password), Date.now()); db.set('startAdmin', { id, pw: sha(first.password) }); db.log('System', `Start-Admin „${first.user}“ angelegt`);
+  }
+  // Solange das Startpasswort gilt, kann der Server damit beweisen, dass er der echte ist, bevor die App es sendet
+  const startProof = n => { const s = db.setting('startAdmin'); if (!s || !first?.password || s.pw !== sha(first.password) || !/^[0-9a-f]{32}$/.test(n ?? '')) return {}; return { proof: proof(first.password, n, ident.pin) }; };
+  const started = id => { if (db.setting('startAdmin')?.id === id) db.run("DELETE FROM settings WHERE k='startAdmin'"); };
   function reopen(file, dek) {
-    db.close(); for (const s of ['-wal', '-shm']) fs.rmSync(dbFile + s, { force: true }); fs.copyFileSync(file, dbFile); db = openDb(dbFile); db.migrate(); db.unlock(master, dek);
+    const keep = { key: ident.key, cert: ident.cert };
+    db.close(); for (const s of ['-wal', '-shm']) fs.rmSync(dbFile + s, { force: true }); fs.copyFileSync(file, dbFile); db = openDb(dbFile); db.migrate(); db.unlock(master, dek); db.run("DELETE FROM settings WHERE k='startAdmin'"); identity(keep); server.setSecureContext?.({ key: ident.key, cert: ident.cert });
     for (const p of db.all('SELECT id FROM projects')) db.run('UPDATE projects SET epoch=? WHERE id=?', rid(6), p.id); // Geräte laden danach den ganzen Stand neu
     db.set('version', version); for (const p of [...waiters.keys()]) wake(p);
   }
@@ -43,16 +56,15 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
   const text = (v, min, max, what) => { const s = typeof v === 'string' ? v.trim() : ''; if (s.length < min || s.length > max) throw fail(400, 'input', `${what}: ${min} bis ${max} Zeichen.`); return s; };
   const userName = v => { const s = text(v, 3, 40, 'Benutzername'); if (!/^[\p{L}\p{N}._@-]+$/u.test(s)) throw fail(400, 'input', 'Im Benutzernamen sind nur Buchstaben, Ziffern und . _ - @ erlaubt.'); return s; };
   const password = (v, name) => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw fail(400, 'input', 'Das Passwort braucht mindestens 10 Zeichen.'); if (new Set(v).size < 5 || /^(passwor[dt]|raumader|qwert[yz]|1234567890|0123456789)/i.test(v) || (name && name.length > 3 && v.toLowerCase().includes(String(name).toLowerCase()))) throw fail(400, 'input', 'Dieses Passwort ist zu leicht zu erraten. Gut sind mehrere zufällige Wörter hintereinander.'); return v; };
-  const pub = u => ({ id: u.id, user: u.user, name: u.name, role: u.role, canCreate: u.role === 'admin' || !!u.can_create, otp: !!u.otp });
-  const cookie = (r, t, age) => r.setHeader('Set-Cookie', `rm=${t}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${trustProxy ? '; Secure' : ''}`);
+  const pub = u => ({ id: u.id, user: u.user, name: u.name, role: u.role, canCreate: u.role === 'admin' || !!u.can_create, otp: !!u.otp, mustChange: !!u.must_change });
 
-  function auth(c) {
-    const h = c.req.headers.authorization, ck = /(?:^|;\s*)rm=([0-9a-f]+)/.exec(c.req.headers.cookie ?? '')?.[1], t = h?.startsWith('Bearer ') ? h.slice(7) : ck;
+  function auth(c, early = false) {
+    const h = c.req.headers.authorization, t = h?.startsWith('Bearer ') ? h.slice(7) : null;
     if (!t) throw fail(401, 'auth', 'Bitte anmelden.');
-    if (!h && c.req.method !== 'GET' && c.req.headers['x-raumader'] !== '1') throw fail(403, 'csrf', 'Anfrage abgelehnt.');
-    const s = db.get('SELECT s.id sid, s.hash, s.seen sseen, s.created screated, s.web, u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=?', sha(t)), now = Date.now();
-    if (!s || s.sseen < now - (s.web ? WEB_IDLE : SESSION) || (s.web && s.screated < now - WEB_MAX)) throw fail(401, 'auth', 'Die Anmeldung ist abgelaufen. Bitte neu anmelden.');
+    const s = db.get('SELECT s.id sid, s.hash, s.seen sseen, u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=?', sha(t)), now = Date.now();
+    if (!s || s.sseen < now - SESSION) throw fail(401, 'auth', 'Die Anmeldung ist abgelaufen. Bitte neu anmelden.');
     if (s.status !== 'active') throw fail(403, 'blocked', 'Dieses Konto ist gesperrt.');
+    if (s.must_change && !early) throw fail(403, 'change', 'Bitte zuerst ein eigenes Passwort festlegen.');
     if (s.sseen < now - 60e3) { db.run('UPDATE sessions SET seen=? WHERE hash=?', now, s.hash); db.run('UPDATE users SET seen=? WHERE id=?', now, s.id); }
     c.user = s; return s;
   }
@@ -64,26 +76,17 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
     return user.role === 'admin' ? { p, perms: fullPerms(), lead: true } : { p, perms: m.lead ? fullPerms() : cleanPerms(JSON.parse(m.areas)), lead: !!m.lead };
   }
   const dropSessions = (id, except) => db.run('DELETE FROM sessions WHERE user=? AND id<>?', id, except ?? '');
-  const needSetup = () => !db.get("SELECT 1 FROM users WHERE role='admin'");
-  async function login(c, u, device) { const t = rid(32), now = Date.now(); db.run('INSERT INTO sessions(hash,id,user,device,created,seen,web) VALUES(?,?,?,?,?,?,?)', sha(t), rid(8), u.id, String(device ?? '').slice(0, 80), now, now, c.body.web ? 1 : 0); if (u.role === 'admin') db.log(u.name, `Angemeldet: ${String(device || 'unbekanntes Gerät').slice(0, 80)}`); db.run('UPDATE users SET seen=? WHERE id=?', now, u.id); if (c.body.web) cookie(c.res, t, WEB_MAX / 1000); return { ...(c.body.web ? {} : { token: t }), user: pub(u) }; }
+  async function login(c, u, device) { const t = rid(32), now = Date.now(); db.run('INSERT INTO sessions(hash,id,user,device,created,seen) VALUES(?,?,?,?,?,?)', sha(t), rid(8), u.id, String(device ?? '').slice(0, 80), now, now); if (u.role === 'admin') db.log(u.name, `Angemeldet: ${String(device || 'unbekanntes Gerät').slice(0, 80)}`); db.run('UPDATE users SET seen=? WHERE id=?', now, u.id); return { token: t, user: pub(u) }; }
   const dummy = hashPass('x'.repeat(12));
 
   const R = [];
   const on = (m, p, fn, need = 'user') => R.push({ m, re: new RegExp('^' + p.replace(/:\w+/g, '([\\w.-]{1,80})') + '$'), fn, need });
 
   // ---- Konto ----
-  on('GET', '/info', () => ({ name: 'Raumader', version, api: API, registration: db.setting('registration', true), setup: needSetup() }), null);
+  on('GET', '/info', c => ({ name: 'Raumader', version, api: API, registration: db.setting('registration', true), pin: ident.pin, ...startProof(c.query.get('n')) }), null);
   on('GET', '/health', () => { db.get('SELECT 1'); return { ok: true, version }; }, null);
-  on('POST', '/setup', async c => {
-    if (!needSetup()) throw fail(409, 'done', 'Die Ersteinrichtung ist schon erledigt.');
-    check('setup', 20); if (sha(String(c.body.code ?? '').trim().toUpperCase()) !== sha(setupCode())) { miss('setup'); throw fail(403, 'code', 'Der Einrichtungscode stimmt nicht.'); }
-    const u = { id: rid(), user: userName(c.body.user), name: text(c.body.name || c.body.user, 1, 60, 'Name') }, h = await hashPass(password(c.body.password, c.body.user));
-    if (!needSetup()) throw fail(409, 'done', 'Die Ersteinrichtung ist schon erledigt.');
-    db.run("INSERT INTO users(id,user,name,pass,role,status,created) VALUES(?,?,?,?,'admin','active',?)", u.id, u.user, u.name, h, Date.now()); db.log(u.name, 'Ersteinrichtung, erster Admin angelegt');
-    return login(c, db.get('SELECT * FROM users WHERE id=?', u.id), c.body.device);
-  }, null);
   on('POST', '/register', async c => {
-    if (needSetup() || !db.setting('registration', true)) throw fail(403, 'closed', 'Neue Konten legt hier nur der Admin an.');
+    if (!db.setting('registration', true)) throw fail(403, 'closed', 'Neue Konten legt hier nur der Admin an.');
     check('reg' + c.ip, 10); miss('reg' + c.ip);
     const user = userName(c.body.user), name = text(c.body.name || user, 1, 60, 'Name'), pw = password(c.body.password, user);
     if (db.get("SELECT count(*) n FROM users WHERE status='pending'").n >= 200) throw fail(429, 'wait', 'Zurzeit warten zu viele Konten auf Freischaltung.');
@@ -101,9 +104,9 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
     if (u.otp) { if (!c.body.otp) throw fail(403, 'otp', 'Bitte den sechsstelligen Code aus deiner Authenticator-App eingeben.'); const step = checkOtp(db.dec(u.otp), c.body.otp, u.otp_last); if (!step) { bad(); throw fail(403, 'otp_wrong', 'Der Code stimmt nicht oder ist abgelaufen.'); } db.run('UPDATE users SET otp_last=? WHERE id=?', step, u.id); }
     tries.delete(k); return login(c, u, c.body.device);
   }, null);
-  on('POST', '/logout', c => { db.run('DELETE FROM sessions WHERE hash=?', c.user.hash); cookie(c.res, '', 0); return { ok: true }; });
-  on('GET', '/me', c => ({ user: pub(c.user) }));
-  on('POST', '/password', async c => { check('p' + c.user.id, 8); if (!(await checkPass(String(c.body.old ?? ''), c.user.pass))) { miss('p' + c.user.id); throw fail(403, 'login', 'Das bisherige Passwort stimmt nicht.'); } const h = await hashPass(password(c.body.password, c.user.user)); db.run('UPDATE users SET pass=? WHERE id=?', h, c.user.id); dropSessions(c.user.id, c.user.sid); db.log(c.user.name, 'Eigenes Passwort geändert'); return { ok: true }; });
+  on('POST', '/logout', c => { db.run('DELETE FROM sessions WHERE hash=?', c.user.hash); return { ok: true }; }, 'early');
+  on('GET', '/me', c => ({ user: pub(c.user) }), 'early');
+  on('POST', '/password', async c => { check('p' + c.user.id, 8); if (!(await checkPass(String(c.body.old ?? ''), c.user.pass))) { miss('p' + c.user.id); throw fail(403, 'login', 'Das bisherige Passwort stimmt nicht.'); } if (c.body.password === c.body.old) throw fail(400, 'input', 'Das neue Passwort muss sich vom bisherigen unterscheiden.'); const h = await hashPass(password(c.body.password, c.user.user)); db.run('UPDATE users SET pass=?, must_change=0 WHERE id=?', h, c.user.id); started(c.user.id); dropSessions(c.user.id, c.user.sid); db.log(c.user.name, 'Eigenes Passwort geändert'); return { ok: true }; }, 'early');
 
   const confirm = async c => { check('p' + c.user.id, 8); if (!(await checkPass(String(c.body.password ?? '').slice(0, 200), c.user.pass))) { miss('p' + c.user.id); throw fail(403, 'login', 'Dein Passwort stimmt nicht.'); } };
   on('POST', '/otp/start', async c => { await confirm(c); if (c.user.otp) throw fail(409, 'done', 'Die Anmeldung in zwei Schritten ist schon eingeschaltet.'); const s = newOtp(); db.run('UPDATE users SET otp_new=? WHERE id=?', db.enc(s), c.user.id); return { secret: s, uri: `otpauth://totp/Raumader:${encodeURIComponent(c.user.user)}?secret=${s}&issuer=Raumader` }; });
@@ -161,7 +164,7 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
   const memberRows = () => { const m = {}; for (const r of db.all('SELECT m.*, p.name pname FROM members m JOIN projects p ON p.id=m.project WHERE p.deleted IS NULL')) (m[r.user] ??= []).push({ project: r.project, name: db.dec(r.pname), lead: !!r.lead, areas: cleanPerms(JSON.parse(r.areas)) }); for (const l of Object.values(m)) l.sort(byName); return m; };
   admin('GET', '/users', () => { const m = memberRows(); return { users: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(u => ({ ...pub(u), canCreate: !!u.can_create, status: u.status, created: u.created, seen: u.seen, projects: m[u.id] ?? [], devices: db.all('SELECT id, device, seen FROM sessions WHERE user=? ORDER BY seen DESC', u.id) })) }; });
   admin('POST', '/users', async c => { const user = userName(c.body.user), name = text(c.body.name || user, 1, 60, 'Name'), h = await hashPass(password(c.body.password, user)); if (db.get('SELECT 1 FROM users WHERE user=?', user)) throw fail(409, 'taken', 'Dieser Benutzername ist schon vergeben.');
-    const id = rid(); db.run("INSERT INTO users(id,user,name,pass,role,status,can_create,created) VALUES(?,?,?,?,?,'active',?,?)", id, user, name, h, c.body.role === 'admin' ? 'admin' : 'user', c.body.canCreate === false ? 0 : 1, Date.now()); db.log(c.user.name, `Benutzer „${name}“ angelegt`); c.status = 201; return { id }; });
+    const id = rid(); db.run("INSERT INTO users(id,user,name,pass,role,status,must_change,can_create,created) VALUES(?,?,?,?,?,'active',1,?,?)", id, user, name, h, c.body.role === 'admin' ? 'admin' : 'user', c.body.canCreate === false ? 0 : 1, Date.now()); db.log(c.user.name, `Benutzer „${name}“ angelegt`); c.status = 201; return { id }; });
   admin('PATCH', '/users/:id', async c => {
     const u = theUser(c.a[0]), b = c.body, done = [], h = b.password !== undefined ? await hashPass(password(b.password, u.user)) : null;
     db.tx(() => {
@@ -170,7 +173,7 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
       if (b.name !== undefined) db.run('UPDATE users SET name=? WHERE id=?', text(b.name, 1, 60, 'Name'), u.id);
       if (b.canCreate !== undefined) db.run('UPDATE users SET can_create=? WHERE id=?', b.canCreate ? 1 : 0, u.id);
       if (b.otpOff === true && u.otp) { db.run('UPDATE users SET otp=NULL, otp_new=NULL WHERE id=?', u.id); done.push('Anmeldung in zwei Schritten zurückgesetzt'); }
-      if (h) { db.run('UPDATE users SET pass=? WHERE id=?', h, u.id); dropSessions(u.id, u.id === c.user.id ? c.user.sid : null); done.push('neues Passwort gesetzt'); }
+      if (h) { db.run('UPDATE users SET pass=?, must_change=? WHERE id=?', h, u.id === c.user.id ? 0 : 1, u.id); started(u.id); dropSessions(u.id, u.id === c.user.id ? c.user.sid : null); done.push('neues Passwort gesetzt'); }
     });
     if (done.length) db.log(c.user.name, `„${u.name}“: ${done.join(', ')}`); wakeAll(); return { ok: true };
   });
@@ -197,7 +200,7 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
   admin('POST', '/backup/run', async () => { if (backup.publicCfg().running) throw hint('Es läuft bereits ein Backup.'); return backup.make('manuell'); });
   const sendFile = (c, f) => { const s = fs.statSync(f); c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': s.size, 'Content-Disposition': `attachment; filename="${path.basename(f)}"` }); return new Promise((ok, no) => fs.createReadStream(f).on('error', no).on('close', () => ok(undefined)).pipe(c.res)); };
   admin('GET', '/backup/files/:name', c => { const f = backup.file(c.a[0]); if (!f) throw fail(404, 'gone', 'Dieses Backup gibt es nicht mehr.'); db.log(c.user.name, `Backup ${c.a[0]} heruntergeladen`); return sendFile(c, f); });
-  const restored = c => { db.log(c.user.name, 'Backup eingespielt'); return { ok: true }; };
+  const restored = c => { db.log(c.user.name, 'Backup eingespielt'); return { ok: true, pin: ident.pin }; };
   admin('POST', '/backup/restore', c => { const f = backup.file(String(c.body.name)); if (!f) throw fail(404, 'gone', 'Dieses Backup gibt es nicht mehr.'); backup.restore(fs.readFileSync(f), c.body.password); return restored(c); });
   admin('POST', '/backup/upload', c => { backup.restore(c.raw, decodeURIComponent(String(c.req.headers['x-backup-password'] ?? ''))); return restored(c); });
   on('GET', '/backup/latest', c => { check('pull' + c.ip, 20); const k = c.req.headers.authorization?.replace('Bearer ', '') ?? '', want = backup.cfg().pull; if (!want || sha(k) !== want) { miss('pull' + c.ip); throw fail(401, 'auth', 'Der Abholschlüssel stimmt nicht.'); } const f = backup.files().find(x => !/-(update|vorher)\./.test(x.name)); if (!f) throw fail(404, 'gone', 'Es gibt noch kein Backup.'); return sendFile(c, backup.file(f.name)); }, null);
@@ -213,13 +216,13 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
-    if (!p.startsWith('/api/')) return statics(p, req, res);
+    if (!p.startsWith('/api/')) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Nicht gefunden'); }
     res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE', 'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); }
-    const c = { req, res, query: url.searchParams, body: {}, status: 200, ip: (trustProxy && req.headers['x-forwarded-for']?.split(',').pop().trim()) || req.socket.remoteAddress };
+    const c = { req, res, query: url.searchParams, body: {}, status: 200, ip: req.socket.remoteAddress };
     try {
       let hit; for (const r of R) { const m = r.m === req.method && r.re.exec(p.slice(4)); if (m) { hit = r; c.a = m.slice(1); break; } } if (!hit) throw fail(404, 'route', 'Diese Funktion gibt es nicht.');
-      if (hit.need) auth(c); if (hit.need === 'admin' && c.user.role !== 'admin') throw fail(403, 'admin', 'Das dürfen nur Admins.');
+      if (hit.need) auth(c, hit.need === 'early'); if (hit.need === 'admin' && c.user.role !== 'admin') throw fail(403, 'admin', 'Das dürfen nur Admins.');
       if (req.method !== 'GET') { const up = p === '/api/admin/backup/upload'; c.raw = await read(req, up ? 1e9 : hit.need ? 20e6 : 1e4); if (!up && c.raw.length) { try { c.body = JSON.parse(c.raw); } catch { throw fail(400, 'input', 'Ungültige Anfrage.'); } if (!c.body || typeof c.body !== 'object' || Array.isArray(c.body)) throw fail(400, 'input', 'Ungültige Anfrage.'); } }
       const out = await hit.fn(c); if (out === undefined || res.destroyed) return;
       res.writeHead(c.status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(out));
@@ -228,15 +231,10 @@ export function createApp({ data, backups, control, version = '0', trustProxy = 
       if (res.headersSent) return res.destroy(); res.writeHead(h.status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: h.error, message: h.status === 500 ? 'Auf dem Server ist ein Fehler aufgetreten.' : e.message }));
     }
   }
-  function statics(p, req, res) {
-    if (p === '/') { res.writeHead(302, { Location: '/admin/' }); return res.end(); }
-    const rel = p === '/admin' || p === '/admin/' ? 'index.html' : p.startsWith('/admin/') ? p.slice(7) : null, f = rel && /^[\w-]+(\.[\w-]+)+$/.test(rel) ? path.join(adminDir, rel) : null;
-    if (!f || !fs.existsSync(f) || req.method !== 'GET') { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Nicht gefunden'); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache', 'Content-Security-Policy': CSP }); fs.createReadStream(f).pipe(res);
-  }
-  const server = http.createServer((q, s) => handle(q, s).catch(e => { log('Fehler:', e); if (!s.headersSent) s.writeHead(500); s.end(); }));
+  const answer = (q, s) => handle(q, s).catch(e => { log('Fehler:', e); if (!s.headersSent) s.writeHead(500); s.end(); });
+  const server = tls ? https.createServer({ key: ident.key, cert: ident.cert, minVersion: 'TLSv1.2' }, answer) : http.createServer(answer);
   server.requestTimeout = 10 * 60e3;
   function clean() { const now = Date.now(); db.run('DELETE FROM sessions WHERE seen<?', now - SESSION); db.run('DELETE FROM projects WHERE deleted<?', now - 30 * DAY); db.run('DELETE FROM conflicts WHERE at<?', now - 180 * DAY); db.run('DELETE FROM log WHERE at<?', now - 365 * DAY); for (const [k, t] of tries) if (t.until < now) tries.delete(k); for (const m of online.values()) for (const [id, v] of m) if (v.until < now) m.delete(id); }
   const timers = [setInterval(() => { try { backup.tick(); } catch (e) { log('Backup:', e); } }, 60e3), setInterval(() => { try { clean(); } catch (e) { log('Aufräumen:', e); } }, HOUR)];
-  return { server, backup, needSetup, get db() { return db; }, close() { timers.forEach(clearInterval); wakeAll(); server.closeAllConnections(); return new Promise(r => server.close(() => { db.close(); r(); })); } };
+  return { server, backup, get pin() { return ident.pin; }, get db() { return db; }, close() { timers.forEach(clearInterval); wakeAll(); server.closeAllConnections(); return new Promise(r => server.close(() => { db.close(); r(); })); } };
 }

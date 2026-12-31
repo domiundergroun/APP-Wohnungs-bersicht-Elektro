@@ -32,7 +32,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
   - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
 - `app/`: Android-Hülle (Kotlin), Speicher, Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
-- `server/`: Docker-Server mit Adminbereich, [Anleitung](server/README.md)
+- `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
 - Versionsnummer: `versionName` und `versionCode` in `app/build.gradle.kts`, der Editor liest sie von dort
 - Signatur: Schlüsseldatei und `keystore.properties` ins Hauptverzeichnis legen. Beide gehören nie ins Repository. Updates installieren sich nur mit demselben Schlüssel

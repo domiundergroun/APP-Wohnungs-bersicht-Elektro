@@ -5,6 +5,8 @@ const scrypt = promisify(_scrypt), P = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024
 export const rid = (n = 10) => randomBytes(n).toString('hex');
 export const sha = s => createHash('sha256').update(s).digest('hex');
 export async function hashPass(pw) { const salt = randomBytes(16); return `s1$${salt.toString('base64')}$${(await scrypt(pw, salt, 32, P)).toString('base64')}`; }
+export function hashPassSync(pw) { const salt = randomBytes(16); return `s1$${salt.toString('base64')}$${scryptSync(pw, salt, 32, P).toString('base64')}`; }
+export const proof = (pw, nonce, pin) => createHmac('sha256', pw).update(`raumader-tls|${nonce}|${pin}`).digest('hex');
 export async function checkPass(pw, stored) { const [, salt, h] = stored.split('$'); return timingSafeEqual(await scrypt(pw, Buffer.from(salt, 'base64'), 32, P), Buffer.from(h, 'base64')); }
 
 // AES-256-GCM: iv(12) + Prüfsumme(16) + Inhalt

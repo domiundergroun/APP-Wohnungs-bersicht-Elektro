@@ -8,16 +8,14 @@ import { dueSlot, DEFAULT } from '../src/backup.js';
 import { fullPerms } from '../../web/src/abgleich.js';
 
 async function boot(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), version = '1') {
-  const app = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version, adminDir: 'admin', setupCode: () => 'ABCD', log() {} });
+  const app = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version, admin: { user: 'chef', password: START }, log() {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${app.server.address().port}/api`;
   const call = async (m, p, body, t, extra = {}) => { const raw = body instanceof Uint8Array, r = await fetch(base + p, { method: m, headers: { ...(t ? { authorization: 'Bearer ' + t } : {}), ...extra }, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) }); const b = Buffer.from(await r.arrayBuffer()); let j; try { j = JSON.parse(b); } catch { j = b; } return { s: r.status, j, h: r.headers }; };
   return { app, dir, call, base };
 }
-const PW = 'geheim-genug-1', project = { format: 'raumstrom', v: 1, id: 'projekt-eins', name: 'Haus', created: 1798635317517, std: { dose: 30, schalter: 105, arbeit: 115, tuer: 15, ecke: 15 }, floors: [{ id: 'eg', name: 'EG', rooms: [{ id: 'bad', name: 'Bad', pts: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 300 }, { x: 0, y: 300 }], height: 250, floor: 'fliesen', color: '#F6F3EC' }], openings: [], devices: [{ id: 'l1', type: 'lampe', room: 'bad', x: 9, y: 9, rot: 0, z: 0 }], lines: [] }] };
+const START = 'Q7mK-w4Xz-R9pT-c2Vb', PW = 'geheim-genug-1', project = { format: 'raumstrom', v: 1, id: 'projekt-eins', name: 'Haus', created: 1798635317517, std: { dose: 30, schalter: 105, arbeit: 115, tuer: 15, ecke: 15 }, floors: [{ id: 'eg', name: 'EG', rooms: [{ id: 'bad', name: 'Bad', pts: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 300 }, { x: 0, y: 300 }], height: 250, floor: 'fliesen', color: '#F6F3EC' }], openings: [], devices: [{ id: 'l1', type: 'lampe', room: 'bad', x: 9, y: 9, rot: 0, z: 0 }], lines: [] }] };
 async function ready(w) {
-  assert.equal((await w.call('POST', '/setup', { code: 'nein', user: 'chef', password: PW })).s, 403);
-  const a = (await w.call('POST', '/setup', { code: 'abcd', user: 'chef', name: 'Chef', password: PW })).j.token;
-  assert.equal((await w.call('POST', '/setup', { code: 'abcd', user: 'zwei', password: PW })).s, 409);
+  const a = (await w.call('POST', '/login', { user: 'chef', password: START })).j.token; assert.equal((await w.call('POST', '/password', { old: START, password: PW }, a)).s, 200); w.app.db.run("UPDATE users SET name='Chef' WHERE user='chef'");
   return a;
 }
 test('Freischaltung, Zuteilung, Rechte und Entzug', async () => {
@@ -42,13 +40,11 @@ test('Freischaltung, Zuteilung, Rechte und Entzug', async () => {
   const chef = (await w.call('GET', '/me', undefined, a)).j.user.id; for (const x of [{ role: 'user' }, { status: 'blocked' }]) assert.equal((await w.call('PATCH', '/admin/users/' + chef, x, a)).s, 409); assert.equal((await w.call('DELETE', '/admin/users/' + chef, undefined, a)).s, 409);
   await w.app.close();
 });
-test('Durchprobieren wird gebremst, Cookie braucht den Zusatz-Kopf, fremde Pfade sind zu', async () => {
+test('Durchprobieren wird gebremst, fremde Pfade sind zu', async () => {
   const w = await boot(); await ready(w); let last; for (let i = 0; i < 9; i++) last = await w.call('POST', '/login', { user: 'chef', password: 'falsch-falsch' }); assert.equal(last.s, 429);
-  const r = await w.call('POST', '/register', { user: 'web', password: PW }); assert.equal(r.s, 201); w.app.db.run("UPDATE users SET status='active', role='admin' WHERE user='web'");
-  const l = await w.call('POST', '/login', { user: 'web', password: PW, web: 1 }), ck = l.h.get('set-cookie').split(';')[0]; assert.equal(l.j.token, undefined); assert.match(l.h.get('set-cookie'), /HttpOnly; SameSite=Strict/);
-  assert.equal((await w.call('GET', '/me', undefined, null, { cookie: ck })).s, 200); assert.equal((await w.call('PUT', '/admin/settings', {}, null, { cookie: ck })).s, 403); assert.equal((await w.call('PUT', '/admin/settings', {}, null, { cookie: ck, 'x-raumader': '1' })).s, 200);
-  for (const p of ['/admin/../package.json', '/admin/..%2fpackage.json', '/../d/secret.key']) assert.equal((await fetch(w.base.replace('/api', '') + p)).status, 404);
-  assert.equal((await w.call('GET', '/admin/backup/files/..%2Fsecret.key', undefined, null, { cookie: ck })).s, 404);
+  const w2 = await boot(), a = await ready(w2);
+  for (const p of ['/', '/admin/', '/admin/index.html', '/admin/../package.json', '/admin/..%2fpackage.json', '/../d/secret.key']) assert.equal((await fetch(w2.base.replace('/api', '') + p)).status, 404);
+  assert.equal((await w2.call('GET', '/admin/backup/files/..%2Fsecret.key', undefined, a)).s, 404); assert.equal((await w2.call('POST', '/setup', { user: 'x' })).s, 404); await w2.app.close();
   await w.app.close();
 });
 test('Backup: verschlüsseln, einspielen, Abholschlüssel, Update-Sicherung', async () => {

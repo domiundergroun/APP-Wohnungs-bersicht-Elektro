@@ -20,7 +20,7 @@ export function setupOnline(app, ui) {
     foreign(rec, ops) { if (app.rec !== rec) return; const fid = app.floor?.id; app.log.push(...ops); app.project = rec.project; const i = app.project.floors.findIndex(f => f.id === fid); app.fi = Math.max(0, i); ui.redraw(); },
     note: t => toast(t),
     // Fremde Änderungen warten, solange gezogen, gezeichnet oder getippt wird
-    idle: () => new Promise(ok => { const t0 = Date.now(), look = () => { const el = document.activeElement, typing = el?.closest?.('#sheet') && el.tagName === 'INPUT'; if (typing && Date.now() - t0 > 15000) el.blur(); if (ui.dragging() || $('#dlg:not([data-free])') || app.tool?.pts?.length || typing) setTimeout(look, 250); else ok(); }; look(); })
+    idle: () => new Promise(ok => { const t0 = Date.now(), look = () => { const el = document.activeElement, typing = el?.closest?.('#sheet,.vsheet') && el.tagName === 'INPUT'; if (typing && Date.now() - t0 > 15000) el.blur(); if (ui.dragging() || $('#dlg:not([data-free])') || app.tool?.pts?.length || typing) setTimeout(look, 250); else ok(); }; look(); })
   }));
   addEventListener('online', () => cloud.nudge()); addEventListener('visibilitychange', () => (document.hidden ? cloud.sleep() : cloud.awake()));
 

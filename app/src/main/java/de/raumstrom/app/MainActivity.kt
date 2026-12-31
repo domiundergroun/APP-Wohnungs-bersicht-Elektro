@@ -1,10 +1,12 @@
 package de.raumstrom.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -47,6 +49,7 @@ class MainActivity : Activity() {
         vault = Vault(noBackupFilesDir, DeviceKeys()); store = ProjectStore(File(filesDir, "projects"), vault); updater.clean()
         // Geteilte Dateien sind unverschlüsselt: nach einer Stunde wegräumen, dann hat die Empfänger-App sie längst gelesen
         shared.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
+        if (state == null) photo.delete()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = true }
         val root = FrameLayout(this)
@@ -128,7 +131,42 @@ class MainActivity : Activity() {
             IMPORT -> if (result == RESULT_OK && uri != null) read(uri) { js("RS.onImport(${JSONObject.quote(it)})") }
             FILE -> { val t = transfer; transfer = null; t?.invoke(uri.takeIf { result == RESULT_OK }) }
             Updater.ALLOW -> updater.install(asked = true)
+            PHOTO -> when { result != RESULT_OK -> { photo.delete(); panel(JSONObject().put("cancel", true)) }
+                // Android hat die App während der Aufnahme beendet: Der offene Verteiler ist weg, das Foto wäre keinem mehr zuzuordnen
+                !ready -> { photo.delete(); android.widget.Toast.makeText(this, "Android hat Raumader während der Aufnahme beendet. Bitte den Verteiler öffnen und noch einmal aufnehmen.", android.widget.Toast.LENGTH_LONG).show() }
+                else -> evaluate(null) }
+            PICK -> if (result != RESULT_OK || uri == null) panel(JSONObject().put("cancel", true)) else evaluate(uri)
             SCAN -> if (result == RESULT_OK) data?.getStringExtra("scan")?.let { js("RS.onScan(${JSONObject.quote(it)})") }
+        }
+    }
+
+    // ---- Schnellaufnahme des Verteilers: Foto machen oder wählen, auf dem Gerät auswerten, Foto löschen ----
+    private val photo get() = File(File(cacheDir, "verteiler").apply { mkdirs() }, "foto.jpg")
+    private val reading = java.util.concurrent.atomic.AtomicBoolean()
+    private fun panel(m: JSONObject) = runOnUiThread { if (ready && !isDestroyed) js("RS.onPanel&&RS.onPanel($m)") }
+    private fun camera() {
+        photo.delete(); val uri = FileProvider.getUriForFile(this, "$packageName.files", photo); val flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri).addFlags(flags); i.clipData = ClipData.newRawUri("", uri)
+        launch(i, PHOTO)
+    }
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, got: IntArray) {
+        super.onRequestPermissionsResult(code, names, got); if (code != PHOTO || got.isEmpty()) return
+        if (got[0] == PackageManager.PERMISSION_GRANTED) camera() else panel(JSONObject().put("error", "Ohne Erlaubnis für die Kamera geht nur „Vorhandenes Foto wählen“. Erlauben kannst du sie in den Android-Einstellungen der App."))
+    }
+    /** uri null: das eben aufgenommene Foto. Es wird in jedem Fall gelöscht, ein gewähltes Foto bleibt unberührt. */
+    private fun evaluate(uri: Uri?) {
+        if (!reading.compareAndSet(false, true)) { if (uri == null) photo.delete(); return }
+        panel(JSONObject().put("busy", true))
+        pool.execute {
+            val m = try {
+                val im = try { Photo.load(this, uri, photo) } finally { if (uri == null) photo.delete() }
+                fun asset(n: String) = assets.open("modell/$n").use { it.readBytes() }
+                val tokens = PanelReader(asset("ocr_det.onnx"), asset("ocr_rec.onnx"), String(asset("ocr_zeichen.txt")), Runtime.getRuntime().availableProcessors().coerceIn(1, 4)).use { it.read(im.rgb) { isDestroyed } }
+                JSONObject().put("img", "data:image/jpeg;base64," + Base64.encodeToString(im.small, Base64.NO_WRAP)).put("w", im.rgb.w).put("h", im.rgb.h).put("tokens", PanelReader.json(tokens))
+            } catch (_: OutOfMemoryError) { JSONObject().put("error", "Für dieses Foto reicht der Arbeitsspeicher nicht.") }
+            catch (_: Throwable) { JSONObject().put("error", "Das Foto konnte nicht ausgewertet werden.") }
+            finally { reading.set(false) }
+            panel(m)
         }
     }
 
@@ -167,6 +205,11 @@ class MainActivity : Activity() {
         @JavascriptInterface fun save(id: String, json: String) = store.save(id, json)
         @JavascriptInterface fun remove(id: String) = store.remove(id)
         @JavascriptInterface fun scan(std: String) = runOnUiThread { launch(Intent(this@MainActivity, ScanActivity::class.java).putExtra("std", std), SCAN) }
+        /** Verteiler aufnehmen („cam“) oder ein vorhandenes Foto auswerten („pick“). Antworten kommen über RS.onPanel. */
+        @JavascriptInterface fun panelPhoto(source: String) = runOnUiThread {
+            if (source == "pick") { launch(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK); return@runOnUiThread }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) camera() else requestPermissions(arrayOf(Manifest.permission.CAMERA), PHOTO)
+        }
         /** Serveradresse und Anmeldung, verschlüsselt wie die Projekte. Das Passwort selbst wird nie gespeichert. */
         @JavascriptInterface fun loadAccount(): String = runCatching {
             val data = account.readBytes(); vault.open(ACCOUNT, data).also { if (vault.works && !vault.sealed(data)) saveAccount(it) }
@@ -208,5 +251,5 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3; const val FILE = 5; const val ACCOUNT = "konto"; const val HOST = "appassets.androidplatform.net"; var lastCrash = 0L }
+    private companion object { const val SAVE = 1; const val IMPORT = 2; const val SCAN = 3; const val FILE = 5; const val PHOTO = 6; const val PICK = 7; const val ACCOUNT = "konto"; const val HOST = "appassets.androidplatform.net"; var lastCrash = 0L }
 }

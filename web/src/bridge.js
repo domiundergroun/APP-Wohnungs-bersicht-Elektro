@@ -34,6 +34,8 @@ export const encrypts = () => N?.encrypts?.() ?? null;
 export const device = () => (N ? N.device() : 'Browser');
 export function browse(url) { if (N) N.browse(url); else window.open(url, '_blank', 'noopener'); }
 export function update(u, cb) { if (!N?.update) return false; globalThis.RS.onUpdate = cb; N.update(u.url, u.sha256); return true; }
+/** Foto eines Verteilers aufnehmen (cam) oder wählen (pick) und seine Aufdrucke lesen. cb bekommt { busy }, { cancel }, { error } oder { img, w, h, tokens }. */
+export function panelPhoto(source, cb) { if (!N?.panelPhoto) return false; globalThis.RS.onPanel = cb; N.panelPhoto(source); return true; }
 export function scan(std, cb) { if (!N) return false; globalThis.RS.onScan = cb; N.scan(JSON.stringify(std)); return true; }
 
 // ---- Verbindung zum eigenen Server. In der App über Http.kt, weil nur dort der Schlüssel des Servers geprüft werden kann; im Browser über fetch. ----

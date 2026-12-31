@@ -54,11 +54,11 @@ Regeln: je Projekt immer nur einen `sync` gleichzeitig. Während einer Ziehbeweg
 Ein Projekt, das gerade per `POST /projects` online gestellt wurde, wird danach genauso geladen: `newState()`, `ops = []`, `sync`, `finish`.
 
 ### Anfrage
-`{ api:1, epoch, since, pv, now, ops:[…] }`, Änderung: `{ id, k, f, neu?, g:[Gruppen], set:{Felder}, at }` oder `{ id, k, f, del:1, at }`.
+`{ api:1, epoch, since, pv, kinds:[Arten], now, ops:[…] }`, Änderung: `{ id, k, f, neu?, g:[Gruppen], set:{Felder}, at }` oder `{ id, k, f, del:1, at }`.
 
 ### Antwort
 ```
-{ epoch, rev, pv, perms, lead, name, full,
+{ epoch, rev, pv, kinds, perms, lead, name, full,
   changes: [ { id, k, f, d } | { id, x:1 } ],   // x = weg oder nicht sichtbar
   results: [ { id, k, r, message } ],            // nur Besonderheiten, r siehe unten
   online: [Namen] }
@@ -79,6 +79,13 @@ Ein Projekt, das gerade per `POST /projects` online gestellt wurde, wird danach 
 - Dieselbe Angabe: die später gemachte Änderung gilt, auch wenn sie erst nach einer Offline-Phase ankommt. Der andere Wert steht im Protokoll des Adminbereichs.
 - Löschen gegen Bearbeiten: Bearbeiten gewinnt.
 - Verschiebt oder dreht jemand einen Raum, wandern Bauteile mit, die er nicht bearbeiten oder nicht sehen darf. Das rechnet der Server.
+
+### Verteiler (ab Server 2.1.0)
+Alles gehört zum Bereich `strom`. Das Bauteil (`verteiler`, `zaehler`) hat zusätzlich `rows` und `te`. Der Inhalt liegt in `floors[].parts` und `floors[].wires`, die Felder stehen in `abgleich.js`. `row` und `x` zählen ab 0, `x` in Schritten von 0,5 TE. In `wires` ist `p:"@"` die Klemme des Verteilers selbst.
+- Unbekannte `type` werden gespeichert und weitergegeben, nie verworfen.
+- Wird der Verteiler gelöscht, löscht der Server den Inhalt mit, bei einem Bauteil die Verdrahtung daran. Hat jemand anders inzwischen darin gearbeitet, bleibt alles (`kept`) oder kommt vollständig zurück (`restored`).
+- `kinds` nennt die Arten, die die App kennt. Fehlt `part`, schickt der Server Verteilerinhalte nicht, damit eine ältere App sie nicht für gelöscht hält. Nach dem App-Update kommt von selbst einmal der ganze Stand.
+- Fehlt `kinds` in der Antwort, ist der Server älter: `finish` behält den Verteilerinhalt in der App und überträgt ihn später.
 
 ### Rechte in der Oberfläche
 `canEdit(perms, 'device', { type })`, `canEdit(perms, 'line', { type })`, `canEdit(perms, 'opening')`, `canEdit(perms, 'room')`; Projektname `canEdit(perms,'meta',null,'name')`, Standardmaße `canEdit(perms,'meta',null,'std')`. Ausgeblendetes schickt der Server gar nicht erst. Verboten ist verboten, auch wenn die App es zuließe.

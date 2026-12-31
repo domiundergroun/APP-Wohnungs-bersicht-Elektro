@@ -6,8 +6,8 @@ import { createBackup, hint, dueSlot } from './backup.js';
 import { openDb } from './db.js';
 import { rid, sha, hashPass, hashPassSync, checkPass, newOtp, checkOtp, proof } from './crypto.js';
 import { newIdentity, pinOf } from './tls.js';
-import { runSync, toProject, cleanPerms, permKey } from './sync.js';
-import { AREAS, API, fullPerms, toFlat, diff } from '../../web/src/abgleich.js';
+import { runSync, toProject, cleanPerms, samePerms } from './sync.js';
+import { AREAS, API, KINDS, fullPerms, toFlat, diff } from '../../web/src/abgleich.js';
 
 const HTTP = Symbol(), fail = (status, error, message) => Object.assign(new Error(message), { [HTTP]: { status, error } });
 const HOUR = 3600e3, DAY = 24 * HOUR, SESSION = 180 * DAY;
@@ -126,7 +126,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
     if (db.get('SELECT 1 FROM projects WHERE id=?', src.id)) throw fail(409, 'exists', 'Dieses Projekt ist schon online.');
     db.tx(() => {
       db.run('INSERT INTO projects VALUES(?,?,?,0,?,?,NULL)', src.id, db.enc('Projekt'), rid(6), now, now); db.run('INSERT INTO members VALUES(?,?,?,1)', src.id, c.user.id, JSON.stringify(fullPerms()));
-      const r = runSync(db, { user: c.user, session: c.user.sid, project: open1(db.get('SELECT * FROM projects WHERE id=?', src.id)), perms: fullPerms(), lead: true }, { ops: diff(new Map(), flat) }, now);
+      const r = runSync(db, { user: c.user, session: c.user.sid, project: open1(db.get('SELECT * FROM projects WHERE id=?', src.id)), perms: fullPerms(), lead: true }, { kinds: KINDS, ops: diff(new Map(), flat) }, now);
       if (r.results.some(x => x.k === 'meta')) throw fail(400, 'input', 'Das Projekt ist ungültig.'); c.skipped = r.results.length;
     });
     db.log(c.user.name, `Projekt „${src.name}“ online gestellt`); c.status = 201; return { id: src.id, skipped: c.skipped };
@@ -141,7 +141,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   });
   on('GET', '/projects/:id/wait', c => new Promise((done, no) => {
     const q = c.query, look = end => { try { const u = auth(c), { p, perms, lead } = access(u, c.a[0]); here(p.id, u);
-      const changed = q.get('epoch') !== p.epoch || Number(q.get('since')) !== p.rev || q.get('pv') !== permKey(perms, lead); if (changed || end) done({ changed, rev: p.rev, online: names(p.id, u.id) }); return changed || end; } catch (e) { no(e); return true; } };
+      const changed = q.get('epoch') !== p.epoch || Number(q.get('since')) !== p.rev || !samePerms(q.get('pv'), perms, lead); if (changed || end) done({ changed, rev: p.rev, online: names(p.id, u.id) }); return changed || end; } catch (e) { no(e); return true; } };
     if (look(false)) return; const id = c.a[0], mine = online.get(id)?.get(c.user.id), set = waiters.get(id) ?? new Set(); waiters.set(id, set);
     const f = () => { clearTimeout(t); waiters.get(id)?.delete(f); look(true); }, t = setTimeout(f, 25e3); set.add(f); if (mine) mine.until = Date.now() + 40e3;
     c.res.on('close', () => { clearTimeout(t); waiters.get(id)?.delete(f); });

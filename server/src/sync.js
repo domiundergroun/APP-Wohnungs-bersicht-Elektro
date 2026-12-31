@@ -2,11 +2,14 @@
 import * as A from '../../web/src/abgleich.js';
 import { DEV, OPEN, LINES } from '../../web/src/catalog.js';
 
-const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum' };
-const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum' };
+const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung' };
+const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader' };
 const MAX_OBJ = 30000;
 
 export const permKey = (perms, lead) => Object.keys(A.AREAS).map(a => perms[a] ?? 0).join('') + (lead ? 'L' : '');
+// Arten, die über den Grundbestand hinaus bekannt sind, stehen hinter dem +. Nach einem App-Update passt der Wert nicht mehr und die App bekommt alles neu.
+const kindsKey = kinds => { const n = kinds.filter(k => !A.BASE_KINDS.includes(k)); return n.length ? '+' + n.join('.') : ''; };
+export const samePerms = (pv, perms, lead) => String(pv ?? '').split('+')[0] === permKey(perms, lead);
 export function cleanPerms(p) { const o = {}; for (const a of Object.keys(A.AREAS)) o[a] = [0, 1, 2].includes(p?.[a]) ? p[a] : 0; o.raeume = Math.max(1, o.raeume); return o; }
 
 export function load(db, project) {
@@ -32,7 +35,8 @@ function viewData(all, perms, o) {
 }
 
 export function runSync(db, { user, session, project, perms, lead }, body, now = Date.now()) {
-  const all = load(db, project.id), R = project.rev + 1, pv = permKey(perms, lead);
+  const all = load(db, project.id), R = project.rev + 1;
+  const kinds = A.KINDS.filter(k => A.BASE_KINDS.includes(k) || (Array.isArray(body.kinds) && body.kinds.includes(k))), pv = permKey(perms, lead) + kindsKey(kinds);
   const known = body.epoch === project.epoch && Number.isInteger(body.since) && body.since >= 0 && body.since <= project.rev;
   const base = known ? body.since : 0, full = !known || body.pv !== pv;
   const skew = Number.isFinite(body.now) ? now - body.now : 0, results = [], back = new Set(), dirty = new Set();
@@ -44,17 +48,33 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   const touch = (o, groups, at) => { for (const g of groups) o.g[g] = { r: R, a: at, s: session, u: user.id }; o.rev = R; dirty.add(o); };
   const foreign = o => Object.values(o.g).some(g => g.r > base && g.s !== session);
   const conflict = (o, g, winner, loser, kept, lost) => db.run('INSERT INTO conflicts(project,at,label,field,winner,loser,kept,lost) VALUES(?,?,?,?,?,?,?,?)', project.id, now, db.enc(label(o)), FIELD[g] ?? g, winner, loser, db.enc(JSON.stringify(kept)), db.enc(JSON.stringify(lost)));
-  const revive = (o, at) => { o.del = 0; live++; touch(o, [], at); };
+  // Was ohne dieses Objekt nicht bestehen kann: Bauteile und Verdrahtung im Verteiler, Verdrahtung an einem Bauteil
+  const ends = o => (o.k === 'wire' ? [o.d.a.p, o.d.b.p].filter(p => p !== '@') : []);
+  const partOf = (c, o) => (o.k === 'device' ? (c.k === 'part' || c.k === 'wire') && c.d.panel === o.id : o.k === 'part' && ends(c).includes(o.id));
+  // Holt auch zurück, was beim Löschen mit verschwunden ist
+  function revive(o, at) {
+    const gone = o.rev; o.del = 0; live++; touch(o, [], at); if (o.k !== 'device' && o.k !== 'part') return;
+    const inner = [...all.values()].filter(c => c.del && c.rev === gone && partOf(c, o));
+    for (const kind of ['part', 'wire']) for (const c of inner) if (c.k === kind && c.del && [c.d.panel, ...ends(c)].every(id => all.get(id) && !all.get(id).del)) { c.del = 0; live++; touch(c, [], at); }
+  }
 
-  // Sorgt dafür, dass Etage und Raum eines Objekts da sind. false = nicht möglich
-  function container(o, at) {
+  // Sorgt dafür, dass Etage, Raum, Verteiler und angeschlossene Bauteile eines Objekts da sind. false = nicht möglich
+  function missing(o, list) {
     const need = []; if (o.k !== 'floor' && o.k !== 'meta') need.push([o.f, 'floor']); if (o.d.room) need.push([o.d.room, 'room']);
-    for (const [id, k] of need) { const c = all.get(id); if (!c || c.k !== k || (k === 'room' && c.f !== o.f)) return false; if (c.del && !(c.rev > base && A.canEdit(perms, k, c.d))) return false; }
-    for (const [id, k] of need) { const c = all.get(id); if (c.del) { revive(c, at); say(id, k, 'restored', `${label(c)} war gelöscht und ist wieder da, weil du darin gearbeitet hast.`); } }
+    if (o.d.panel) need.push([o.d.panel, 'device']); for (const p of ends(o)) need.push([p, 'part']);
+    for (const [id, k] of need) {
+      const c = all.get(id); if (!c || c.k !== k || (k !== 'floor' && c.f !== o.f)) return false;
+      if (c.del) { if (!(c.rev > base && A.canEdit(perms, k, c.d)) || !missing(c, list)) return false; list.add(c); }
+    }
+    return true;
+  }
+  function container(o, at) {
+    const list = new Set(); if (!missing(o, list)) return false;
+    for (const c of list) if (c.del) { revive(c, at); say(c.id, c.k, 'restored', `${label(c)} war gelöscht und ist wieder da, weil du darin gearbeitet hast.`); }
     return true;
   }
 
-  const ops = (Array.isArray(body.ops) ? body.ops : []).filter(op => op && typeof op.id === 'string' && A.ID.test(op.id) && A.KINDS.includes(op.k));
+  const ops = (Array.isArray(body.ops) ? body.ops : []).filter(op => op && typeof op.id === 'string' && A.ID.test(op.id) && kinds.includes(op.k));
   const order = op => A.KINDS.indexOf(op.k), covered = new Set(), shaped = [];
   // ---- Anlegen und Ändern ----
   for (const op of ops.filter(o => !o.del).sort((a, b) => order(a) - order(b))) {
@@ -90,7 +110,7 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
     const next = { id: op.id, k: op.k, f: o ? o.f : op.k === 'floor' || op.k === 'meta' ? null : typeof op.f === 'string' ? op.f : null, d };
     if (!d) { say(op.id, op.k, 'invalid', 'Eine Änderung enthielt ungültige Werte und wurde verworfen.'); continue; }
     if (o?.del && !op.neu && o.rev <= base) { say(op.id, op.k, 'gone', 'Ein bearbeitetes Objekt gibt es nicht mehr.'); continue; }
-    if (!container(next, at)) { say(op.id, op.k, 'gone', `${label(next)}: Der Raum oder die Etage wurde inzwischen gelöscht.`); continue; }
+    if (!container(next, at)) { say(op.id, op.k, 'gone', `${label(next)}: ${op.k === 'part' || op.k === 'wire' ? 'Der Verteiler oder ein angeschlossenes Bauteil' : 'Der Raum oder die Etage'} wurde inzwischen gelöscht.`); continue; }
     if (d.edge != null) { const n = roomOf(all, d).pts.length; if (d.edge >= n) d.edge %= n; }
     if (!o) { o = { ...next, seq: ++seq, g: {}, m: [], rev: R, del: 0 }; all.set(o.id, o); live++; touch(o, Object.keys(G), at); }
     else {
@@ -119,17 +139,21 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
       }
     }
   }
-  // ---- Löschen: ein Raum oder eine Etage geht nur, wenn auch der ganze Inhalt gelöscht werden darf ----
+  // ---- Löschen: Raum, Etage und Verteiler gehen nur, wenn auch der ganze Inhalt gelöscht werden darf. Den Inhalt eines Verteilers löscht der Server mit. ----
   const dels = new Map(); for (const op of ops) { const o = op.del && all.get(op.id); if (o && !o.del && o.k !== 'meta' && o.k === op.k) dels.set(o.id, op); }
+  const extra = new Set(), kids = new Map(), inside = id => kids.get(id) ?? [];
+  for (const c of all.values()) if (!c.del && (c.k === 'part' || c.k === 'wire')) for (const id of new Set([c.d.panel, ...ends(c)])) kids.set(id, [...inside(id), c]);
+  for (const id of dels.keys()) for (const c of inside(id)) if (!dels.has(c.id)) { dels.set(c.id, {}); extra.add(c.id); }
   const deny = new Map(), why = o => !dels.has(o.id) ? 'es liegt noch etwas darin' : !A.canEdit(perms, o.k, o.d) ? 'dir fehlt die Berechtigung' : foreign(o) ? 'jemand anders hat inzwischen daran gearbeitet' : null;
   for (const id of dels.keys()) { const w = why(all.get(id)); if (w) deny.set(id, w); }
-  for (const kind of ['room', 'floor']) for (const id of dels.keys()) { const o = all.get(id); if (o.k !== kind) continue;
-    const inner = [...all.values()].filter(c => !c.del && (kind === 'room' ? c.d.room === id && (c.k === 'device' || c.k === 'opening') : c.f === id));
+  for (const kind of ['part', 'device', 'room', 'floor']) for (const id of dels.keys()) { const o = all.get(id); if (o.k !== kind) continue;
+    let inner = kind === 'part' || kind === 'device' ? inside(id) : [...all.values()].filter(c => !c.del && (kind === 'room' ? c.d.room === id && (c.k === 'device' || c.k === 'opening') : c.f === id));
+    if (kind === 'room') inner = inner.flatMap(c => [c, ...inside(c.id)]);
     let w = deny.get(id); if (!w) for (const c of inner) { const cw = deny.get(c.id) ?? why(c); if (cw) { w = cw === 'dir fehlt die Berechtigung' ? 'darin liegen Bauteile, die du nicht bearbeiten darfst' : 'darin wurde inzwischen gearbeitet'; break; } }
     if (w) { deny.set(id, w); for (const c of inner) if (dels.has(c.id) && !deny.has(c.id)) deny.set(c.id, ''); }
   }
   for (const [id] of dels) { const o = all.get(id);
-    if (deny.has(id)) { back.add(id); if (deny.get(id)) say(id, o.k, deny.get(id) === 'dir fehlt die Berechtigung' ? 'denied' : 'kept', `${A.canSee(perms, o.k, o.d) ? label(o) : 'Ein Bauteil'} wurde nicht gelöscht: ${deny.get(id)}.`); continue; }
+    if (deny.has(id)) { back.add(id); if (deny.get(id) && !extra.has(id)) say(id, o.k, deny.get(id) === 'dir fehlt die Berechtigung' ? 'denied' : 'kept', `${A.canSee(perms, o.k, o.d) ? label(o) : 'Ein Bauteil'} wurde nicht gelöscht: ${deny.get(id)}.`); continue; }
     o.del = 1; live--; touch(o, [], now); }
   // ---- Leitungsenden: gelöschte Bauteile hinterlassen einen festen Punkt, verschobene ziehen die Leitung mit ----
   for (const o of all.values()) if (o.k === 'line' && !o.del) {
@@ -144,9 +168,10 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   }
   const changes = [];
   for (const o of all.values()) {
+    if (!kinds.includes(o.k)) continue;
     if (!full && o.rev <= base && !back.has(o.id)) continue;
     if (!o.del && A.canSee(perms, o.k, o.d)) changes.push({ id: o.id, k: o.k, f: o.f, d: viewData(all, perms, o) }); else if (!full) changes.push({ id: o.id, x: 1 });
   }
   if (!full) for (const id of back) if (!all.has(id)) changes.push({ id, x: 1 });
-  return { epoch: project.epoch, rev: project.rev, pv, perms, lead: !!lead, name: project.name, full, changes, results, changed: dirty.size > 0 };
+  return { epoch: project.epoch, rev: project.rev, pv, kinds, perms, lead: !!lead, name: project.name, full, changes, results, changed: dirty.size > 0 };
 }

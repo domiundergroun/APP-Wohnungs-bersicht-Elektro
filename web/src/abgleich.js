@@ -8,18 +8,22 @@ export const AREAS = { raeume: 'Räume und Wände', oeffnungen: 'Türen und Fens
 export const LEVELS = ['ausgeblendet', 'ansehen', 'bearbeiten']; // 0, 1, 2
 export const fullPerms = (lv = 2) => Object.fromEntries(Object.keys(AREAS).map(a => [a, lv]));
 
-const COLL = { room: 'rooms', opening: 'openings', device: 'devices', line: 'lines' };
-export const KINDS = ['meta', 'floor', 'room', 'opening', 'device', 'line'];
+const COLL = { room: 'rooms', opening: 'openings', device: 'devices', line: 'lines', part: 'parts', wire: 'wires' };
+export const KINDS = ['meta', 'floor', 'room', 'opening', 'device', 'line', 'part', 'wire'];
+// Diese Arten kennt jede App. Neuere nennt die App beim Abgleich, sonst schickt der Server sie nicht: Eine ältere App hielte sie für gelöscht.
+export const BASE_KINDS = KINDS.slice(0, 6);
 const GROUPS = {
   meta: { name: ['name'], std: ['std'], created: ['created'] },
   floor: { name: ['name'] },
   room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
   opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'] },
-  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'] },
-  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'] }
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'] },
+  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'] },
+  part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
+  wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] }
 };
 export const groupsOf = k => GROUPS[k];
-const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' } };
+const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' } };
 
 // ---- Rechte ------------------------------------------------------------------
 // Bereich eines Objekts; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
@@ -27,6 +31,7 @@ export function areaOf(k, d, group) {
   if (k === 'opening') return 'oeffnungen';
   if (k === 'device') return Object.hasOwn(DEV, d?.type) ? DEV[d.type].cat : null;
   if (k === 'line') return Object.hasOwn(LINES, d?.type) ? LINES[d.type].cat : null;
+  if (k === 'part' || k === 'wire') return 'strom';
   return k === 'meta' && group === 'std' ? 'strom' : 'raeume';
 }
 export const level = (perms, area) => (area ? perms[area] ?? 0 : Math.min(...Object.keys(AREAS).map(a => perms[a] ?? 0)));
@@ -43,13 +48,13 @@ const fieldsOf = k => Object.values(GROUPS[k]).flat();
 export function toFlat(p) {
   const out = new Map(), put = (id, k, f, o) => out.set(id, { id, k, f, d: structuredClone(pick(o, fieldsOf(k))) });
   put('meta', 'meta', null, p);
-  for (const f of p.floors) { put(f.id, 'floor', null, f); for (const k in COLL) for (const o of f[COLL[k]]) put(o.id, k, f.id, o); }
+  for (const f of p.floors) { put(f.id, 'floor', null, f); for (const k in COLL) for (const o of f[COLL[k]] ?? []) put(o.id, k, f.id, o); }
   return out;
 }
 export function fromFlat(flat, base) { // base: liefert Kopfdaten wie format, v und id
   const p = { ...base, floors: [] }, fl = new Map();
   const m = flat.get('meta')?.d ?? {}; for (const k of fieldsOf('meta')) if (!empty(m[k])) p[k] = structuredClone(m[k]);
-  for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [] }; fl.set(o.id, f); p.floors.push(f); }
+  for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [] }; fl.set(o.id, f); p.floors.push(f); }
   const rooms = new Set(); for (const o of flat.values()) if (o.k === 'room' && fl.has(o.f)) rooms.add(o.id);
   for (const o of flat.values()) if (COLL[o.k] && fl.has(o.f)) {
     if (o.k === 'opening' && !rooms.has(o.d.room)) continue;
@@ -76,7 +81,7 @@ export function setGroups(d, k, g, set) { const n = { ...d }; for (const x of g)
 // state gehört zur Offline-Kopie und wird zusammen mit dem Projekt gespeichert (reines JSON).
 export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), shadow: [], seen: {} });
 // Bauarten, die diese App-Version noch nicht kennt, bleiben unsichtbar und werden nicht angetastet
-const known = o => o.k === 'device' ? Object.hasOwn(DEV, o.d.type) : o.k === 'line' ? Object.hasOwn(LINES, o.d.type) : o.k === 'opening' ? Object.hasOwn(OPEN, o.d.type) : true;
+const known = o => !KINDS.includes(o.k) ? false : o.k === 'device' ? Object.hasOwn(DEV, o.d.type) : o.k === 'line' ? Object.hasOwn(LINES, o.d.type) : o.k === 'opening' ? Object.hasOwn(OPEN, o.d.type) : true;
 const shadowMap = (s, all) => new Map(s.shadow.filter(o => all || known(o)).map(o => [o.id, o]));
 
 // Nach jeder Bearbeitung (beim Speichern) aufrufen: merkt sich, wann welches Objekt zuletzt geändert wurde.
@@ -92,7 +97,7 @@ export function prepare(state, project, now = Date.now()) {
   stamp(state, project, now);
   const sent = toFlat(project), ops = diff(shadowMap(state), sent);
   for (const o of ops) o.at = state.seen[o.id].at;
-  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, now, ops } };
+  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, kinds: KINDS, now, ops } };
 }
 // Übernimmt die Antwort. project ist der Stand JETZT (darf sich seit prepare geändert haben), Rückgabe ist der neue Stand.
 export function finish(state, sent, project, res) {
@@ -100,6 +105,11 @@ export function finish(state, sent, project, res) {
   for (const c of res.changes) { if (c.x) shadow.delete(c.id); else shadow.set(c.id, { id: c.id, k: c.k, f: c.f, d: c.d }); }
   const cur = toFlat(project), next = new Map(), late = diff(sent, cur);
   for (const id of [...cur.keys(), ...shadow.keys()]) if (shadow.has(id) && known(shadow.get(id))) next.set(id, structuredClone(shadow.get(id)));
+  // Ein älterer Server kennt den Verteiler noch nicht: Inhalt behalten, er geht nach dessen Update hinüber
+  if (!res.kinds?.includes('part')) for (const o of cur.values()) {
+    if (!BASE_KINDS.includes(o.k)) next.set(o.id, structuredClone(o));
+    else if (o.k === 'device' && next.has(o.id)) { const t = next.get(o.id); t.d = setGroups(t.d, 'device', ['panel'], o.d); }
+  }
   for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
     if (o.del) { next.delete(o.id); continue; }
     const t = next.get(o.id);
@@ -118,21 +128,28 @@ const str = (v, n = 500) => typeof v === 'string' && v.length <= n;
 const pt = q => q && num(q.x) && num(q.y);
 const int = v => Number.isInteger(v) && v >= 0 && v < 1000;
 const pos = v => num(v) && v > 0;
+const min0 = v => num(v) && v >= 0;
+const whole = (a, b) => v => Number.isInteger(v) && v >= a && v <= b;
+const txt = n => v => str(v, n);
+const end = q => q && typeof q === 'object' && typeof q.p === 'string' && (q.p === '@' || ID.test(q.p)) && (q.k == null || str(q.k, 8));
 const CHECK = {
   meta: { name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
   floor: { name: v => str(v, 200) },
   room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: v => /^#[0-9a-f]{6}$/i.test(v) },
   opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num },
-  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str },
-  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str }
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60) },
+  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str },
+  part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
+  wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) }
 };
-const NEED = { meta: ['name'], floor: [], room: ['pts', 'height'], opening: ['type', 'room', 'edge', 'off', 'w', 'h', 'sill'], device: ['type'], line: ['type', 'pts'] };
+const NEED = { meta: ['name'], floor: [], room: ['pts', 'height'], opening: ['type', 'room', 'edge', 'off', 'w', 'h', 'sill'], device: ['type'], line: ['type', 'pts'], part: ['panel', 'row', 'x', 'type', 'w'], wire: ['panel', 'a', 'b', 'ader'] };
 export function clean(k, d) { // nur bekannte Felder mit gültigen Werten; null = unbrauchbar
   const o = {};
   for (const f of fieldsOf(k)) if (!empty(d[f])) { if (!CHECK[k][f](d[f])) return null; o[f] = d[f]; }
   if (NEED[k].some(f => empty(o[f]))) return null;
   if (k === 'device' && !(o.edge != null ? o.room && num(o.off) : num(o.x) && num(o.y))) return null;
   if (o.pts) o.pts = o.pts.map(q => ({ x: q.x, y: q.y, ...(q.dev ? { dev: q.dev } : {}) }));
+  for (const e of ['a', 'b']) if (o[e]) o[e] = { p: o[e].p, k: o[e].k ?? '' };
   if (o.std) o.std = Object.fromEntries(['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].map(s => [s, o.std[s]]));
   return o;
 }

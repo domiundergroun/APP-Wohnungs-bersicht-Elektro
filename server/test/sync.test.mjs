@@ -10,7 +10,7 @@ const start = () => ({ format: 'raumstrom', v: 1, id: 'p1', name: 'Haus', create
   rooms: [room('bad'), room('flur', 420)],
   openings: [{ id: 'o1', type: 'tuer', room: 'bad', edge: 1, off: 150, w: 88.5, h: 201, sill: 0, hinge: 0, side: 0 }],
   devices: [{ id: 's1', type: 'steckdose', room: 'bad', edge: 0, off: 100, z: 30, hz: 'dose', circuit: '', note: '' }, { id: 'l1', type: 'lampe', room: 'bad', x: 200, y: 150, rot: 0, z: 0, circuit: '', note: '' }, { id: 'w1', type: 'kalt', room: 'bad', edge: 2, off: 100, z: 55, circuit: '', note: '' }],
-  lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
+  parts: [], wires: [], lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
 
 function world() {
   const db = openDb(':memory:'); db.migrate(); db.unlock(Buffer.alloc(32, 7));
@@ -121,14 +121,66 @@ test('Ungültige Werte und Unsinn werden verworfen', () => {
   const { res } = a.send(b => ({ ...b, ops: [null, 5, { id: '../x', k: 'room' }, { id: 'z1', k: 'device', f: 'eg', neu: 1, g: ['type', 'pos'], set: { type: 'steckdose', room: 'bad', edge: 0, off: 'NaN' } }, { id: 'bad', k: 'room', g: ['pts', '__proto__'], set: { pts: [] } }, { id: 'z2', k: 'device', f: 'nix', neu: 1, g: ['type', 'pos'], set: { type: 'steckdose', room: 'nix', edge: 0, off: 1 } }, { id: 's1', k: 'room', g: ['name'], set: { name: 'x' } }] }));
   assert.deepEqual(res.results.map(r => r.r).sort(), ['gone', 'invalid', 'invalid', 'invalid']); assert.equal(res.changed, false);
 });
+// ---- Verteiler ----
+const part = (id, x, o = {}) => ({ id, panel: 'v1', row: 0, x, type: 'ls', w: 1, name: '', text: '', cable: '', note: '', ...o });
+const wire = (id, a, b) => ({ id, panel: 'v1', a: { p: a, k: a === '@' ? 'L1' : '1' }, b: { p: b, k: '1' }, ader: 'L1', mm: 10 });
+const panel = f => { f.devices.push({ id: 'v1', type: 'verteiler', room: 'bad', edge: 0, off: 200, z: 120, circuit: '', note: '', rows: 3, te: 12 }); f.parts.push(part('p1', 0, { poles: '1', char: 'B', amp: 16, brand: 'Hager', name: 'F1' }), part('p2', 1.5, { type: 'kommt-spaeter' })); f.wires.push(wire('d1', '@', 'p1'), wire('d2', 'p1', 'p2')); };
+const dropPanel = f => { rm(f, 'devices', 'v1'); f.parts = []; f.wires = []; };
+const ids = (c, k) => c.p.floors[0][k].map(o => o.id).sort().join();
+const withPanel = (...perms) => { const w = world(), cs = ['anna', 'ben'].map((n, i) => w.mk(n, perms[i])); cs[0].sync(); cs[0].edit(panel); cs[0].sync(); cs[1]?.sync(); return [w, ...cs]; };
+test('Verteiler: Inhalt kommt unverändert an, auch unbekannte Bauteile und Lage 0', () => {
+  const [w, a, b] = withPanel(); assert.equal(a.last.results.length, 0); const want = { parts: [], wires: [], devices: [] }; panel(want);
+  assert.deepEqual(b.p.floors[0].parts, want.parts); assert.deepEqual(b.p.floors[0].wires, want.wires); assert.deepEqual(b.dev('v1'), want.devices[0]); assert.equal(A.stamp(b.state, b.p), 0);
+  assert.equal(toProject(w.db, w.db.get('SELECT * FROM projects')).floors[0].parts.length, 2);
+});
+test('Verteiler: gleichzeitig Werte und Lage eines Bauteils ändern', () => {
+  const [, a, b] = withPanel(); a.edit(f => (f.parts[0].amp = 10)); b.edit(f => (f.parts[0].x = 4)); a.sync(); b.sync(); a.sync();
+  assert.equal(a.p.floors[0].parts[0].amp, 10); assert.equal(a.p.floors[0].parts[0].x, 4);
+});
+test('Verteiler löschen nimmt den Inhalt mit, ein Bauteil seine Verdrahtung', () => {
+  const [, a, b] = withPanel(); a.edit(f => rm(f, 'parts', 'p2')); a.sync(); b.sync(); assert.equal(ids(b, 'parts'), 'p1'); assert.equal(ids(b, 'wires'), 'd1'); assert.equal(ids(a, 'wires'), 'd1');
+  a.edit(f => rm(f, 'devices', 'v1')); a.sync(); b.sync(); for (const c of [a, b]) { assert.equal(ids(c, 'parts') + ids(c, 'wires'), ''); assert.equal(c.last.results.length, 0); }
+});
+test('Verteiler: Bearbeiten gewinnt gegen Löschen, der ganze Inhalt kommt zurück', () => {
+  let [, a, b] = withPanel(); a.edit(dropPanel); b.edit(f => (f.parts[0].note = 'wichtig')); a.sync(); b.sync(); a.sync();
+  for (const c of [a, b]) { assert.equal(ids(c, 'parts'), 'p1,p2'); assert.equal(ids(c, 'wires'), 'd1,d2'); assert.ok(c.dev('v1')); }
+  [, a, b] = withPanel(); a.edit(dropPanel); b.edit(f => (f.parts[0].note = 'wichtig')); b.sync(); a.sync();
+  assert.equal(a.last.results[0].r, 'kept'); assert.equal(ids(a, 'parts'), 'p1,p2'); assert.equal(ids(a, 'wires'), 'd1,d2'); assert.equal(a.p.floors[0].parts[0].note, 'wichtig');
+});
+test('Verteiler: Raum löschen und Rechte', () => {
+  let [, a, b] = withPanel(); a.edit(f => { dropRoom(f, 'bad'); }); a.sync(); b.sync(); assert.equal(a.last.results.length, 0); assert.equal(ids(b, 'parts') + ids(b, 'wires'), ''); assert.equal(b.room('bad'), undefined);
+  [, a, b] = withPanel(undefined, { ...ALL, strom: 1 }); assert.equal(ids(b, 'parts'), 'p1,p2'); b.edit(f => { f.parts[0].amp = 99; f.parts.push(part('p3', 5)); rm(f, 'wires', 'd1'); }); b.sync(); assert.equal(b.last.results.filter(r => r.r === 'denied').length, 3); assert.equal(ids(b, 'parts'), 'p1,p2'); assert.equal(ids(b, 'wires'), 'd1,d2');
+  [, a, b] = withPanel(undefined, { ...ALL, strom: 0 }); assert.equal(ids(b, 'parts') + ids(b, 'wires'), ''); assert.ok(!JSON.stringify(b.last).includes('Hager'));
+});
+test('Ältere App ohne Verteiler löscht nichts und bekommt nach dem Update alles', () => {
+  const [, a] = withPanel(), w2 = withPanel()[0]; void a; const c = w2.mk('carl'), old = b => { const { kinds, ...x } = b; void kinds; return x; };
+  let s = c.send(old); assert.ok(s.res.changes.every(x => x.k !== 'part' && x.k !== 'wire')); assert.ok(!s.res.pv.includes('+')); const n = w2.db.get('SELECT count(*) n FROM obj WHERE del=0').n;
+  c.send(b => ({ ...old(b), epoch: s.res.epoch, since: s.res.rev, pv: s.res.pv, ops: [{ id: 'p1', k: 'part', f: 'eg', del: 1 }] })); assert.equal(w2.db.get('SELECT count(*) n FROM obj WHERE del=0').n, n);
+  const { sent, res } = c.send(b => ({ ...b, epoch: s.res.epoch, since: s.res.rev, pv: s.res.pv })); assert.equal(res.full, true); c.p = A.finish(c.state, sent, c.p, res); assert.equal(ids(c, 'parts'), 'p1,p2');
+});
+test('Älterer Server ohne Verteiler: die App behält ihren Inhalt', () => {
+  const w = world(), a = w.mk('anna'); a.sync(); a.edit(panel); const { sent, res } = a.send(({ kinds, ...b }) => ({ ...b, ops: b.ops.map(o => { const { rows, te, ...set } = o.set; return { ...o, set }; }) })); delete res.kinds;
+  a.p = A.finish(a.state, sent, a.p, res); assert.equal(ids(a, 'parts'), 'p1,p2'); assert.equal(a.dev('v1').rows, 3); a.sync(); const b = w.mk('ben'); b.sync(); assert.equal(ids(b, 'wires'), 'd1,d2'); assert.equal(b.dev('v1').te, 12);
+});
+test('Verteiler: ungültige Bauteile und Verdrahtung werden verworfen', () => {
+  const [, a] = withPanel(), op = (k, o) => ({ id: o.id, k, f: 'eg', neu: 1, g: Object.keys(A.groupsOf(k)), set: o });
+  const { res } = a.send(b => ({ ...b, ops: [op('part', part('x1', 0.3)), op('part', part('x2', 1, { row: 20 })), op('part', part('x3', 1, { panel: 'nix' })), op('part', part('x6', 1, { panel: 'bad' })), op('wire', wire('x4', 'p1', 'nix')), op('wire', { ...wire('x5', 'p1', 'p2'), b: null })] }));
+  assert.deepEqual(res.results.map(r => r.r).sort(), ['gone', 'gone', 'gone', 'invalid', 'invalid', 'invalid']); assert.equal(res.changed, false);
+});
 test('Zufälliges paralleles Arbeiten endet bei allen im selben gültigen Stand', () => {
   let s = 7; const rnd = n => ((s = (s * 48271) % 2147483647) % n);
-  for (let round = 0; round < 30; round++) {
+  for (let round = 0; round < 60; round++) {
     const w = world(), cs = ['a', 'b', 'c'].map(n => w.mk(n)); cs.forEach(c => c.sync()); let n = 0;
     for (let i = 0; i < 60; i++) { const c = cs[rnd(3)];
       if (rnd(4) === 0) { rnd(5) ? c.sync() : c.send(); continue; }
       c.edit(f => { const R = f.rooms, r = R[rnd(R.length || 1)], d = f.devices[rnd(f.devices.length || 1)];
-        switch (rnd(7)) {
+        const v = f.devices.find(q => q.type === 'verteiler'), P = v ? f.parts.filter(q => q.panel === v.id) : [], t = P[rnd(P.length || 1)], id = 'e' + round + '_' + n++;
+        switch (rnd(12)) {
+          case 7: if (r) f.devices.push({ id, type: 'verteiler', room: r.id, edge: 0, off: 50, z: 120, circuit: '', note: '', rows: 2, te: 12 }); break;
+          case 8: if (v) f.parts.push(part(id, rnd(20) / 2, { panel: v.id })); break;
+          case 9: if (P.length > 1) f.wires.push({ ...wire(id, P[0].id, P[1].id), panel: v.id }); break;
+          case 10: if (t) t.amp = rnd(60) + 1; break;
+          case 11: if (t) { rm(f, 'parts', t.id); if (rnd(2)) f.wires = f.wires.filter(q => q.a.p !== t.id && q.b.p !== t.id); } break;
           case 0: if (r) f.devices.push({ id: 'n' + round + '_' + n++, type: 'spot', room: r.id, x: r.pts[0].x + 20, y: r.pts[0].y + 20, rot: 0, z: 0, circuit: '', note: '' }); break;
           case 1: if (d) rm(f, 'devices', d.id); break;
           case 2: if (d) d.note = 'n' + i; break;
@@ -141,6 +193,7 @@ test('Zufälliges paralleles Arbeiten endet bei allen im selben gültigen Stand'
     const norm = c => JSON.stringify([...A.toFlat(c.p).values()].sort((x, y) => (x.id < y.id ? -1 : 1)));
     assert.equal(norm(cs[0]), norm(cs[1])); assert.equal(norm(cs[1]), norm(cs[2]));
     const f = cs[0].p.floors[0]; for (const o of [...f.devices, ...f.openings]) assert.ok(f.rooms.some(r => r.id === o.room));
+    for (const o of [...f.parts, ...f.wires]) assert.ok(f.devices.some(d => d.id === o.panel)); for (const o of f.wires) for (const e of [o.a.p, o.b.p]) assert.ok(e === '@' || f.parts.some(q => q.id === e));
     const server = toProject(w.db, w.db.get('SELECT * FROM projects')); assert.equal(norm({ p: server }), norm(cs[0]));
   }
 });

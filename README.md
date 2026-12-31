@@ -18,7 +18,7 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
 ## Datenschutz und Sicherheit
-Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.
+Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Das gilt auch für das Foto vom Verteiler: Raumader löscht es nach dem Auswerten, ins Projekt kommen nur die erkannten Bauteile. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.
 
 Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der [Datenschutzerklärung von Google](https://policies.google.com/privacy) unterliegen.
 
@@ -34,6 +34,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 ## Aufbau
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
   - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Reiter der unteren Leiste. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
+  - `verteiler.js`: Bauteile, Hersteller, Verdrahtung und Prüfung des Verteilers, ohne Oberfläche. `verteilerui.js` und `verteilerbild.js`: Oberfläche und Zeichnung dazu. `verteilerfoto.js`: macht aus gelesenen Aufdrucken eine Anordnung
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
@@ -49,6 +50,13 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 3. `WallScanner` holt Bild, Lage und falls vorhanden Tiefe von ARCore.
 
 `RealFramesTest` misst an echten Aufnahmen und läuft nur mit gesetztem `RS_FRAMES`. Ob Modell und Verschlüsselung auf einem Gerät laufen, prüft `ModelCheck` (androidTest, für den x86-Emulator mit `-Pemulator` bauen), mit `-e server` und `-e passwort` auch die Verbindung zu einem frischen Server, mit `-e update` die Prüfung eines Updates.
+
+## Verteiler
+Zu jedem Bauteil „Verteiler“ gehören Bauteile auf Hutschienen (`parts`: Reihe, Platz und Breite in TE, Pole, Charakteristik, Strom, Hersteller, Artikelnummer) und Adern (`wires`, von Klemme zu Klemme). Die Phasenschiene ist ein eigenes Bauteil. Stromkreise hängen über ihren Namen am Feld „Stromkreis“ der Bauteile im Plan.
+
+Artikelnummern schlägt die App nur für Hager, Siemens und ABB vor, und nur dort, wo das Nummernschema aus Unterlagen der Hersteller bekannt ist. Die Prüfung findet typische Fehler wie fehlende FI-Schalter oder Kurzschlüsse in der Zeichnung. Eine Prüfung durch eine Elektrofachkraft ersetzt sie nicht.
+
+Schnellaufnahme: `Photo` lädt das Foto aufrecht, `PanelReader` liest die Aufdrucke (PP-OCRv5 mobile, Apache 2.0, aus `PaddlePaddle/PP-OCRv5_mobile_det_onnx` und `PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx`, umgebaut mit `tools/ocr_umbauen.py`), `verteilerfoto.js` leitet daraus Reihen, Reihenfolge und Werte ab. Unsicheres wird zum Nachsehen markiert, übernommen wird erst nach Bestätigung. `PanelReaderTest` wertet mit gesetztem `RS_VERTEILER` eigene Fotos aus. Solche Fotos gehören nicht ins Repository.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

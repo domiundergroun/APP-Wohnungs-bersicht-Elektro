@@ -1,6 +1,7 @@
 import { area, clockwise, edge, onEdge, project, dist, bbox, centroid, clamp, inside, segDist, r1 } from './geom.js';
 import { DEV, OPEN, LINES, floorFor } from './catalog.js';
 import { clean } from './abgleich.js';
+import { sane, isPanel, removePanel, copyPanel } from './verteiler.js';
 
 export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
 // Weltweit eindeutige Kennungen, damit später mehrere Geräte dasselbe Projekt abgleichen können
@@ -17,7 +18,7 @@ export const hzOf = type => { const t = DEV[type]; return t?.mount === 'wall' &&
 // Bei Mehrfachdosen zählt das Maß bis zur Mitte der ersten Dose
 export const halfGang = type => (hzOf(type) ? (DEV[type].w - 8) / 2 : 0);
 
-export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [] });
+export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [] });
 export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), std: { ...STD }, floors: [newFloor('Erdgeschoss')] });
 
 export const byId = (a, id) => a.find(o => o.id === id);
@@ -202,7 +203,7 @@ export function removeRoom(f, r) {
   f.rooms = f.rooms.filter(x => x !== r);
   f.openings = f.openings.filter(o => o.room !== r.id);
   const gone = f.devices.filter(d => d.room === r.id);
-  gone.forEach(d => freeze(f, d, r));
+  gone.forEach(d => { freeze(f, d, r); if (isPanel(d)) removePanel(f, d.id); });
   f.devices = f.devices.filter(d => d.room !== r.id);
 }
 function freeze(f, d, r) { // Leitungsenden behalten ihre Lage
@@ -211,7 +212,7 @@ function freeze(f, d, r) { // Leitungsenden behalten ihre Lage
 }
 export function removeObj(f, kind, o) {
   if (kind === 'rooms') return removeRoom(f, o);
-  if (kind === 'devices') { const r = byId(f.rooms, o.room); freeze(f, o, r ?? { pts: [] }); }
+  if (kind === 'devices') { const r = byId(f.rooms, o.room); freeze(f, o, r ?? { pts: [] }); if (isPanel(o)) removePanel(f, o.id); }
   f[kind] = f[kind].filter(x => x !== o);
 }
 export function duplicateRoom(f, r) {
@@ -222,7 +223,7 @@ export function duplicateRoom(f, r) {
   for (const k of ['openings', 'devices']) for (const o of f[k].filter(o => o.room === r.id)) {
     const q = { ...o, id: uid(), room: c.id };
     if (q.edge == null) { q.x += dx; q.y += dy; }
-    f[k].push(q);
+    f[k].push(q); if (k === 'devices' && isPanel(o)) copyPanel(f, o.id, f, q.id);
   }
   return c;
 }
@@ -322,6 +323,8 @@ export function takeHidden(p) {
     cut('openings', o => Object.hasOwn(OPEN, o.type) && wall(o) && num(o.w) && num(o.h) && num(o.sill));
     cut('devices', d => Object.hasOwn(DEV, d.type) && (d.edge != null ? wall(d) : num(d.x) && num(d.y)));
     cut('lines', l => Object.hasOwn(LINES, l.type) && l.pts.length > 1);
+    f.parts ??= []; f.wires ??= []; cut('parts', p => isPanel(byId(f.devices, p.panel)));
+    const end = (e, w) => e.p === '@' || byId(f.parts, e.p)?.panel === w.panel; cut('wires', w => isPanel(byId(f.devices, w.panel)) && end(w.a, w) && end(w.b, w));
     for (const r of f.rooms) { r.color ??= '#F6F3EC'; r.floor ??= 'parkett'; } for (const d of f.devices) d.z ??= DEV[d.type].z;
   }
   if (!p.floors.length) p.floors.push({ ...newFloor('Erdgeschoss'), id: 'eg-' + p.id.slice(0, 30) });
@@ -339,7 +342,7 @@ export function parseProject(text) {
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
   const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []);
   const ID = { test: v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) }, seen = new Set(), once = id => (seen.has(id) ? uid() : (seen.add(id), id)); // doppelte Kennungen bekommen eine neue
-  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
+  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
   if (size > 40000) throw new Error('Die Datei ist zu groß für die App.');
   if (!ID.test(p.id)) p.id = uid();
   p.name = str(p.name) || 'Import'; p.updated = Number.isFinite(p.updated) ? p.updated : Date.now();
@@ -354,13 +357,14 @@ export function parseProject(text) {
       const o = { id: once(d.id), type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
       if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
       for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
+      if (isPanel(d)) for (const [k, a, b] of [['rows', 1, 20], ['te', 4, 60]]) if (Number.isInteger(d[k])) o[k] = clamp(d[k], a, b);
       // Dateien aus Version 1.0 kennen die Höhenart noch nicht
       const hz = p.std ? d.hz : Object.keys(HZ).find(k => STD[k] === o.z); if (o.edge != null && hzOf(o.type) && typeof hz === 'string' && Object.hasOwn(HZ, hz)) o.hz = hz;
       return o;
     });
     g.lines = arr(f.lines).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
       .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
-    return g;
+    return Object.assign(g, sane({ ...f, devices: g.devices }, clean, once));
   });
   if (!p.floors.length) p.floors = [newFloor('Erdgeschoss')];
   const std = { ...STD }; for (const k in std) if (num(p.std?.[k])) std[k] = clamp(p.std[k], k === 'tuer' || k === 'ecke' ? 5 : 0, 250);

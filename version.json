@@ -1,0 +1,7 @@
+{
+  "version": "2.2.2",
+  "code": 8,
+  "size": 39961513,
+  "sha256": "b72507b80a86a1e49719bdc607f5af1539757947448a41014d36cbd08b4b76fb",
+  "notes": "- Neue Versionen kommen jetzt direkt in die App\n- Leiste unten mit vier Bereichen: Räume, Elektro, Wasser, Einrichtung\n- Leitungen, Netzwerk und Heizung liegen als Reiter darin"
+}

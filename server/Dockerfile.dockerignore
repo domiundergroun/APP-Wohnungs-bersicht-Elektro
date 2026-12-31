@@ -4,3 +4,6 @@
 !server/package.json
 !server/src
 !server/admin
+!server/vorbereiten.sh
+!server/updater.sh
+!server/Caddyfile

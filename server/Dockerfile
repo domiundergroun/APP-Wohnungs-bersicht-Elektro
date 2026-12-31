@@ -14,6 +14,8 @@ RUN echo '{"type":"module"}' > web/package.json
 COPY server/package.json server/
 COPY server/src server/src
 COPY server/admin server/admin
+# Startdateien, die der Dienst „vorbereiten“ auf den Server legt
+COPY server/vorbereiten.sh server/updater.sh server/Caddyfile server/
 ARG VERSION=0.0.0-lokal
 ENV VERSION=$VERSION NODE_ENV=production NODE_NO_WARNINGS=1 DATA_DIR=/data BACKUP_DIR=/backups CONTROL_DIR=/control PORT=8080
 LABEL org.opencontainers.image.title="Raumader-Server" org.opencontainers.image.version=$VERSION

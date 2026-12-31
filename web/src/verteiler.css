@@ -1,5 +1,6 @@
 /* Verteiler: eigene Ansicht über dem Plan */
 #vt{position:absolute;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;min-height:0}
+#vt~#toast{top:calc(116px + var(--st))}
 .vtabs{display:flex;background:#fff;border-bottom:1px solid var(--line);flex:none}.vtabs button{flex:1;min-height:46px;padding:0 4px;font-weight:600;font-size:15px;color:var(--mut);border-bottom:3px solid transparent;white-space:nowrap}.vtabs [aria-selected=true]{color:var(--or2);border-color:var(--or)}.vtabs em{font-style:normal;font-size:12.5px;background:var(--or2);color:#fff;border-radius:8px;padding:1px 6px;margin-left:4px}
 .vmain{flex:1;position:relative;min-height:0}.vscroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain}.vsv{padding:10px;width:max-content;min-width:100%}.vsvg{display:block;margin:0 auto}.vsvg [data-part],.vsvg [data-slot],.vsvg [data-pin],.vsvg [data-wire]{cursor:pointer}
 .vempty{padding:18px 14px;max-width:560px;margin:0 auto}.vempty .big button{background:#fff}.vempty>p{color:var(--mut);padding:18px 4px}

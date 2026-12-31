@@ -45,7 +45,8 @@ export function setupPanel(app, ui) {
   function draw(fresh) {
     if (!S) return; if (!app.project || !D()) return close();
     if (S.sel && !sel()) S.sel = null; if (S.wsel && !M.byId(F().wires ?? [], S.wsel)) S.wsel = null; if (S.from && !S.from.startsWith('@') && !M.byId(F().parts ?? [], S.from.split(':')[0])) S.from = null;
-    let e = el(); if (!e) { e = document.createElement('section'); e.id = 'vt'; root.append(e); e.onclick = click; e.onchange = ev => { const i = ev.target.closest('[data-f]'); if (i) apply(i); }; fresh = true; }
+    let e = el(); if (!e) { e = document.createElement('section'); e.id = 'vt'; root.insertBefore(e, $('#toast', root)); // Meldungen stehen damit unter den Reitern, siehe verteiler.css
+      e.onclick = click; e.onchange = ev => { const i = ev.target.closest('[data-f]'); if (i) apply(i); }; fresh = true; }
     const old = $('.vscroll', e), at = fresh || !old ? [0, 0] : [old.scrollLeft, old.scrollTop], d = D(), f = F(), ps = V.partsOf(f, d.id), sh = sheet(), tab = S.draft ? 'bau' : S.tab;
     e.className = (sh ? 'has ' : '') + (may() ? '' : 'lock');
     e.innerHTML = `<header class="bar"><button class="ib" data-v="back" aria-label="${S.draft ? 'Aufnahme verwerfen' : 'Zurück zum Plan'}">${ic('back')}</button><button class="ttl" data-v="size" ${may() ? '' : 'disabled'}><b>${S.draft ? 'Aufnahme prüfen' : esc(V.panelName(d))}</b><small>${V.rowsOf(d)} ${V.rowsOf(d) === 1 ? 'Reihe' : 'Reihen'} mit ${V.teOf(d)} TE${S.draft ? '' : ic('down')}</small></button>${S.draft ? '' : `<button class="ib" data-v="undo" aria-label="Rückgängig" ${app.undo.length ? '' : 'disabled'}>${ic('undo')}</button><button class="ib" data-v="redo" aria-label="Wiederholen" ${app.redo.length ? '' : 'disabled'}>${ic('redo')}</button>${may() ? `<button class="ib" data-v="cam" aria-label="Mit Kamera aufnehmen">${ic('camera')}</button>` : ''}`}</header>

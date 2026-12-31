@@ -39,12 +39,9 @@ command -v curl >/dev/null || ende "Das Programm curl fehlt. Bitte zuerst instal
 if ! command -v docker >/dev/null; then sag "Docker wird installiert"; curl -fsSL https://get.docker.com | sh; fi
 docker compose version >/dev/null 2>&1 || ende "Docker Compose fehlt. Bitte das Paket docker-compose-plugin installieren."
 
-mkdir -p "$DIR/backups"; cd "$DIR"; chown 1000:1000 backups; chmod 700 backups
+mkdir -p "$DIR"; cd "$DIR"
 touch .env; chmod 600 .env
-# Hauptschlüssel für die Datenbank. Er liegt bewusst nicht bei den Daten und wird nie überschrieben.
-[ -s schluessel ] || { rm -rf schluessel; (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > schluessel); }
-chown 1000:1000 schluessel; chmod 400 schluessel
-grep -q '^SCHLUESSEL=' .env || printf 'SCHLUESSEL=%s/schluessel\n' "$DIR" >> .env
+grep -q '^ORDNER=' .env || printf 'ORDNER=%s\nBACKUP_DIR=%s/backups\n' "$DIR" "$DIR" >> .env
 if ! grep -q '^ADRESSE=' .env; then
   vorschlag=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
   if [ -z "${ADRESSE:-}" ]; then
@@ -53,7 +50,7 @@ if ! grep -q '^ADRESSE=' .env; then
   fi
   ADRESSE=${ADRESSE:-$vorschlag}
   case "$ADRESSE" in ''|*[!A-Za-z0-9.-]*) ende "Diese Adresse ist ungültig.";; esac
-  printf 'ADRESSE=%s\nBACKUP_DIR=%s/backups\n' "$ADRESSE" "$DIR" >> .env
+  printf 'ADRESSE=%s\n' "$ADRESSE" >> .env
 fi
 ADRESSE=$(sed -n 's/^ADRESSE=//p' .env | tail -n1)
 
@@ -95,8 +92,8 @@ if ! grep -q '^HTTPS_PORT=' .env && command -v ss >/dev/null && [ -z "$(docker p
 fi
 HTTPS_PORT=$(sed -n 's/^HTTPS_PORT=//p' .env | tail -n1); ZIEL=$ADRESSE; [ "${HTTPS_PORT:-443}" = 443 ] || ZIEL=$ADRESSE:$HTTPS_PORT
 
-sag "Dateien werden geladen"
-for f in docker-compose.yml Caddyfile updater.sh; do curl -fsSL "$QUELLE/$f" -o "$f.neu"; mv "$f.neu" "$f"; done
+sag "Startdatei wird geladen"
+curl -fsSL "$QUELLE/docker-compose.yml" -o docker-compose.neu; mv docker-compose.neu docker-compose.yml
 sag "Raumader startet"
 docker compose pull --quiet
 docker compose up -d --remove-orphans --wait raumader || { docker compose logs --tail 30 raumader; ende "Der Server startet nicht. Die Meldungen stehen oben."; }

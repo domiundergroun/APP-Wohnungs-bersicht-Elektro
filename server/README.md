@@ -18,6 +18,11 @@ sudo sh installieren.sh
 
 Das Skript installiert Docker, falls es fehlt, fragt nach der Adresse und zeigt am Ende die Adresse der Verwaltung und einen Einrichtungscode. Damit legst du im Browser das erste Admin-Konto an. Alles liegt unter `/opt/raumader`.
 
+### Ohne Skript, nur mit Docker Compose
+[docker-compose.yml](docker-compose.yml) reicht allein. Sie gehört nach `/opt/raumader`, daneben eine Datei `.env` mit der Zeile `ADRESSE=<IP oder Domainname>`. Dann dort `docker compose up -d` ausführen. Den Einrichtungscode zeigt `docker compose exec raumader cat /data/einrichtungscode`.
+
+Neben einem vorhandenen Webserver kommen in `.env` dazu: `HTTP_PORT=8081`, `HTTPS_PORT=8443`, `ACME=disable_tlsalpn_challenge`, `PROTOKOLLE="h1 h2"` und `HSTS=`. Der Webserver muss dann `http://<Adresse>/.well-known/acme-challenge/` an `http://127.0.0.1:8081` weiterreichen. Bei freiem Port 80 stattdessen `HTTP_PORT=80`.
+
 ## Danach
 1. Unter **Backup** Zeitplan und Speicherorte einstellen. Ein NAS zu Hause hinter dem Router holt sich das Backup am besten selbst ab, der fertige Befehl dafür steht in der Verwaltung.
 2. In der App die Serveradresse eintragen und ein Konto beantragen.
@@ -25,7 +30,7 @@ Das Skript installiert Docker, falls es fehlt, fragt nach der Adresse und zeigt 
 
 ## Updates
 Der Dienst `updater` sucht alle 15 Minuten nach einer neuen Version und spielt sie ein. Vorher wird ein Backup angelegt. Startet die neue Version nicht, läuft automatisch die alte weiter. In der Verwaltung lässt sich das abschalten. Der Dienst hat dafür Zugriff auf Docker, ist aber aus keinem Netz erreichbar.
-Die Startdateien selbst (`docker-compose.yml`, `Caddyfile`, `updater.sh`) aktualisiert ein erneuter Aufruf von `installieren.sh`.
+`docker-compose.yml` selbst aktualisiert ein erneuter Aufruf von `installieren.sh`. `Caddyfile` und `updater.sh` stecken im Image und werden bei `docker compose up -d` in den Ordner `start` gelegt.
 
 ## Nützlich
 ```sh
@@ -44,7 +49,7 @@ docker compose exec raumader node server/src/hilfe.js zweischritt-aus <Benutzern
 
 ## Sicherheit
 - **Übertragung:** nur HTTPS ab TLS 1.2, das Zertifikat erneuert sich selbst.
-- **Gespeicherte Daten:** Projektinhalte, Projektnamen, Protokoll und Zugangsdaten zu Backupzielen liegen mit AES-256-GCM verschlüsselt in der Datenbank. Der Hauptschlüssel `/opt/raumader/schluessel` liegt getrennt davon und ist in keinem Backup enthalten. Wer vollen Zugriff auf den laufenden Server hat, kann beides lesen. Benutzernamen, Rechte, Gerätenamen und Zeitangaben stehen unverschlüsselt in der Datenbank, Passwörter nur als scrypt-Prüfwert.
+- **Gespeicherte Daten:** Projektinhalte, Projektnamen, Protokoll und Zugangsdaten zu Backupzielen liegen mit AES-256-GCM verschlüsselt in der Datenbank. Der Hauptschlüssel `/opt/raumader/geheim/schluessel` liegt getrennt davon und ist in keinem Backup enthalten. Wer vollen Zugriff auf den laufenden Server hat, kann beides lesen. Benutzernamen, Rechte, Gerätenamen und Zeitangaben stehen unverschlüsselt in der Datenbank, Passwörter nur als scrypt-Prüfwert.
 - **Backups:** immer verschlüsselt. Den Wiederherstellungsschlüssel zeigt die Verwaltung unter **Backup**. Ohne ihn lässt sich ein Backup auf keinem anderen Server einspielen. Bitte getrennt vom Server aufbewahren.
 - **Anmeldung:** Freischaltung durch Admins, Bremse gegen Durchprobieren, wahlweise Anmeldung in zwei Schritten. Die Verwaltung meldet nach 12 Stunden ohne Nutzung ab.
 - **Rechte:** prüft der Server bei jeder Änderung. Ausgeblendete Bereiche verlassen den Server nicht.

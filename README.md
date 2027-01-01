@@ -59,6 +59,9 @@ Artikelnummern schlägt die App nur für Hager, Siemens und ABB vor, und nur dor
 
 Schnellaufnahme: `Photo` lädt das Foto aufrecht, `PanelReader` liest die Aufdrucke (PP-OCRv5 mobile, Apache 2.0, aus `PaddlePaddle/PP-OCRv5_mobile_det_onnx` und `PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx`, umgebaut mit `tools/ocr_umbauen.py`), `verteilerfoto.js` leitet daraus Reihen, Reihenfolge und Werte ab. Unsicheres wird zum Nachsehen markiert, übernommen wird erst nach Bestätigung. `PanelReaderTest` wertet mit gesetztem `RS_VERTEILER` eigene Fotos aus. Solche Fotos gehören nicht ins Repository.
 
+## Materialliste
+`material.js` leitet die Liste aus Plan und Verteilern ab: Unterputzdosen, Einsätze, Wippen und Rahmen je Bauteil, Leitungen, Nagelschellen und Klemmen, dazu Verdrahtungsdraht, Aderendhülsen und Phasenschienen im Verteiler. Bauteile im Dosenraster (71 mm) auf gleicher Höhe teilen sich einen Rahmen. Nagelschellen zählen alle 30 cm, senkrecht alle 40 cm (Richtwerte nach VdS 2025). Drahtlängen sind aus der Lage im Verteiler geschätzt, ohne eingetragene Verdrahtung gilt der Vorschlag der App. Die Liste steht unter „Exportieren“ zum Ansehen, als CSV und im PDF.
+
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.
 

@@ -50,17 +50,19 @@ class Vault(private val dir: File, private val device: Keys) {
     val works get() = current != null
 
     /** [name] wird mit geprüft: Eine Datei lässt sich nicht unbemerkt gegen eine andere tauschen. */
-    fun seal(name: String, text: String): ByteArray {
-        val plain = text.toByteArray(); val (no, k) = current ?: return plain
+    fun seal(name: String, text: String) = seal(name, text.toByteArray())
+    fun seal(name: String, plain: ByteArray): ByteArray {
+        val (no, k) = current ?: return plain
         val head = MAGIC + no.toByte() + ByteArray(12).also(random::nextBytes)
         return head + cipher(Cipher.ENCRYPT_MODE, k, head, name).doFinal(plain)
     }
 
     /** Liest auch unverschlüsselte Dateien aus Versionen vor 2.1. */
-    fun open(name: String, data: ByteArray): String {
-        if (!sealed(data)) return String(data)
+    fun open(name: String, data: ByteArray) = String(openBytes(name, data))
+    fun openBytes(name: String, data: ByteArray): ByteArray {
+        if (!sealed(data)) return data
         val k = key(data[4].toInt() and 255) ?: throw Locked()
-        return String(cipher(Cipher.DECRYPT_MODE, k, data.copyOf(HEAD), name).doFinal(data, HEAD, data.size - HEAD))
+        return cipher(Cipher.DECRYPT_MODE, k, data.copyOf(HEAD), name).doFinal(data, HEAD, data.size - HEAD)
     }
     fun sealed(data: ByteArray) = data.size > HEAD && data.copyOf(4).contentEquals(MAGIC)
 

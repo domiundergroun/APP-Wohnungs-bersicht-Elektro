@@ -1,20 +1,21 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as M from '../src/model.js'; import { demoProject } from '../src/demo.js'; import { layPower, layBetween, needsPower, powered, isPower } from '../src/verlegen.js'; import { edge, project, inside, segDist } from '../src/geom.js';
+import * as M from '../src/model.js'; import { demoProject } from '../src/demo.js'; import { layPower, layBetween, needsPower, powered, isPower } from '../src/verlegen.js'; import { edge, project, inside, segDist } from '../src/geom.js'; import { bands } from '../src/norm.js';
 
 const wallDist = (r, p) => Math.min(...r.pts.map((a, i) => segDist(p, a, r.pts[(i + 1) % r.pts.length])));
 const roomOf = l => l.note.split(':')[0];
-// Jeder Punkt einer Stromleitung liegt an einer Wand, in der Mauer oder frei im Zielraum, aber nie quer in einem anderen Raum
+// Jeder Punkt einer Stromleitung liegt an einer Wand, in der Mauer oder frei im Zielraum, aber nie quer in einem anderen Raum. Nur den Flur dürfen Zuleitungen in der Decke kreuzen
 function checkPaths(f) {
   for (const l of f.lines.filter(isPower)) { const q = M.linePts(f, l);
     for (let i = 1; i < q.length; i++) for (let k = 0; k <= 20; k++) { const p = { x: q[i - 1].x + (q[i].x - q[i - 1].x) * k / 20, y: q[i - 1].y + (q[i].y - q[i - 1].y) * k / 20 }, r = f.rooms.find(r => inside(p, r.pts));
-      if (r && wallDist(r, p) > 40) assert.equal(r.name, roomOf(l), `${l.note} läuft quer durch ${r.name}`); if (!r) assert.ok(f.rooms.some(r => wallDist(r, p) < 50), `${l.note} läuft ins Freie`); } }
+      if (r && wallDist(r, p) > 40 && r.name !== 'Flur') assert.equal(r.name, roomOf(l), `${l.note} läuft quer durch ${r.name}`); if (!r) assert.ok(f.rooms.some(r => wallDist(r, p) < 50), `${l.note} läuft ins Freie`); } }
 }
 const house = () => { const p = M.newProject('T'), f = p.floors[0], R = (name, ...a) => M.addRoom(f, { name, pts: M.rect(...a), height: 250 }); R('Flur', 0, 0, 800, 150); R('Links', 0, 161.5, 390, 400); R('Rechts', 401.5, 161.5, 398.5, 400); return { p, f, dev: (t, x, y) => M.addDevice(f, t, { x, y }) }; };
 
 test('Beispielwohnung: alles angeschlossen, jeder Raum mit eigener Zuleitung', () => {
   const f = demoProject().floors[0], on = powered(f); assert.deepEqual(f.devices.filter(d => needsPower(d) && !on.has(d.id)), []); checkPaths(f);
   const box = f.devices.find(d => d.type === 'verteiler').id, feeds = f.lines.filter(l => isPower(l) && l.pts[0].dev === box);
-  assert.deepEqual(feeds.map(roomOf).sort(), ['Bad', 'Flur', 'Küche', 'Küche', 'Schlafzimmer', 'Wohnzimmer']); // Küche zusätzlich mit dem Herd
+  assert.deepEqual([...new Set(feeds.map(roomOf))].sort(), ['Bad', 'Flur', 'Küche', 'Schlafzimmer', 'Wohnzimmer']); assert.equal(feeds.filter(l => l.type === 'nym525').length, 1); // der Herd hat eine eigene
+  assert.ok(f.lines.every(l => l.type !== 'nym325')); // Steckdosenkreise in Wohnungen: NYM 3×1,5
   for (const l of f.lines.filter(l => isPower(l) && l.pts[0].dev !== box)) assert.ok(l.pts.filter(q => q.dev).every(q => M.byId(f.rooms, M.byId(f.devices, q.dev).room).name === roomOf(l)), l.note);
 });
 
@@ -65,4 +66,24 @@ test('Schräge und verwinkelte Räume: kein Absturz, alles angeschlossen', () =>
     for (const [x, y] of [[90, 90], [w / 2 - 70, h / 2 - 60], [60, h + 90], [w - 60, h + h - 60], [w + 90, 120], [w + 120, 180]]) { const q = rot({ x, y }); M.addDevice(f, 'spot', q); }
     const r = layPower(f); assert.deepEqual(r.lost, []); const on = powered(f); assert.deepEqual(f.devices.filter(d => needsPower(d) && M.byId(f.rooms, d.room) && !on.has(d.id)).map(d => d.type), [], `Grundriss ${n}`); for (const l of f.lines) for (const q of M.linePath3(f, l)) assert.ok(Number.isFinite(q.x + q.y + q.z));
   }
+});
+
+// Jedes Stück einer Stromleitung in 3D: waagerecht nur in einer Installationszone oder in der Decke, senkrecht nur neben Ecken, Türen und Fenstern, direkt am Bauteil oder dort, wo es in die Decke geht
+function checkZones(f) {
+  const holes = M.wallHoles(f), seen = { unten: 0, oben: 0, mitte: 0, decke: 0 };
+  for (const l of f.lines.filter(isPower)) { const p = M.linePath3(f, l, holes);
+    for (let i = 1; i < p.length; i++) { const a = p[i - 1], b = p[i], r = f.rooms.find(r => inside(a, r.pts)) ?? f.rooms.find(r => inside(b, r.pts)), H = r?.height ?? 250, flat = Math.hypot(a.x - b.x, a.y - b.y);
+      if (flat > 30) { assert.ok(Math.abs(a.z - b.z) <= 16, `${l.note}: schräg von ${a.z} nach ${b.z}`); const z = a.z, k = z >= H - 2 ? 'decke' : z >= 15 && z <= 45 ? 'unten' : z >= H - 45.1 && z <= H - 14.9 ? 'oben' : z >= 100 && z <= 130 ? 'mitte' : null; assert.ok(k, `${l.note}: waagerecht auf ${z} cm`); seen[k]++; }
+      if (flat < 1 && Math.abs(a.z - b.z) > 40 && Math.max(a.z, b.z) < H - 2) { const near = f.devices.some(d => d.edge != null && Math.hypot(M.devPos(f, d).x - a.x, M.devPos(f, d).y - a.y) < 4), ok = near || r.pts.some((_, e) => { const E = edge(r.pts, e), q = project(a, E); return Math.abs(q.dn - 2) < 1.5 && bands(E.len, holes[`${r.id}:${e}`]).some(z => q.off >= z.a - 1 && q.off <= z.b + 1); }); assert.ok(ok, `${l.note}: senkrecht außerhalb der Zonen bei ${Math.round(a.x)},${Math.round(a.y)}`); }
+    } }
+  return seen;
+}
+test('Leitungswege liegen in den Installationszonen nach DIN 18015-3', () => {
+  const s = checkZones(demoProject().floors[0]); assert.ok(s.unten > 3 && s.oben > 3 && s.decke > 3 && s.mitte > 0, JSON.stringify(s));
+  const { f, dev } = house(); dev('verteiler', 400, 1); M.addOpening(f, 'tuer', { x: 200, y: 163 }); M.addOpening(f, 'tuer', { x: 600, y: 163 }); M.addOpening(f, 'terrasse', { x: 200, y: 560 }); dev('aus', 260, 163); for (const [x, y] of [[40, 163], [1, 300], [30, 560], [360, 560], [389, 400], [700, 163], [420, 560]]) dev('steckdose', x, y); dev('lampe', 200, 360); layPower(f); checkZones(f); checkPaths(f);
+});
+
+test('Um eine Tür herum: unten hin, daneben hoch, oben drüber, daneben wieder runter', () => {
+  const { f, dev } = house(); const o = M.addOpening(f, 'tuer2', { x: 200, y: 163 }), a = dev('steckdose', 50, 163), b = dev('steckdose', 350, 163), r = f.rooms[1], p = M.linePath3(f, { type: 'nym315', pts: [{ dev: a.id }, { dev: b.id }] });
+  assert.deepEqual([...new Set(p.map(q => q.z))].sort((x, y) => x - y), [30, 220]); const up = p.filter(q => q.z === 220).map(q => q.x); assert.deepEqual(up.map(Math.round), [o.off - 75 - 15, o.off + 75 + 15].map(Math.round)); void r;
 });

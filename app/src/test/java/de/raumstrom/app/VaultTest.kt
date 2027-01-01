@@ -70,4 +70,13 @@ class VaultTest {
         keys.dead = false; assertEquals(listOf("eins"), list(ProjectStore(projects, vault())))
         assertTrue(String(File(projects, "a.json").readBytes(), Charsets.ISO_8859_1).startsWith("RMD1"))
     }
+
+    @Test fun `Fotos liegen verschluesselt und lassen sich nicht vertauschen`() {
+        val dir = File(root, "fotos"); val s = PhotoStore(dir, vault()); val a = byteArrayOf(-1, -40, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9); val b = a.copyOf().also { it[5] = 99 }
+        assertTrue(s.save("a", a)); assertTrue(s.save("b", b)); assertFalse(s.save("c", "kein Bild".toByteArray())); assertFalse(s.save("../x", a))
+        assertTrue(String(File(dir, "a.foto").readBytes(), Charsets.ISO_8859_1).startsWith("RMD1"))
+        val n = PhotoStore(dir, vault()); assertArrayEquals(a, n.open("a")); assertArrayEquals(b, n.open("b")); assertNull(n.open("fehlt")); assertEquals(2, org.json.JSONObject(n.list()).length())
+        File(dir, "a.foto").copyTo(File(dir, "b.foto"), overwrite = true); assertNull(n.open("b"))
+        n.remove("a"); assertNull(n.open("a"))
+    }
 }

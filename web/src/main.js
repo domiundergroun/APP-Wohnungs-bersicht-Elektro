@@ -15,6 +15,7 @@ import { WRAP } from './cloud.js';
 import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import { setupPanel } from './verteilerui.js';
 import { isPanel, copyPanel, partsOf } from './verteiler.js';
+import { setupPhotos, photoFiles, photoBytes, takeFiles, sweep } from './fotos.js'; import { zip, unzip, lockParts, unlockBlob, kindOf } from './paket.js';
 import { setupNorm } from './normui.js'; import { setupWall } from './wandui.js';
 import I from './icons.js';
 
@@ -44,9 +45,9 @@ addEventListener('visibilitychange', () => document.hidden && st && persist());
 const state = () => ({ s: JSON.stringify([app.project.floors, M.stdOf(app.project)]), n: app.log.length });
 function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
 function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
-function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); wall.draw(); }
+function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw(); }
 function redraw() { // Stand hat sich durch andere geändert
-  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw(); wall.draw();
+  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw();
 }
 function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const q = app[a].pop(), [floors, std] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std }, q.n); app.project.floors = r.floors; app.project.std = r.std; app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
@@ -68,10 +69,15 @@ const secret = (n, l, extra = '') => `<label class="f"><span>${l}</span><span cl
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-eye]'); if (!b) return; e.preventDefault(); const i = $('input', b.parentNode), on = i.type === 'password'; i.type = on ? 'text' : 'password'; b.innerHTML = ic(on ? 'eyeoff' : 'eye'); b.setAttribute('aria-label', on ? 'Passwort verbergen' : 'Passwort anzeigen'); i.focus(); });
 
 const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
-  putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id) });
+  putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id), synced: () => fotos?.synced() });
 const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, root, edit: fn => edit(fn), travel: (a, b) => travel(a, b), setFloor: i => setFloor(i), inUse(on) { if (on && app.tool) finishTool(); if (on) { drawSheet(); bar(); app.plan.render(); } } });
 const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
-const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: null, inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
+const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: (f, r, i) => ({ name: 'Fotos dieser Wand', count: M.wallPhotos(f, r.id, i).length, open: () => app.openPhotos(r.id, i) }), inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
+
+const fotos = setupPhotos(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, edit: fn => edit(fn), setFloor: i => setFloor(i), save(p, rec) { if (rec) { app.cloud.store(rec); app.cloud.sync(rec).catch(() => {}); } else Br.save(p.id, JSON.stringify(p)); } });
+app.openPhotos = (room, i) => fotos.open(room, i);
+/** Bilder ohne Projekt löschen. Nicht gleich beim Start: Ein Foto, bei dem Android die App beendet hat, kommt erst kurz danach an. Nie, wenn ein Projekt nicht lesbar war. */
+let broken = 0, takingIn = 0, tidyOn = false; const tidy = () => { if (tidyOn && !broken && !app.project && !takingIn) sweep([...app.projects.values(), ...[...app.cloud.recs.values()].map(r => app.cloud.full(r))]); };
 
 // ---------- Startseite ----------
 const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
@@ -83,8 +89,8 @@ function lists() {
 }
 function refreshHome() { const l = $('#lists'); if (l && !app.project) l.innerHTML = lists(); }
 function home() {
-  online.admin.left(); panel.close(); wall.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
-  root.className = 'home';
+  online.admin.left(); panel.close(); fotos.close(); wall.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
+  root.className = 'home'; setTimeout(tidy);
   root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
   <main>${updBanner()}<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
   <div id="lists">${lists()}</div>
@@ -102,7 +108,7 @@ const updBanner = () => { const u = U.known(); return u ? `<div class="upd"><div
 function licences() { const show = () => dialog('Lizenzen', `<pre class="lt">${esc(globalThis.LIZENZEN || '')}</pre>`), x = document.createElement('script'); if (globalThis.LIZENZEN) show(); else { x.src = 'lizenzen.js'; x.onload = show; document.head.append(x); } }
 const SAFE = { true: 'Projekte und Anmeldung liegen verschlüsselt auf diesem Handy. Den Schlüssel verwahrt Android, er verlässt das Handy nie.', false: 'Der Schlüsselspeicher dieses Handys antwortet nicht. Projekte liegen deshalb unverschlüsselt im geschützten Speicher der App.' };
 function settingsDialog() {
-  const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><h3>Sicherheit und Datenschutz</h3><p class="hint">${SAFE[Br.encrypts()] ?? 'Projekte liegen im Speicher dieses Browsers.'}</p><p class="hint">Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der <button type="button" class="lnk" data-g>Datenschutzerklärung von Google</button> unterliegen. Raumader selbst speichert und verschickt keine Kamerabilder.</p><button type="button" class="btn wide" data-bak>${ic('save')}Alle Projekte sichern</button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
+  const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><h3>Sicherheit und Datenschutz</h3><p class="hint">${SAFE[Br.encrypts()] ?? 'Projekte liegen im Speicher dieses Browsers.'}</p><p class="hint">Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der <button type="button" class="lnk" data-g>Datenschutzerklärung von Google</button> unterliegen. Bilder vom Scan und vom Verteiler werden nur ausgewertet und nicht gespeichert. Fotos der Wände liegen verschlüsselt auf diesem Handy und gehen nur an deinen Server, wenn das Projekt online ist.</p><button type="button" class="btn wide" data-bak>${ic('save')}Alle Projekte sichern</button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
   $('[data-x]', f).textContent = 'Fertig'; const s = $('#ust', f), b = $('[data-u]', f);
   const draw = t => { const u = U.known(); s.textContent = t || (u ? `Version ${u.version} steht bereit.` : U.settings().at ? `Zuletzt geprüft am ${new Date(U.settings().at).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr. Du hast die neueste Version.` : 'Noch nicht nach Updates gesucht.'); b.textContent = u ? `Version ${u.version} installieren` : 'Jetzt nach Updates suchen'; };
   $('[data-acc]', f).onclick = online.account; if (f.elements.keep) f.elements.keep.onchange = e => online.setKeep(e.target.checked);
@@ -127,21 +133,32 @@ function projectMenu(p) {
     if (m === 'del') dialog('Projekt löschen?', `<p>„${esc(p.name)}“ wird endgültig vom Gerät gelöscht.</p>`, () => { app.projects.delete(p.id); Br.remove(p.id); home(); }, 'Löschen', true);
   };
 }
-const importProject = () => Br.pickFile(t => takeFile(t));
+const importProject = () => Br.pickFile(b => takeBlob(b));
+/** Gewählte oder geteilte Datei: ZIP mit Fotos, verschlüsselte Datei oder reiner Text. */
+async function takeBlob(b, ask) {
+  try {
+    const k = await kindOf(b);
+    if (k === 'geheim') return askPw(pw => unlockBlob(b, pw), x => takeBlob(x));
+    if (k === 'text') { if (b.size > 40e6) throw new Error('Die Datei ist zu groß für die App.'); return takeFile(await b.text(), ask); }
+    const z = await unzip(b), main = z.get('projekt.json') ?? z.get('sicherung.json'); if (!main) throw new Error('In dieser ZIP-Datei ist kein Raumader-Projekt.'); takeFile(new TextDecoder().decode(await main()), ask, z);
+  } catch (e) { toast(e.message); }
+}
+function askPw(run, then) {
+  const f = dialog('Datei mit Passwort', pwField('pw', 'Passwort der Datei'), g => { const er = $('.err', g); run(g.elements.pw.value).then(x => { if (!er.isConnected) return; closeDialog(); return then(x); }).catch(e => (er.isConnected ? (er.textContent = e.message) : toast(e.message))); return 'Wird entschlüsselt …'; }, 'Öffnen'); f.elements.pw.focus();
+}
+/** Nach dem Übernehmen der Projekte die Bilder dazu ablegen. */
+async function takePics(ps, files, text) { const n = new Set(ps.flatMap(M.allPhotos).map(o => o.id)).size; if (!n || !files) return toast(text); takingIn++; toast('Fotos werden übernommen …'); let lost = 0; try { lost = await takeFiles(ps, files); } finally { takingIn--; } toast(lost ? `${text}, ${lost === 1 ? 'ein Foto fehlt' : `${lost} Fotos fehlen`}` : text); }
 /** Projektdatei, Sicherung oder Datei mit Passwort. ask: Die Datei kam von einer anderen App, dann erst nachfragen. */
-function takeFile(t, ask) {
+function takeFile(t, ask, files) {
   let z, d; try { z = lockedFile(t); d = z || M.parseFile(t); } catch (e) { return toast(e.message); }
-  if (z) {
-    const f = dialog('Datei mit Passwort', pwField('pw', 'Passwort der Datei'), g => { const er = $('.err', g); unlock(z, g.elements.pw.value).then(x => { if (!er.isConnected) return; closeDialog(); if (lockedFile(x)) throw new Error('Die Datei ist beschädigt.'); takeFile(x); }).catch(e => (er.isConnected ? (er.textContent = e.message) : toast(e.message))); return 'Wird entschlüsselt …'; }, 'Öffnen');
-    return f.elements.pw.focus();
-  }
+  if (z) return askPw(pw => unlock(z, pw), x => { if (lockedFile(x)) throw new Error('Die Datei ist beschädigt.'); takeFile(x); });
   const has = p => app.projects.has(p.id) || online.has(p.id), put = q => { app.projects.set(q.id, q); Br.save(q.id, JSON.stringify(q)); }, copy = q => { q.id = M.uid(); q.name += ' (Import)'; put(q); };
   if (d.backup) {
     const same = p => { const q = app.projects.get(p.id); return q && JSON.stringify(M.parseProject(JSON.stringify(q))) === JSON.stringify(p); }, neu = d.projects.filter(p => !same(p)), n = neu.length;
     if (!n) return toast('Alle Projekte aus der Sicherung sind schon da.');
-    return dialog('Sicherung einlesen?', `<p>${n === 1 ? 'Ein Projekt wird' : `${n} Projekte werden`} übernommen. Was du auf dem Handy schon hast, bleibt unverändert.</p>`, () => { for (const p of neu) has(p) ? copy(p) : put(p); home(); toast(n === 1 ? 'Ein Projekt übernommen' : `${n} Projekte übernommen`); }, 'Einlesen');
+    return dialog('Sicherung einlesen?', `<p>${n === 1 ? 'Ein Projekt wird' : `${n} Projekte werden`} übernommen. Was du auf dem Handy schon hast, bleibt unverändert.</p>`, () => { for (const p of neu) has(p) ? copy(p) : put(p); home(); takePics(neu, files, n === 1 ? 'Ein Projekt übernommen' : `${n} Projekte übernommen`); }, 'Einlesen');
   }
-  const p = d.projects[0], done = go => { go(p); home(); toast(`„${p.name}“ importiert`); };
+  const p = d.projects[0], done = go => { go(p); home(); takePics([p], files, `„${p.name}“ importiert`); };
   if (!has(p)) return ask ? dialog('Projekt importieren?', `<p>„${esc(p.name)}“ wird zu deinen Projekten hinzugefügt.</p>`, () => done(put), 'Importieren') : done(put);
   const own = app.projects.has(p.id), f = dialog('Projekt ist schon vorhanden', `<p>„${esc(p.name)}“ gibt es bereits auf diesem Gerät.</p>${own ? '<button type="button" class="btn wide" data-n>Als Kopie importieren</button>' : ''}`, () => done(own ? put : copy), own ? 'Ersetzen' : 'Als Kopie importieren', own);
   if (own) $('[data-n]', f).onclick = () => done(copy);
@@ -150,33 +167,43 @@ function takeFile(t, ask) {
 const pwField = (n, l) => secret(n, l, 'autocomplete="off"');
 const secretFields = () => `<label class="tg"><span>Datei mit Passwort verschlüsseln</span><input type="checkbox" name="geheim"></label><div class="pws" hidden>${pwField('p1', `Passwort, mindestens ${MINPW} Zeichen`)}${pwField('p2', 'Passwort wiederholen')}<p class="hint">Merke dir das Passwort gut. Ohne lässt sich die Datei nicht mehr öffnen.</p></div>`;
 const wireSecret = f => (f.elements.geheim.onchange = e => { $('.pws', f).hidden = !e.target.checked; if (e.target.checked) f.elements.p1.focus(); });
+/** Projekte mit ihren Fotos als eine Datei, auf Wunsch verschlüsselt. false, wenn die Eingabe noch nicht passt. */
+async function packed(f, list, inner, json, name, mode) {
+  if (!pwOk(f)) return false; const er = $('.err', f), { geheim, p1 } = f.elements, pw = geheim.checked && p1.value; er.textContent = 'Fotos werden gepackt …'; const parts = zip(photoFiles(list, inner, json));
+  await Br.shareParts(name + (pw ? '.raumader' : '.zip'), pw ? 'application/octet-stream' : 'application/zip', pw ? lockParts(parts, pw) : parts, mode); er.textContent = ''; return true;
+}
 /** Inhalt der Datei, bei gewünschtem Passwort verschlüsselt; null, wenn die Eingabe noch nicht passt. */
 async function sealed(f, text) {
-  const er = $('.err', f), { geheim, p1, p2 } = f.elements; er.textContent = ''; if (!geheim.checked) return text;
-  if (p1.value.length < MINPW) return (er.textContent = `Das Passwort braucht mindestens ${MINPW} Zeichen.`), null; if (p1.value !== p2.value) return (er.textContent = 'Die beiden Passwörter sind verschieden.'), null;
+  if (!pwOk(f)) return null; const er = $('.err', f), { geheim, p1 } = f.elements; if (!geheim.checked) return text;
   er.textContent = 'Wird verschlüsselt …'; const t = await lock(text, p1.value); er.textContent = ''; return t;
+}
+function pwOk(f) {
+  const er = $('.err', f), { geheim, p1, p2 } = f.elements; er.textContent = ''; if (!geheim.checked) return true;
+  if (p1.value.length < MINPW) return (er.textContent = `Das Passwort braucht mindestens ${MINPW} Zeichen.`), false; if (p1.value !== p2.value) return (er.textContent = 'Die beiden Passwörter sind verschieden.'), false; return true;
 }
 function backupDialog() {
   const list = [...app.projects.values()]; if (!list.length) return toast('Auf diesem Handy liegen noch keine eigenen Projekte.');
-  const f = dialog('Alle Projekte sichern', `<p>${list.length === 1 ? 'Ein Projekt kommt' : `${list.length} Projekte kommen`} in eine Datei. Auf einem neuen Handy liest du sie über „Importieren“ wieder ein.${online.loggedIn() ? ' Online-Projekte sind nicht dabei, die liegen auf dem Server.' : ''}</p>${secretFields()}`, g => { save(g, 'save'); return $('.err', g).textContent || 'Einen Moment …'; }, 'Speichern');
-  const save = async g => { const t = await sealed(g, M.backup(list)); if (t == null) return; closeDialog(); const d = new Date(); await Br.shareFile(`Raumader-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`, 'application/json', t, 'save'); };
+  const f = dialog('Alle Projekte sichern', `<p>${list.length === 1 ? 'Ein Projekt kommt' : `${list.length} Projekte kommen`} ${photoBytes({ floors: list.flatMap(p => p.floors) }) ? 'mit allen Fotos ' : ''}in eine Datei. Auf einem neuen Handy liest du sie über „Importieren“ wieder ein.${online.loggedIn() ? ' Online-Projekte sind nicht dabei, die liegen auf dem Server.' : ''}</p>${secretFields()}`, g => { save(g, 'save'); return $('.err', g).textContent || 'Einen Moment …'; }, 'Speichern');
+  const save = async g => { try { await write(g); } catch (e) { const er = $('.err', g); er.isConnected ? (er.textContent = e.message) : toast(e.message); } }, write = async g => { const d = new Date(), n = `Raumader-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (photoBytes({ floors: list.flatMap(p => p.floors) })) { if (await packed(g, list, 'sicherung.json', M.backup(list), n, 'save')) closeDialog(); return; } const t = await sealed(g, M.backup(list)); if (t == null) return; closeDialog(); await Br.shareFile(n + '.json', 'application/json', t, 'save'); };
   wireSecret(f);
 }
 function exportDialog(p) {
   const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
-  const it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
-  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button><button type="button" class="btn pri wide" data-e="plan">${ic('ruler')}Übersichtspläne drucken</button>`);
+  const np = M.allPhotos(p).length, it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + (np ? `<label class="tg"><span>Fotos der Wände mitnehmen (${np}${photoBytes(p) ? `, ${fmt(Math.max(.1, photoBytes(p) / 1e6), 1)} MB` : ''})</span><input type="checkbox" name="fotos" checked></label>` : '') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button><button type="button" class="btn pri wide" data-e="plan">${ic('ruler')}Übersichtspläne drucken</button>`);
   wireSecret(f);
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
     try {
-      if (b.dataset.e === 'json') { const t = await sealed(f, JSON.stringify(online.has(p.id) ? { ...p, id: M.uid() } : p)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
+      if (b.dataset.e === 'json') { let q = online.has(p.id) ? { ...p, id: M.uid() } : p;
+        if (f.elements.fotos?.checked) { if (!pwOk(f)) return; const rec = app.cloud.recs.get(p.id); if (rec) { $('.err', f).textContent = 'Fotos werden geladen …'; await app.cloud.fetchPhotos(rec).catch(x => toast(`Nicht alle Fotos sind dabei: ${x.message}`)); } return void (await packed(f, [q], 'projekt.json', JSON.stringify(q), n, w)); }
+        if (np) q = { ...q, floors: q.floors.map(x => ({ ...x, photos: [] })) }; const t = await sealed(f, JSON.stringify(q)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
       if (b.dataset.e === 'mat') dialog('Material', `<div class="matl">${materialHtml(p)}</div>`, () => {}, 'Schließen').querySelector('[data-x]').remove();
       if (b.dataset.e === 'plan') return planDialog(p);
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
-    } catch (x) { toast('Export fehlgeschlagen: ' + x.message); }
+    } catch (x) { $('.err', f).textContent = ''; toast('Export fehlgeschlagen: ' + x.message); }
   };
 }
 
@@ -197,7 +224,7 @@ function planDialog(p, room) {
 
 // ---------- Editor ----------
 function open(p, rec = null) {
-  Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
+  fotos.close(); Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
   root.className = 'ed'; root.onclick = null;
   root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
   <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
@@ -349,28 +376,30 @@ function drawSheet() {
 /** Felder des Eigenschaftenfelds anschließen, ohne Recht zum Bearbeiten sperren. */
 function wire(s) {
   s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
-  if (!app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen],[data-b=wall])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
+  if (!app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen],[data-b=pics],[data-b=wall])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
 }
 /** Schnellzugriffe über den Kacheln. */
 function quick(k) {
   if (!app.floor.rooms.length && k !== 'strom') return '';
-  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['wall', 'wall', 'Wand&shy;ansicht'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true]].filter(Boolean);
+  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['wall', 'wall', 'Wand&shy;ansicht'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true], k === 'raum' && ['pics', 'camera', 'Fotos offener Wände']].filter(Boolean);
   return `<div class="qk">${q.map(([b, i, n, on]) => `<button data-b="${b}"${on == null ? '' : ` aria-pressed="${on}"`}>${ic(i)}<span>${n}</span></button>`).join('')}</div>`;
 }
 const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
 const num = (k, l, v, u = 'cm') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" inputmode="decimal" value="${u === 'm' ? m2(v) : String(r1(v)).replace('.', ',')}"><b>${u}</b></span></label>`;
 const txt = (k, l, v, ph = '') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" value="${esc(v)}" placeholder="${ph}"></span></label>`;
+/** Knopf zu den Fotos: beim Raum immer, an einer einzelnen Wand nur, wenn es dort welche gibt. */
+const picBtn = (room, i) => { const n = M.wallPhotos(app.floor, room, i).length; return i != null && !n ? '' : `<button class="btn wide vopen" data-b="pics" data-w="${i ?? ''}">${ic('camera')}${i == null ? 'Fotos der offenen Wände' : 'Fotos dieser Wand'}${n ? ` (${n})` : ''}</button>`; };
 function props() {
   const f = app.floor, o = app.selected(); if (!o) return ''; const k = app.sel.kind, room = M.byId(f.rooms, o.room);
   const walls = t => (wall.on() ? '' : `<button class="btn wide" data-b="wall">${ic('wall')}${t}</button>`);
   const del = `<button class="ib red" data-p="del" aria-label="Löschen">${ic('trash')}</button>`, dup = `<button class="ib" data-p="dup" aria-label="Duplizieren">${ic('copy')}</button>`, rot = `<button class="ib" data-p="rot" aria-label="Um 90 Grad drehen">${ic('rotate')}</button>`;
-  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + walls('Wände mit Maßen ansehen') + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
+  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + walls('Wände mit Maßen ansehen') + picBtn(o.id) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
   if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>` + walls('An der Wand ansehen'); }
   if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.lineZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
   const t = DEV[o.type], wall_ = o.edge != null, len = wall_ ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall_ && M.hzOf(o.type), std = M.stdOf(app.project), od = wall_ && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
   const spots = hz ? M.stdSpots(f, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
   const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
-  const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>` : '';
+  const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>` : wall_ && room ? picBtn(room.id, o.edge) : '';
   return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
 }
 function apply(i) {
@@ -407,7 +436,7 @@ function click(e) {
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {
-    case 'home': return home(); case 'panel': return panel.start(); case 'popen': { const id = app.sel.id; wall.close(); return panel.open(id); } case 'lay': return layDialog(); case 'wall': return wall.start(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'home': return home(); case 'panel': return panel.start(); case 'pics': { const o = app.selected(), k = app.sel?.kind; return fotos.open(k === 'rooms' ? o.id : o?.room, d.w ? +d.w : undefined); } case 'popen': { const id = app.sel.id; wall.close(); return panel.open(id); } case 'lay': return layDialog(); case 'wall': return wall.start(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
     case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }
@@ -416,7 +445,7 @@ const needRoom = () => app.floor.rooms.length || (toast('Lege zuerst einen Raum 
 /** Ebene „Maße der Bauteile“ ein- oder ausschalten. */
 function showDims() { const on = (app.layers.masse = !app.layers.masse); if (on) app.tray = null; drawSheet(); bar(); app.plan.render(); toast(on ? 'Höhen sind eingeblendet. Zoome näher heran, dann erscheinen auch die Abstände.' : 'Maße ausgeblendet'); }
 function layersDialog() {
-  const L = [...Object.entries(CATS).filter(([k]) => app.sees(k)).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandlängen', '#41545E'], ['masse', 'Maße der Bauteile', '#B84A10']], opt = k => k === 'dims' || k === 'masse';
+  const L = [...Object.entries(CATS).filter(([k]) => app.sees(k)).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['fotos', 'Fotos an den Wänden', '#17424D'], ['dims', 'Wandlängen', '#41545E'], ['masse', 'Maße der Bauteile', '#B84A10']], opt = k => k === 'dims' || k === 'masse';
   const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(opt(k) ? app.layers[k] : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
   $('[data-x]', f).textContent = 'Fertig'; f.onchange = e => { app.layers[e.target.name] = e.target.checked; app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
 }
@@ -443,11 +472,11 @@ function joystick() {
   j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => { if (e.pointerId === id) mv(e); };
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
-RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (panel.back() || wall.back()) return true; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
-RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => takeFile(t, true);
+RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (fotos.back() || panel.back() || wall.back()) return true; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
+RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openFile = n => Br.fetched(n).then(b => takeBlob(b, true)).catch(e => toast(e.message)); RS.onWallPhoto = m => fotos.arrive(m);
 
-let broken = 0;
 const wraps = [];
 for (const t of Br.loadAll()) try { const w = JSON.parse(t); if (w?.format === WRAP) { wraps.push(w); continue; } const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }
 online.start(Br.loadAccount(), wraps); home(); autoUpdate(); online.resume(); broken += Br.unreadable(); if (broken) toast(`${broken === 1 ? 'Ein Projekt konnte' : `${broken} Projekte konnten`} nicht gelesen werden. Die Dateien bleiben erhalten.`);
+setTimeout(() => { tidyOn = true; tidy(); }, 15000);
 

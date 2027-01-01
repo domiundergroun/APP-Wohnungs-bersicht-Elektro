@@ -1,6 +1,6 @@
 import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid } from './geom.js';
 import { DEV, OPEN, LINES, CATS } from './catalog.js';
-import { devPos, neighbor, linePts, byId, OUTER } from './model.js';
+import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { esc, fmt, m2 } from './util.js';
 import { allDims, pickedDims } from './masse.js';
 
@@ -188,6 +188,7 @@ export class Plan {
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
     if (l) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
+    for (const { c, n } of this.photoSpots()) h += `<g transform="translate(${c.x} ${c.y}) scale(${px})"><circle r="12" fill="#17424D" stroke="#fff" stroke-width="2"/><path d="M-6-3h2.5l1.5-2h4l1.5 2H6v7.5H-6z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><circle cy=".6" r="2" fill="none" stroke="#fff" stroke-width="1.5"/>${n > 1 ? `<circle cx="10" cy="-10" r="7.5" fill="#E2661F"/><text x="10" y="-10" font-size="10.5" font-weight="600" fill="#fff">${n > 99 ? '99' : n}</text>` : ''}</g>`;
     const t = app.tool;
     if (t?.pts?.length) {
       const c = t.mode === 'line' ? LINES[t.type].color : '#E2661F';
@@ -196,6 +197,11 @@ export class Plan {
       if (t.mode === 'room') for (let i = 1; i < q.length; i++) { const x = (q[i].x + q[i - 1].x) / 2, y = (q[i].y + q[i - 1].y) / 2; h += `<text x="${x}" y="${y - 12 * px}" font-size="${14 * px}" font-weight="600" fill="#B84A10">${m2(dist(q[i], q[i - 1]))}</text>`; }
     }
     this.world.innerHTML = h;
+  }
+  /** Kamerazeichen an Wänden mit Fotos, im Mauerwerk bei einem Viertel der Wand, damit Maße und Fenster frei bleiben. */
+  photoSpots() {
+    const { app } = this, f = app.floor; if (app.tool || app.layers.fotos === false || !f.photos?.length) return [];
+    return f.rooms.flatMap(r => r.pts.map((_, i) => ({ r, i, n: wallPhotos(f, r.id, i).length })).filter(w => w.n).map(w => { const e = edge(r.pts, w.i); return { ...w, c: onEdge(e, e.len / 4, -OUTER / 2) }; }));
   }
   hit(p) {
     const { app, v } = this, f = app.floor, tol = 14 / v.s, S = clamp(30 / v.s, 26, 60);
@@ -257,6 +263,7 @@ export class Plan {
     if (g.moved) { if (g.drag) cancel ? this.app.dragCancel() : this.app.dragEnd(); return; }
     if (cancel) return;
     if (g.dim != null) return this.app.editEdge(g.dim);
+    const ph = this.photoSpots().map(w => ({ ...w, d: dist(w.c, g.p0) })).sort((a, b) => a.d - b.d)[0]; if (ph?.d < 17 / this.v.s) return this.app.openPhotos(ph.r.id, ph.i);
     this.app.tap(g.p0, this.app.tool ? null : this.hit(g.p0));
   }
 }

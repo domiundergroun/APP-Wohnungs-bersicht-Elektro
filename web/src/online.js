@@ -15,12 +15,12 @@ const when = t => (t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', mon
 
 export function setupOnline(app, ui) {
   const { dialog, closeDialog, field, toast, ic } = ui, others = () => app.rec?.online || [];
-  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: Br.request, probe: Br.probe, download: Br.download, upload: Br.upload }, {
-    change: () => { if (admin.on && !cloud.isAdmin) ui.home(); app.project ? badge() : ui.refreshHome(); },
+  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: Br.request, probe: Br.probe, download: Br.download, upload: Br.upload, pics: Br.pics }, {
+    change: () => { if (admin.on && !cloud.isAdmin) ui.home(); app.project ? badge() : ui.refreshHome(); ui.synced(); },
     foreign(rec, ops) { if (app.rec !== rec) return; const fid = app.floor?.id; app.log.push(...ops); app.project = rec.project; const i = app.project.floors.findIndex(f => f.id === fid); app.fi = Math.max(0, i); ui.redraw(); },
     note: t => toast(t),
     // Fremde Änderungen warten, solange gezogen, gezeichnet oder getippt wird
-    idle: () => new Promise(ok => { const t0 = Date.now(), look = () => { const el = document.activeElement, typing = el?.closest?.('#sheet,.vsheet') && el.tagName === 'INPUT'; if (typing && Date.now() - t0 > 15000) el.blur(); if (ui.dragging() || $('#dlg:not([data-free])') || app.tool?.pts?.length || typing) setTimeout(look, 250); else ok(); }; look(); })
+    idle: () => new Promise(ok => { const t0 = Date.now(), look = () => { const el = document.activeElement, typing = el?.closest?.('#sheet,.vsheet,#fv') && el.tagName === 'INPUT'; if (typing && Date.now() - t0 > 15000) el.blur(); if (ui.dragging() || $('#dlg:not([data-free])') || app.tool?.pts?.length || typing) setTimeout(look, 250); else ok(); }; look(); })
   }));
   addEventListener('online', () => cloud.nudge()); addEventListener('visibilitychange', () => (document.hidden ? cloud.sleep() : cloud.awake()));
 
@@ -58,10 +58,10 @@ export function setupOnline(app, ui) {
         if (m === 'ren') return dialog('Umbenennen', field('name', 'Name', name), g => { r.project.name = g.elements.name.value.trim() || name; cloud.store(r); cloud.sync(r).catch(() => {}); ui.home(); }, 'Speichern');
         if (m === 'keep') { if (r) { r.keep = true; cloud.store(r); return done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } closeDialog(); toast('Kopie wird geladen …'); try { await cloud.fetchProject(id, true); done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } catch (e) { toast(e.message); } return; }
         if (m === 'drop') { if (r.pending) return toast('Erst müssen deine Änderungen übertragen sein.'); r.keep = false; cloud.store(r); cloud.recs.delete(id); return done('Offline-Kopie entfernt. Online ist alles noch da.'); }
-        if (m === 'own') { const p = structuredClone(cloud.full(r)); if (!r.dead) { p.id = M.uid(); p.name += ' (Kopie)'; } else cloud.detach(r); ui.putLocal(p); return done('Liegt jetzt als eigenes Projekt auf dem Handy.'); }
+        if (m === 'own') { if (!r.dead) { toast('Einen Moment …'); await cloud.fetchPhotos(r).catch(e => toast(`Nicht alle Fotos sind dabei: ${e.message}`)); } const p = structuredClone(cloud.full(r)); if (!r.dead) { p.id = M.uid(); p.name += ' (Kopie)'; } else cloud.detach(r); ui.putLocal(p); return done('Liegt jetzt als eigenes Projekt auf dem Handy.'); }
         if (m === 'rm') return dialog('Kopie löschen?', `<p>Die Kopie von „${esc(name)}“ wird vom Handy gelöscht.${r.pending ? ` <b>${r.pending} deiner Änderungen wurden nie übertragen und gehen verloren.</b>` : ''}</p>`, () => { cloud.detach(r); Br.remove(id); ui.home(); }, 'Löschen', true);
         const take = m === 'off'; dialog(take ? 'Projekt offline nehmen?' : 'Online-Projekt löschen?', `<p>${take ? `„${esc(name)}“ gibt es danach nur noch auf diesem Handy. Alle anderen verlieren den Zugriff.` : `„${esc(name)}“ wird für alle vom Server gelöscht. Ein Admin kann es aus dem Papierkorb zurückholen.`}</p>`, g => {
-          const er = $('.err'); er.textContent = 'Einen Moment …'; (async () => { try { if (take) await cloud.sync(r); await cloud.removeOnline(r); const p = structuredClone(cloud.full(r)); cloud.detach(r); if (take) ui.putLocal(p); else Br.remove(id); done(take ? 'Das Projekt ist jetzt offline.' : 'Online-Projekt gelöscht.'); } catch (e) { er.textContent = e.message; } })(); return 'Einen Moment …';
+          const er = $('.err'); er.textContent = 'Einen Moment …'; (async () => { try { if (take) { await cloud.sync(r); await cloud.fetchPhotos(r); } await cloud.removeOnline(r); const p = structuredClone(cloud.full(r)); cloud.detach(r); if (take) ui.putLocal(p); else Br.remove(id); done(take ? 'Das Projekt ist jetzt offline.' : 'Online-Projekt gelöscht.'); } catch (e) { er.textContent = e.message; } })(); return 'Einen Moment …';
         }, take ? 'Offline nehmen' : 'Löschen', true);
       };
     },

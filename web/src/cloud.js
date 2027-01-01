@@ -1,7 +1,7 @@
 // Online-Projekte: Anmeldung, Projektliste, Abgleich und Offline-Kopien. Ohne Oberfläche, damit alles testbar bleibt.
 // Ein Online-Projekt ist lokal ein Datensatz { project, state, hidden, keep, server, user, … }; die Rechenregeln stehen in abgleich.js.
 import { newState, stamp, prepare, finish, diff, toFlat, fromFlat, setGroups, fullPerms, canEdit } from './abgleich.js';
-import { FORMAT, VERSION, takeHidden, withHidden } from './model.js';
+import { FORMAT, VERSION, takeHidden, withHidden, allPhotos } from './model.js';
 import { address, nonce, proof, serverUrl } from './vertrauen.js';
 export { serverUrl };
 
@@ -23,14 +23,14 @@ export function applyOps(project, ops) {
   const { floors, ...head } = project; return fromFlat(flat, head);
 }
 
-/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, probe, download, upload } aus bridge.js; on: { change(), foreign(rec, ops), note(text), idle() } */
+/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, probe, download, upload, pics } aus bridge.js; on: { change(), foreign(rec, ops), note(text), idle() } */
 export class Cloud {
   constructor(env, on) { Object.assign(this, { env, on, recs: new Map(), list: [], account: null, net: 'aus', current: null, creating: new Set() }); }
 
   // ---- Laden und Speichern ----
   restore(account, wraps) {
     this.account = account?.server ? account : null; this.list = this.account?.list || []; if (this.loggedIn) this.net = 'offline';
-    for (const w of wraps) if (w?.project?.id && w.state) this.recs.set(w.project.id, { ...w, pending: stamp(w.state, withHidden(w.project, w.hidden || [])) });
+    for (const w of wraps) if (w?.project?.id && w.state) { const r = { ...w }; r.pending = this.count(r); this.recs.set(w.project.id, r); }
   }
   get loggedIn() { return !!this.account?.token; }
   /** Mit einem Startpasswort angemeldet: Bis zum eigenen Passwort lässt der Server nichts anderes zu. */
@@ -40,12 +40,14 @@ export class Cloud {
   /** Gehört die Kopie zum angemeldeten Konto? Nur dann wird abgeglichen. */
   mine(rec) { return this.loggedIn && !this.locked && !rec.dead && rec.server === this.account.server && rec.user === this.account.user.id; }
   full(rec) { return withHidden(rec.project, rec.hidden); }
+  /** Was noch nicht auf dem Server ist: Änderungen und Fotos (up), deren Bild noch fehlt. */
+  count(rec) { const ids = rec.up?.length ? new Set(allPhotos(rec.project).map(o => o.id)) : null; return stamp(rec.state, withHidden(rec.project, rec.hidden || [])) + (ids ? rec.up.filter(i => ids.has(i)).length : 0); }
   /** Nach jeder Bearbeitung und nach jedem Abgleich. Ohne gewünschte Kopie bleibt nur liegen, was noch nicht übertragen ist. */
   store(rec) {
-    rec.pending = stamp(rec.state, this.full(rec)); const id = rec.project.id;
+    rec.pending = this.count(rec); const id = rec.project.id;
     if (!rec.keep && !rec.pending && this.current !== rec) { this.env.remove(id); return true; }
-    const { project, state, hidden, keep, server, user, lead, dead, at } = rec;
-    return this.env.save(id, JSON.stringify({ format: WRAP, v: VERSION, id, project, state, hidden, keep, server, user, lead, dead, at }));
+    const { project, state, hidden, keep, server, user, lead, dead, at, up } = rec;
+    return this.env.save(id, JSON.stringify({ format: WRAP, v: VERSION, id, project, state, hidden, keep, server, user, lead, dead, at, up: up?.length ? up : undefined }));
   }
   perms(rec) { return rec?.state.perms || fullPerms(); }
 
@@ -115,7 +117,7 @@ export class Cloud {
         const [l, o] = await Promise.all([this.api('GET', '/projects'), this.isAdmin ? this.api('GET', '/admin/overview').catch(() => null) : null]); this.list = l.projects; this.overview = o; this.saveAccount(); this.on.change();
         for (const rec of [...this.recs.values()]) if (rec !== this.current && this.mine(rec)) {
           const e = this.list.find(x => x.id === rec.project.id); if (e) rec.lead = e.lead;
-          if (rec.pending || !e || e.rev !== rec.state.since || e.epoch !== rec.state.epoch) await this.sync(rec).catch(() => {});
+          if (rec.pending || !e || e.rev !== rec.state.since || e.epoch !== rec.state.epoch) await this.sync(rec).catch(() => {}); else if (rec.keep && this.env.pics && !this.env.pics.metered()) this.fetchPhotos(rec).catch(() => {});
         }
       } finally { this.refreshing = null; }
     })());
@@ -136,7 +138,7 @@ export class Cloud {
       let made; try { made = await this.api('POST', '/projects', { project }, { ms: 60000 }); }
       catch (e) { // Antwort beim letzten Versuch verloren gegangen? Dann liegt das Projekt schon dort.
         if (e.code !== 'exists') throw e; this.list = (await this.api('GET', '/projects')).projects; if (!this.entry(project.id)?.lead) throw e; made = { id: project.id }; }
-      const shell = { ...project, floors: [] }, rec = { project: shell, state: newState(), hidden: [], keep: true, server: this.account.server, user: this.account.user.id, lead: true, fresh: true, pending: 0 };
+      const shell = { ...project, floors: [] }, rec = { project: shell, state: newState(), hidden: [], keep: true, server: this.account.server, user: this.account.user.id, lead: true, fresh: true, pending: 0, up: allPhotos(project).map(o => o.id).filter(i => this.env.pics?.has(i)) };
       await this.sync(rec); rec.project = project; rec.at = Date.now(); this.recs.set(made.id, rec); this.store(rec); this.refresh().catch(() => {}); return rec;
     } finally { this.creating.delete(project.id); }
   }
@@ -155,7 +157,7 @@ export class Cloud {
           if (rec === this.current) await this.on.idle(); // nicht mitten in eine Ziehbewegung oder Eingabe hinein
           const now = this.full(rec), before = toFlat(now), next = finish(rec.state, sent, now, res), ops = rec.fresh ? [] : diff(before, toFlat(next));
           if (rec.fresh || ops.length) { rec.hidden = takeHidden(next); if (ops.length) next.updated = Date.now(); rec.project = next; }
-          Object.assign(rec, { fresh: false, lead: res.lead, online: res.online || [], at: Date.now(), dead: undefined });
+          Object.assign(rec, { fresh: false, lead: res.lead, online: res.online || [], at: Date.now(), dead: undefined, photos: !!res.kinds?.includes('photo') });
           if (this.recs.get(next.id) === rec) this.store(rec);
           if (ops.length) this.on.foreign(rec, ops);
           const say = [...new Set((res.results || []).map(r => r.message).filter(Boolean))]; if (say.length) this.on.note(say.slice(0, 2).join(' ') + (say.length > 2 ? ` (${say.length - 2} weitere Hinweise)` : ''));
@@ -164,7 +166,37 @@ export class Cloud {
         if (this.recs.get(rec.project.id) === rec && (e.code === 'gone' || e.code === 'access')) { rec.dead = e.code; this.store(rec); }
         throw e;
       } finally { rec.busy = null; this.on.change(); }
+      this.sendPhotos(rec); if (rec.keep && !this.env.pics?.metered()) this.fetchPhotos(rec).catch(() => {});
     })());
+  }
+
+  // ---- Fotos der Wände: die Bilder gehen einzeln hinüber, nachdem der Abgleich das Foto angelegt hat ----
+  async picture(rec, id, how) {
+    const a = this.account; let r; try { r = await this.env.pics[how](id, `${a.server}/api/projects/${rec.project.id}/photos/${id}`, { Authorization: 'Bearer ' + a.token }, a.pin || ''); } catch (e) { throw lost(e); }
+    if (r.status >= 200 && r.status < 300) return; let j = null; try { j = JSON.parse(r.body); } catch { /* keine Antwort von Raumader */ } throw new ApiError(r.status, j?.error || 'server', String(j?.message || 'Der Server hat das Foto abgelehnt.'));
+  }
+  async sendPhotos(rec) {
+    const pics = this.env.pics; if (!pics || rec.sending || !rec.photos || !this.mine(rec)) return; rec.sending = true;
+    try {
+      const there = () => rec.state.shadow.filter(o => o.k === 'photo').map(o => o.id);
+      // Einmal je Sitzung nachsehen, ob dem Server Bilder fehlen, die hier liegen, etwa nach einem eingespielten Backup
+      if (!rec.looked && there().some(pics.has) && canEdit(rec.state.perms, 'photo')) { const { ids } = await this.api('GET', `/projects/${rec.project.id}/photos`), on = new Set(ids); rec.looked = true; rec.up = [...new Set([...(rec.up || []), ...there().filter(i => !on.has(i) && pics.has(i))])].filter(i => !on.has(i)); this.store(rec); }
+      for (let id; (id = rec.up?.find(i => there().includes(i)));) {
+        try { if (pics.has(id)) await this.picture(rec, id, 'send'); } catch (e) { if (e.code !== 'input' && e.code !== 'size') { if (e.code === 'full') this.on.note(e.message); throw e; } this.on.note(e.message); }
+        rec.up = rec.up.filter(i => i !== id); this.store(rec); this.on.change();
+      }
+    } catch { /* beim nächsten Abgleich wieder */ } finally { rec.sending = false; if (!rec.keep && !rec.pending && this.current !== rec && this.recs.get(rec.project.id) === rec) this.recs.delete(rec.project.id); }
+  }
+  /** Ein Bild holen; gleichzeitige Anfragen nach demselben teilen sich eine Übertragung. */
+  loadPhoto(rec, id) {
+    const m = (this.loading ??= new Map()); if (this.env.pics.has(id)) return Promise.resolve(); if (!this.mine(rec)) return Promise.reject(new ApiError(0, 'offline', OFFLINE));
+    if (!m.has(id)) m.set(id, this.picture(rec, id, 'load').finally(() => m.delete(id))); return m.get(id);
+  }
+  /** Alle fehlenden Bilder holen. Scheitert eines, kommen die übrigen trotzdem; danach wird der Fehler gemeldet. */
+  async fetchPhotos(rec) {
+    const pics = this.env.pics; if (!pics) return; let bad;
+    for (const o of allPhotos(rec.project)) if (!pics.has(o.id)) try { await this.loadPhoto(rec, o.id); } catch (e) { bad ??= e; if (!e.status) break; }
+    if (bad) throw bad;
   }
 
   /** Offenes Projekt: sofort abgleichen, dann auf Änderungen der anderen warten. Bei schlechtem Netz in wachsenden Abständen neu versuchen. */

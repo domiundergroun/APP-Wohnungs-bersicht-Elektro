@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as M from '../src/model.js'; import * as V from '../src/verteiler.js'; import { materialList, frames, clips, panelWiring } from '../src/material.js';
-import { demoProject } from '../src/demo.js'; import { csv, report } from '../src/export.js';
+import { DEV } from '../src/catalog.js'; import { demoProject } from '../src/demo.js'; import { csv, report } from '../src/export.js';
 const setup = () => { const p = M.newProject('x'), f = p.floors[0]; M.addRoom(f, { name: 'Raum', pts: M.rect(0, 0, 500, 300) }); return { p, f, at: (t, x, o) => M.addDevice(f, t, { x, y: 1 }, { off: x, ...o }) }; };
 const qty = (p, re) => materialList(p).groups.flatMap(g => g.items).filter(i => re.test(i.name)).reduce((s, i) => s + i.qty, 0);
 
@@ -30,6 +30,15 @@ test('Verteiler: Hülsen decken jedes Aderende, Phasenschiene ist kein Draht', (
 test('Berechnete Zuleitung und Klemmblock stehen in der Liste', () => {
   const { p, f, at } = setup(), d = at('verteiler', 250), z = V.addPart(f, d, 'zuleit'); assert.equal(qty(p, /^Zuleitung/), 0);
   z.amp = 63; z.cable = V.writeSupply({ m: 12, kva: 14.5, geraet: 'SLS', drop: 1 }, 'NYM-J 5×16'); assert.equal(qty(p, /^Zuleitung NYM-J 5×16$/), 14); assert.equal(qty(p, /^Klemmblock Zuleitung/), 1);
+});
+test('Nur Installationsmaterial: keine Geräte, Möbel, Sanitärobjekte, Türen und Fenster', () => {
+  const { p, f, at } = setup(); for (const t of Object.keys(DEV)) at(t, 250); M.addOpening(f, 'tuer', { x: 100, y: 1 }); const names = materialList(p).groups.flatMap(g => g.items.map(i => i.name));
+  for (const t of ['tv', 'herd', 'spuelm', 'waschm', 'trockner', 'kuehl', 'treppe', 'waschbecken', 'wc', 'dusche', 'wanne', 'spuele', 'boiler', 'heizkoerper', 'handtuch', 'therme', 'waermepumpe', 'klima', 'router']) assert.ok(!names.includes(DEV[t].name), t);
+  for (const n of [DEV.wallbox.name, 'Kaltwasseranschluss', 'Heizkreisverteiler', 'Rauchmelder', 'Einbaustrahler', 'Herdanschlussdose unterputz, 5-polig']) assert.ok(names.includes(n), n); assert.ok(!names.includes('Tür'));
+});
+test('CEE-Steckdosen stehen bei den Steckdosen', () => {
+  const had = DEV.cee16; DEV.cee16 ??= { ...DEV.steckdose_fr, id: 'cee16', name: 'CEE-Steckdose 16 A' };
+  try { const { p, at } = setup(); at('cee16', 100); at('cee16', 200); const g = materialList(p).groups.find(g => g.name === 'Steckdosen und Auslässe'); assert.deepEqual(g.items.map(i => [i.name, i.qty]), [[DEV.cee16.name, 2]]); } finally { if (!had) delete DEV.cee16; }
 });
 test('Beispielwohnung: Liste ist vollständig und sauber, auch in CSV und PDF', () => {
   const p = demoProject(), before = JSON.stringify(p), { groups } = materialList(p); assert.equal(JSON.stringify(p), before);

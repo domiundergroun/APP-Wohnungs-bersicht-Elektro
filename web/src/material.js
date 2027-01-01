@@ -1,6 +1,6 @@
 // Materialliste: leitet aus Plan und Verteilern ab, was einzukaufen ist. Reine Rechenlogik ohne Oberfläche.
 // Ergebnis ist eine Liste von Gruppen: [{ name, items: [{ name, qty, unit, hint }] }]. Mengen mit Reserve nennen das im Hinweis.
-import { DEV, CATS, LINES, OPEN } from './catalog.js';
+import { DEV, CATS, LINES } from './catalog.js';
 import { materials, linePath3, byId } from './model.js';
 import { fmt } from './util.js';
 import { isPanel, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
@@ -28,6 +28,9 @@ const USE = {
 };
 const SOCKETS = ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_usb', 'steckdose_fr', 'bodendose', 'herd400', 'festanschluss'];
 const SWITCHES = ['aus', 'wechsel', 'serie', 'kreuz', 'taster', 'dimmer', 'jalousie', 'schluessel', 'thermostat'];
+// Nur Installationsmaterial: keine Geräte, Möbel, Sanitärobjekte, Heizkörper, Türen und Fenster. Fest angeschlossene Teile aus diesen Bereichen stehen hier als Ausnahme.
+const KEEP = ['wallbox', 'sonstiges', 'netzschrank', 'hkv'], isCee = t => /^cee/.test(t);
+export const isMaterial = t => KEEP.includes(t) || (!DEV[t].real && DEV[t].cat !== 'geraet' && t !== 'router');
 const RASTER = 7.1, MAX = 5; // Abstand der Dosen unter einem gemeinsamen Rahmen in cm (71 mm), größter üblicher Rahmen
 
 const spare = n => Math.ceil(n * 1.1), ten = n => Math.ceil(spare(n) / 10 - 1e-9) * 10, mm2 = v => String(v).replace('.', ',') + ' mm²';
@@ -96,6 +99,7 @@ export function materialList(p) {
     const u = USE[t]; if (!u) continue; const g = SOCKETS.includes(t) ? group.s : SWITCHES.includes(t) ? group.w : DEV[t].cat === 'daten' ? group.d : group.l;
     for (const [k, q] of Object.entries(u.parts)) add(g, k, q * n); if (u.box) add(box, u.box, n * (u.gangs || 1));
   }
+  for (const [t, n] of Object.entries(m.dev)) if (isCee(t)) add(group.s, DEV[t].name, n);
   let bare = 0;
   for (const f of p.floors) {
     for (const [k, n] of frames(f)) add(frame, k, n); clamps(f, klem); const on = powered(f); bare += f.devices.filter(d => needsPower(d) && !on.has(d.id)).length;
@@ -105,7 +109,7 @@ export function materialList(p) {
   put('Steckdosen und Auslässe', pcs(group.s)); put('Schalter und Regler', pcs(group.w)); put('Datendosen', pcs(group.d));
   put('Rahmen', [...frame].sort((a, b) => a[0] - b[0]).map(([k, qty]) => ({ name: `Abdeckrahmen ${k}-fach`, qty, unit: 'Stück', hint: '' })));
   // Alles ohne eigene Zutaten bleibt als fertiges Bauteil stehen
-  const rest = new Map(), size = new Map(); for (const [t, n] of Object.entries(m.dev)) if (!USE[t] && !isPanel({ type: t })) { const c = DEV[t].cat; (rest.get(c) ?? rest.set(c, new Map()).get(c)).set(DEV[t].name, n); }
+  const rest = new Map(), size = new Map(); for (const [t, n] of Object.entries(m.dev)) if (!USE[t] && !isCee(t) && !isPanel({ type: t }) && isMaterial(t)) { const c = DEV[t].cat === 'geraet' ? 'strom' : DEV[t].cat; (rest.get(c) ?? rest.set(c, new Map()).get(c)).set(DEV[t].name, n); }
   const el = new Map([...group.l, ...(rest.get('strom') ?? [])]); rest.delete('strom');
   put('Weitere Elektrobauteile', pcs(el)); for (const c of ['licht', 'daten']) { if (rest.has(c)) put(c === 'daten' ? 'Netzwerkgeräte' : CATS[c].name, pcs(rest.get(c))); rest.delete(c); }
   const line = cats => Object.entries(m.line).filter(([t]) => cats.includes(LINES[t].cat)).map(([t, n]) => ({ name: LINES[t].name, qty: spare(n), unit: 'm', hint: `gezeichnet ${fmt(n, 1)} m, plus 10 %` }));
@@ -129,7 +133,7 @@ export function materialList(p) {
     ...num(fer).map(([mm, n]) => ({ name: `Aderendhülse ${mm2(mm)}, isoliert`, qty: ten(n), unit: 'Stück', hint: `${n} Aderenden, plus 10 %` })),
     ...num(twin).map(([mm, n]) => ({ name: `Zwillings-Aderendhülse 2 × ${mm2(mm)}`, qty: ten(n), unit: 'Stück', hint: `${n} Klemmen mit zwei Adern, plus 10 %` }))]);
   put('Wasser- und Heizungsleitungen', line(['wasser', 'heizung']));
-  for (const [c, l] of rest) put(CATS[c].name, pcs(l)); put('Türen und Fenster', pcs(new Map(Object.entries(m.open).map(([t, n]) => [OPEN[t].name, n]))));
+  for (const [c, l] of rest) put(CATS[c].name, pcs(l));
   if (bare) notes.push(`${bare} ${bare === 1 ? 'Bauteil hat' : 'Bauteile haben'} noch keine Stromleitung. Leitungen, Nagelschellen und Klemmen dafür fehlen in der Liste.`);
   if (guess.length) notes.push(`${guess.join(', ')}: noch nicht verdrahtet. Draht, Hülsen und Phasenschienen sind nach dem üblichen Aufbau gerechnet.`);
   if (gap.length) notes.push(`Noch nicht angeschlossen, Draht dafür fehlt in der Liste: ${gap.join('; ')}.`);

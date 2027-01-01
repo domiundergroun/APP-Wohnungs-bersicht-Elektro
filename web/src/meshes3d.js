@@ -28,6 +28,10 @@ const K = {
   switch(g, o) { const n = o.t.n; g.add(frame()); const w = 5.9 / n; for (let i = 0; i < n; i++) { const r = rbox(w - .15, 5.9, .7, .25, MAT.white, (i - (n - 1) / 2) * w, 0, 1.05); r.rotation.x = .06; g.add(r); } },
   dimmer(g) { g.add(frame(), cyl(2, 1.4, MAT.white, 0, 0, 1.6, 'z')); g.add(box(.3, 1, .1, MAT.dark, 0, 1.2, 2.35)); },
   plate(g, o) { g.add(rbox(o.w, o.h, Math.max(o.d, 1), .4, MAT.white, 0, 0, Math.max(o.d, 1) / 2)); if (o.w > 9) g.add(cyl(1.1, .2, MAT.led, 0, o.h * .28, o.d + .05, 'z')); },
+  cee(g, o) { const { w, h, d } = o, r = w * .42, c = new THREE.Group(); g.add(rbox(w, h, d * .55, .8, MAT.steel, 0, 0, d * .275)); // rote Dose mit Klappdeckel, schräg nach unten wie am echten Gehäuse
+    c.add(cyl(r, d * .5, MAT.red, 0, 0, d * .25, 'z'), cyl(r + .5, .9, MAT.red, 0, 0, d * .48, 'z'), cyl(r + .5, .8, MAT.red, 0, .3, d * .56, 'z'), box(r, .9, 1.2, MAT.red, 0, r + .6, d * .5)); c.position.set(0, -h * .1, d * .5); c.rotation.x = .28; g.add(c); },
+  wallbox(g, o) { const { w, h, d } = o; g.add(rbox(w, h, d * .8, 2.5, MAT.white, 0, 0, d * .4), rbox(w - 5, h * .5, .8, .4, MAT.black, 0, h * .17, d * .8), ringZ(4, .35, MAT.led, 0, h * .2, d * .84), cyl(3, 3.5, MAT.dark, 0, -h * .27, d * .85, 'z'), cyl(1.9, 8, MAT.dark, 0, -h * .27, d + 2, 'z'));
+    const k = new THREE.CatmullRomCurve3([[0, -h * .27, d + 5], [1, -h * .6, d + 4], [w * .6, -h * .95, d * .8], [w * .95, -h * .2, d * .5], [w * .8, h * .35, d * .5], [w * .55, h * .1, d * .4]].map(p => new THREE.Vector3(...p))); g.add(mesh(G(`evk${w},${h},${d}`, () => new THREE.TubeGeometry(k, 48, .8, 8)), MAT.dark, 0, 0, 0)); },
   data(g, o) { const n = o.t.n; g.add(frame(), rbox(5.8, 5.8, .5, .3, MAT.white, 0, 0, .9)); for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 2.6; g.add(o.t.round ? cyl(.7, .4, MAT.steel, x, 0, 1.3, 'z') : box(1.5, 1.2, .2, MAT.dark, x, -.5, 1.12)); } },
   floorbox(g) { g.add(rbox(14, .8, 14, .3, MAT.steel, 0, .4, 0), box(9, .1, 9, MAT.dark, 0, .82, 0)); },
   pir(g) { g.add(rbox(8, 8, 3, .8, MAT.white, 0, 0, 1.5), sph(3, MAT.off, 0, -1, 3.5)); },

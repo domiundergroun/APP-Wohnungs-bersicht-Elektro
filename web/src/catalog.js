@@ -29,6 +29,9 @@ add('steckdose_fr', 'strom', 'Feuchtraum-Steckdose', 'wall', 8, 5, 8, 105, schuk
 add('steckdose_usb', 'strom', 'Steckdose mit USB', 'wall', 8, 1, 8, 30, schuko + cap('USB', 22, 18), 'socket', { n: 1 });
 add('bodendose', 'strom', 'Bodensteckdose', 'floor', 14, 14, 1, 0, '<rect x="-30" y="-30" width="60" height="60" rx="4"/><path d="M-16 8a16 16 0 0 1 32 0M0 -8V-18M-18 -8H18"/>', 'floorbox');
 add('herd400', 'strom', 'Herdanschluss 400 V', 'wall', 8, 2, 8, 60, box('400V', 20), 'plate');
+add('cee16', 'strom', 'CEE-Steckdose 16 A', 'wall', 8, 9, 13, 110, arc + '<path d="M-30 -32H30M-12 -32V-41M12 -32V-41"/>' + cap('CEE16', 22, 19), 'cee');
+add('cee32', 'strom', 'CEE-Steckdose 32 A', 'wall', 10, 10, 15, 110, arc + '<path d="M-30 -32H30M-12 -32V-41M12 -32V-41"/>' + cap('CEE32', 22, 19), 'cee');
+add('wallbox', 'strom', 'Wallbox 11 kW', 'wall', 26, 12, 40, 110, box('EV', 28), 'wallbox');
 add('festanschluss', 'strom', 'Festanschluss / Auslass', 'wall', 8, 1, 8, 105, '<circle cx="0" cy="-8" r="9" class="f"/><path d="M0 -17V-50"/>', 'plate');
 add('aus', 'strom', 'Schalter (Aus)', 'wall', 8, 1, 8, 105, sw(), 'switch', { n: 1, sw: 1 });
 add('wechsel', 'strom', 'Wechselschalter', 'wall', 8, 1, 8, 105, sw('<path d="M-9 9L-34 34L-44 24"/>'), 'switch', { n: 1, sw: 1 });
@@ -95,7 +98,6 @@ add('waschm', 'geraet', 'Waschmaschine', 'wall', 60, 60, 85, 0, '<rect x="-50" y
 add('trockner', 'geraet', 'Trockner', 'wall', 60, 60, 85, 0, '<rect x="-50" y="-50" width="100" height="100"/><circle cx="0" cy="0" r="30"/><text x="0" y="0" font-size="24">TR</text>', 'washer', { real: 1 });
 add('kuehl', 'geraet', 'Kühlschrank', 'wall', 60, 65, 180, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M0 -26V26M-22 -13L22 13M22 -13L-22 13"/>', 'fridge', { real: 1 });
 add('tv', 'geraet', 'Fernseher', 'wall', 123, 6, 71, 90, '<rect x="-50" y="-50" width="100" height="100"/>', 'tv', { real: 1 });
-add('wallbox', 'geraet', 'Wallbox', 'wall', 26, 12, 40, 110, box('EV', 28), 'plate');
 add('treppe', 'geraet', 'Treppe', 'floor', 100, 300, 280, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M-50 -37H50M-50 -25H50M-50 -12H50M-50 0H50M-50 12H50M-50 25H50M-50 37H50M0 44V-44M-10 -36L0 -46L10 -36"/>', 'stairs', { real: 1 });
 add('sonstiges', 'geraet', 'Sonstiger Anschluss', 'wall', 8, 2, 8, 105, box('?', 32), 'plate');
 export const DEV = D;
@@ -117,6 +119,7 @@ export const LINES = {
   nym515: { name: 'Strom NYM-J 5×1,5', cat: 'strom', color: '#A83E12', top: 30, r: 0.6 },
   nym325: { name: 'Strom NYM-J 3×2,5', cat: 'strom', color: '#E8871E', top: 30, r: 0.6 },
   nym525: { name: 'Strom NYM-J 5×2,5', cat: 'strom', color: '#7A2E0E', top: 30, r: 0.8 },
+  nym56:  { name: 'Strom NYM-J 5×6', cat: 'strom', color: '#8E2A5B', top: 30, r: 1 },
   cat7:   { name: 'Netzwerk Cat 7', cat: 'daten', color: '#1F9D5B', z: 15, dash: '10 5', r: 0.5 },
   tel:    { name: 'Telefon J-Y(St)Y', cat: 'daten', color: '#6B9E1F', z: 15, dash: '3 4', r: 0.4 },
   koax:   { name: 'Koax TV/SAT', cat: 'daten', color: '#0F766E', z: 15, dash: '10 4 2 4', r: 0.5 },

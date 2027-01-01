@@ -130,7 +130,7 @@ export function setupAdmin(cloud, ui, konto) {
   }
   /** Alles, was die Person zum Anmelden braucht. Die App liest den Text beim Einfügen in das Adressfeld wieder aus. */
   function invite(u, pw) {
-    const a = cloud.account, text = `Zugang zu Raumader\n\nApp laden: ${APP}\n\nIn der App „Online arbeiten“ antippen und diese ganze Nachricht in das Feld „Benutzername“ einfügen.\n\nAdresse: ${inviteOf(a.server, a.pin)}${u ? `\nBenutzername: ${u.user}\nStartpasswort: ${pw}\n\nBeim ersten Anmelden legst du ein eigenes Passwort fest.` : '\n\nDanach „Zugang beantragen“ antippen.'}`;
+    const a = cloud.account, text = `Zugang zu Raumader\n\nApp laden: ${APP}\n\nIn der App „Anmelden“ antippen und diese ganze Nachricht in das Feld „Benutzername“ einfügen.\n\nAdresse: ${inviteOf(a.server, a.pin)}${u ? `\nBenutzername: ${u.user}\nStartpasswort: ${pw}\n\nBeim ersten Anmelden legst du ein eigenes Passwort fest.` : '\n\nDanach „Zugang beantragen“ antippen.'}`;
     win(u ? `Einladung für ${u.name}` : 'Einladung', `<pre class="code">${esc(text)}</pre><p class="hint">${u ? 'Schick sie nur an diese Person. Das Startpasswort gilt bis zur ersten Anmeldung und wird danach nicht mehr angezeigt.' : 'Neue Konten musst du trotzdem erst freischalten.'}</p>`, () => { Br.shareText(text); return false; }, 'Teilen');
   }
 

@@ -23,13 +23,13 @@ export function applyOps(project, ops) {
   const { floors, ...head } = project; return fromFlat(flat, head);
 }
 
-/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, probe, download, upload, pics } aus bridge.js; on: { change(), foreign(rec, ops), note(text), idle() } */
+/** env: { save(id, json), remove(id), saveAccount(obj|null), fetch, probe, download, upload, pics } aus bridge.js, wants(id): von selbst eine Offline-Kopie anlegen?; on: { change(), foreign(rec, ops), note(text), idle() } */
 export class Cloud {
-  constructor(env, on) { Object.assign(this, { env, on, recs: new Map(), list: [], account: null, net: 'aus', current: null, creating: new Set() }); }
+  constructor(env, on) { Object.assign(this, { env, on, recs: new Map(), list: [], account: null, net: 'aus', current: null, creating: new Set(), getting: new Map(), patience: env.patience ?? 20000 }); }
 
   // ---- Laden und Speichern ----
   restore(account, wraps) {
-    this.account = account?.server ? account : null; this.list = this.account?.list || []; if (this.loggedIn) this.net = 'offline';
+    this.account = account?.server ? account : null; this.list = this.account?.list || []; if (this.loggedIn) this.net = 'offline'; else if (this.account?.expired) this.net = 'login';
     for (const w of wraps) if (w?.project?.id && w.state) { const r = { ...w }; r.pending = this.count(r); this.recs.set(w.project.id, r); }
   }
   get loggedIn() { return !!this.account?.token; }
@@ -62,7 +62,7 @@ export class Cloud {
       const e = new ApiError(r.status, j.error, String(j.message || 'Der Server hat die Anfrage abgelehnt.')); throw e;
     } catch (e) {
       const x = lost(e);
-      if (token && token === this.account?.token) { if (x.status === 401 && x.code === 'auth') { this.account.token = ''; this.saveAccount(); this.setNet('login'); } else if (x.code === 'change') { this.account.user = { ...this.account.user, mustChange: true }; this.saveAccount(); this.setNet('change'); } else if (!x.status && !signal?.aborted) this.setNet(x.code === 'pin' ? 'pin' : 'offline'); }
+      if (token && token === this.account?.token) { if (x.status === 401 && x.code === 'auth') { Object.assign(this.account, { token: '', expired: true }); this.saveAccount(); this.setNet('login'); } else if (x.code === 'change') { this.account.user = { ...this.account.user, mustChange: true }; this.saveAccount(); this.setNet('change'); } else if (!x.status && !signal?.aborted) this.setNet(x.code === 'pin' ? 'pin' : 'offline'); }
       throw x;
     } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
   }
@@ -95,6 +95,7 @@ export class Cloud {
   async login(server, user, password, device, otp, pin = '') {
     const r = await this.api('POST', '/login', { user, password, device, ...(otp ? { otp } : {}) }, { server, token: '', pin });
     if (this.account?.server !== server || this.account?.user?.id !== r.user.id) this.list = [];
+    for (const rec of this.recs.values()) if (rec.user === r.user.id && rec.server !== server) { rec.server = server; this.store(rec); } // dasselbe Konto unter neuer Adresse, etwa nach einem Umzug des Servers
     this.account = { server, pin, token: r.token, user: r.user }; this.overview = null; this.net = this.locked ? 'change' : 'online'; this.saveAccount(); this.on.change(); await this.refresh();
   }
   async password(old, password) { await this.api('POST', '/password', { old, password }); this.account.user = { ...this.account.user, mustChange: false }; this.saveAccount(); this.setNet('online'); if (this.current) this.watch(this.current); this.refresh().catch(() => {}); }
@@ -116,26 +117,38 @@ export class Cloud {
         const me = await this.api('GET', '/me'); this.account.user = me.user; if (this.locked) { this.saveAccount(); return this.setNet('change'); }
         const [l, o] = await Promise.all([this.api('GET', '/projects'), this.isAdmin ? this.api('GET', '/admin/overview').catch(() => null) : null]); this.list = l.projects; this.overview = o; this.saveAccount(); this.on.change();
         for (const rec of [...this.recs.values()]) if (rec !== this.current && this.mine(rec)) {
+          if (this.net === 'offline') return; // gleich wieder abgerissen, beim nächsten Mal weiter
           const e = this.list.find(x => x.id === rec.project.id); if (e) rec.lead = e.lead;
           if (rec.pending || !e || e.rev !== rec.state.since || e.epoch !== rec.state.epoch) await this.sync(rec).catch(() => {}); else if (rec.keep && this.env.pics && !this.env.pics.metered()) this.fetchPhotos(rec).catch(() => {});
         }
+        this.fill();
       } finally { this.refreshing = null; }
     })());
+  }
+
+  /** Zugeteilte Projekte von selbst aufs Handy holen, damit sie sich später auch ohne Verbindung öffnen. */
+  async fill() {
+    if (this.filling || !this.env.wants) return; this.filling = true; const open = e => this.net === 'online' && this.loggedIn && !this.recs.has(e.id) && !this.creating.has(e.id) && this.env.wants(e.id);
+    try { for (const e of [...this.list].sort((a, b) => b.updated - a.updated).slice(0, 40)) if (open(e)) { await this.fetchProject(e.id, true); this.on.change(); } } catch { /* beim nächsten Mal weiter */ } finally { this.filling = false; }
   }
 
   // ---- Projekte ----
   entry(id) { return this.list.find(e => e.id === id); }
   /** Online-Projekt vom Server holen; keep: Offline-Kopie behalten. */
-  async fetchProject(id, keep) {
+  fetchProject(id, keep) { // gleichzeitige Anfragen nach demselben Projekt ergeben einen Datensatz
+    if (!this.getting.has(id)) this.getting.set(id, this.get(id, keep).finally(() => this.getting.delete(id)));
+    return this.getting.get(id).then(rec => { if (keep && !rec.keep) { rec.keep = true; this.store(rec); } return rec; });
+  }
+  async get(id, keep) {
     const e = this.entry(id), project = { format: FORMAT, v: VERSION, id, name: e?.name || 'Projekt', created: Date.now(), updated: e?.updated || Date.now(), floors: [] };
     const rec = { project, state: newState(), hidden: [], keep, server: this.account.server, user: this.account.user.id, lead: !!e?.lead, fresh: true, pending: 0 };
-    await this.sync(rec); this.recs.set(id, rec); this.store(rec); return rec;
+    await this.sync(rec); if (this.recs.has(id)) return this.recs.get(id); this.recs.set(id, rec); this.store(rec); return rec;
   }
   /** Projekt vom Gerät online stellen. Bearbeitungen während des Hochladens bleiben erhalten. */
   async publish(project) {
     if (this.creating.has(project.id)) return null; this.creating.add(project.id);
     try {
-      let made; try { made = await this.api('POST', '/projects', { project }, { ms: 60000 }); }
+      let made; try { made = await this.api('POST', '/projects', { project }, { ms: 180000 }); }
       catch (e) { // Antwort beim letzten Versuch verloren gegangen? Dann liegt das Projekt schon dort.
         if (e.code !== 'exists') throw e; this.list = (await this.api('GET', '/projects')).projects; if (!this.entry(project.id)?.lead) throw e; made = { id: project.id }; }
       const shell = { ...project, floors: [] }, rec = { project: shell, state: newState(), hidden: [], keep: true, server: this.account.server, user: this.account.user.id, lead: true, fresh: true, pending: 0, up: allPhotos(project).map(o => o.id).filter(i => this.env.pics?.has(i)) };
@@ -147,13 +160,16 @@ export class Cloud {
   async removeOnline(rec) { await this.api('DELETE', `/projects/${rec.project.id}`); this.list = this.list.filter(e => e.id !== rec.project.id); this.saveAccount(); }
 
   // ---- Abgleich ----
+  /** Meist reicht eine kurze Frist, danach ist die Verbindung tot. Ist sie nur langsam, wächst die Frist mit jedem Versuch. */
   sync(rec) {
     if (rec.busy) { rec.again = true; return rec.busy; }
+    const stop = (rec.halt = new AbortController()), limit = () => Math.max(rec.wait ?? 0, this.patience * (rec.fresh ? 3 : 1));
     return (rec.busy = (async () => {
+      let ms, t0;
       try {
         do {
           rec.again = false; const { sent, body } = prepare(rec.state, this.full(rec)); body.ops = rec.fresh ? [] : body.ops.filter(o => own(rec.state, o));
-          const res = await this.api('POST', `/projects/${rec.project.id}/sync`, body, { ms: 60000 });
+          ms = limit(); rec.sent = t0 = Date.now(); const res = await this.api('POST', `/projects/${rec.project.id}/sync`, body, { ms, signal: stop.signal }); rec.sent = 0; rec.wait = Math.min((Date.now() - t0) * 4, this.patience * 12);
           if (rec === this.current) await this.on.idle(); // nicht mitten in eine Ziehbewegung oder Eingabe hinein
           const now = this.full(rec), before = toFlat(now), next = finish(rec.state, sent, now, res), ops = rec.fresh ? [] : diff(before, toFlat(next));
           if (rec.fresh || ops.length) { rec.hidden = takeHidden(next); if (ops.length) next.updated = Date.now(); rec.project = next; }
@@ -163,9 +179,10 @@ export class Cloud {
           const say = [...new Set((res.results || []).map(r => r.message).filter(Boolean))]; if (say.length) this.on.note(say.slice(0, 2).join(' ') + (say.length > 2 ? ` (${say.length - 2} weitere Hinweise)` : ''));
         } while (rec.again);
       } catch (e) {
+        if (rec.sent && Date.now() - t0 >= ms) rec.wait = Math.min(ms * 3, this.patience * 12);
         if (this.recs.get(rec.project.id) === rec && (e.code === 'gone' || e.code === 'access')) { rec.dead = e.code; this.store(rec); }
         throw e;
-      } finally { rec.busy = null; this.on.change(); }
+      } finally { rec.busy = null; rec.sent = 0; this.on.change(); }
       this.sendPhotos(rec); if (rec.keep && !this.env.pics?.metered()) this.fetchPhotos(rec).catch(() => {});
     })());
   }
@@ -218,11 +235,11 @@ export class Cloud {
   }
   /** Eigene Bearbeitung kurz sammeln, dann senden. */
   edited(rec) { clearTimeout(this.timer); if (this.mine(rec)) this.timer = setTimeout(() => this.sync(rec).catch(() => {}), 900); }
-  /** Netz ist zurück oder die App kommt in den Vordergrund. */
-  nudge() { if (!this.loggedIn) return; if (this.current) { this.current.stale = true; if (this.wake) this.wake(); else this.sync(this.current).catch(() => {}); } this.refresh().catch(() => {}); }
-  /** App im Hintergrund: nicht weiter warten, das spart Akku. */
-  sleep() { this.run?.abort(); this.wake?.(); }
-  awake() { if (this.current) this.watch(this.current); this.refresh().catch(() => {}); }
+  /** Netz ist zurück oder die App kommt in den Vordergrund. Was noch auf einer alten Verbindung hängt, kommt nicht mehr an und wird abgebrochen. */
+  nudge(old = 2000) { if (!this.loggedIn) return; for (const r of this.recs.values()) if (r.sent && Date.now() - r.sent > old) r.halt.abort(); if (this.current) this.watch(this.current); this.refresh().catch(() => {}); }
+  awake() { this.nudge(10000); }
+  /** App im Hintergrund: Offenes gleich senden, dann nicht weiter warten, das spart Akku. */
+  sleep() { const r = this.current; this.run?.abort(); this.wake?.(); if (r && this.mine(r) && this.count(r)) { clearTimeout(this.timer); this.sync(r).catch(() => {}); } }
   stop() { const rec = this.current; this.run?.abort(); this.wake?.(); this.wake = null; this.run = null; this.current = null; clearTimeout(this.timer); if (rec) { rec.online = []; rec.stale = true; } return rec; }
   /** Projekt wird geschlossen: letzten Stand senden, nicht gewünschte Kopie danach entfernen. */
   leave() { const rec = this.stop(); if (!rec) return; this.store(rec); const done = () => { if (!rec.keep && !rec.pending && this.current !== rec) this.recs.delete(rec.project.id); this.on.change(); }; if (rec.pending && this.mine(rec)) this.sync(rec).then(done, () => {}); else done(); }

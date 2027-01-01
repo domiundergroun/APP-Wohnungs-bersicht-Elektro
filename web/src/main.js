@@ -69,7 +69,7 @@ const secret = (n, l, extra = '') => `<label class="f"><span>${l}</span><span cl
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-eye]'); if (!b) return; e.preventDefault(); const i = $('input', b.parentNode), on = i.type === 'password'; i.type = on ? 'text' : 'password'; b.innerHTML = ic(on ? 'eyeoff' : 'eye'); b.setAttribute('aria-label', on ? 'Passwort verbergen' : 'Passwort anzeigen'); i.focus(); });
 
 const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
-  putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id), synced: () => fotos?.synced() });
+  putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id), renew(p) { const q = { ...p, id: M.uid(), name: p.name + ' (auf diesem Handy)' }; if (Br.save(q.id, JSON.stringify(q)) === false) return; app.projects.delete(p.id); app.projects.set(q.id, q); Br.remove(p.id); }, synced: () => fotos?.synced() });
 const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, root, edit: fn => edit(fn), travel: (a, b) => travel(a, b), setFloor: i => setFloor(i), inUse(on) { if (on && app.tool) finishTool(); if (on) { drawSheet(); bar(); app.plan.render(); } } });
 const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
 const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: (f, r, i) => ({ name: 'Fotos dieser Wand', count: M.wallPhotos(f, r.id, i).length, open: () => app.openPhotos(r.id, i) }), inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
@@ -85,23 +85,25 @@ const card = (id, p, name, sub) => { const f = p?.floors.find(f => f.rooms.lengt
 function lists() {
   const ps = [...app.projects.values()].sort((a, b) => b.updated - a.updated), oc = online.cards(), t = online.title();
   return `${t}${oc.length ? `<div class="cards">${oc.map(c => card(c.id, c.project, c.name, `<span class="on${c.warn ? ' w' : ''}">${ic(c.icon)}${esc(c.info)}</span>`)).join('')}</div>` : online.empty()}
-  ${ps.length ? `<h2>${t ? 'Nur auf diesem Handy' : 'Deine Projekte'}</h2><div class="cards">${ps.map(p => card(p.id, p, p.name, `Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}`)).join('')}</div>` : oc.length || t ? '' : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}`;
+  ${ps.length ? `<h2>${t ? 'Nur auf diesem Handy' : 'Deine Projekte'}</h2><div class="cards">${ps.map(p => card(p.id, p, p.name, online.waits(p.id) ? `<span class="on w">${ic('cloudoff')}Geht online, sobald Verbindung da ist</span>` : `Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}`)).join('')}</div>` : oc.length || t ? '' : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}`;
 }
-function refreshHome() { const l = $('#lists'); if (l && !app.project) l.innerHTML = lists(); }
+let shown = null, held = null; // shown: wofür die Startseite gerade steht; held: Datei aus einer anderen App, die auf die Anmeldung wartet
+function refreshHome() { if (app.project) return; if (shown !== null && shown !== online.gate()) return home(); const l = $('#lists'); if (l) l.innerHTML = lists(); }
 function home() {
   online.admin.left(); panel.close(); fotos.close(); wall.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
-  root.className = 'home'; setTimeout(tidy);
+  const gate = (shown = online.gate()); root.className = gate ? 'home gate' : 'home'; setTimeout(tidy);
   root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
-  <main>${updBanner()}<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
+  <main>${updBanner()}${gate ? online.gatePage(gate) : `<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
   <div id="lists">${lists()}</div>
-  <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button>${online.foot()}</main><div id="toast" role="status"></div>`;
+  <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button>`}</main><div id="toast" role="status"></div>`;
   root.onclick = e => {
     const b = e.target.closest('button'); if (!b) return; const { a, open: o, more } = b.dataset;
     if (o) online.has(o) ? online.open(o) : open(app.projects.get(o)); if (more) online.has(more) ? online.menu(more) : projectMenu(app.projects.get(more));
     if (a === 'imp') importProject(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
-    if (a === 'set') settingsDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'adm') online.admin.open(); if (a === 'upd') installUpdate(U.known());
-    if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>', f => { const p = M.newProject(f.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); roomDialog(); }, 'Anlegen').name.focus();
+    if (a === 'set') settingsDialog(); if (a === 'neu') online.request(); if (a === 'raus') online.leaveAccount(); if (a === 'bak') backupDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'adm') online.admin.open(); if (a === 'upd') installUpdate(U.known());
+    if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>' + online.newField(), f => { const p = M.newProject(f.elements.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); online.created(p, f); roomDialog(); }, 'Anlegen').name.focus();
   };
+  if (!gate && held) { const b = held; held = null; setTimeout(() => takeBlob(b, true)); }
 }
 // ---------- Einstellungen und Updates ----------
 const updBanner = () => { const u = U.known(); return u ? `<div class="upd"><div><b>Version ${esc(u.version)} ist da</b><small>Deine Projekte bleiben erhalten.</small></div><button class="btn pri" data-a="upd">Installieren</button></div>` : ''; };
@@ -125,7 +127,7 @@ async function autoUpdate() { if (!Br.native || !U.due()) return; const had = U.
 addEventListener('visibilitychange', () => document.hidden || autoUpdate()); // die App bleibt oft tagelang offen
 
 function projectMenu(p) {
-  const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button>${online.publishItem()}<button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
+  const f = dialog(p.name, `<div class="menu"><button type="button" data-m="ren">${ic('pen')}Umbenennen</button><button type="button" data-m="dup">${ic('copy')}Kopie anlegen</button>${online.publishItem(p)}<button type="button" data-m="exp">${ic('share')}Exportieren</button><button type="button" data-m="del" class="red">${ic('trash')}Löschen</button></div>`);
   f.onclick = e => { const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
     if (m === 'exp') exportDialog(p); if (m === 'pub') online.publish(p);
     if (m === 'ren') dialog('Umbenennen', field('name', 'Name', p.name), g => { p.name = g.name.value.trim() || p.name; p.updated = Date.now(); Br.save(p.id, JSON.stringify(p)); home(); }, 'Speichern');
@@ -473,7 +475,7 @@ function joystick() {
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
 RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (fotos.back() || panel.back() || wall.back()) return true; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
-RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openFile = n => Br.fetched(n).then(b => takeBlob(b, true)).catch(e => toast(e.message)); RS.onWallPhoto = m => fotos.arrive(m);
+RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openFile = n => Br.fetched(n).then(b => { if (!online.gate()) return takeBlob(b, true); held = b; toast('Melde dich zuerst an. Danach öffnet sich die Datei.'); }).catch(e => toast(e.message)); RS.onWallPhoto = m => fotos.arrive(m);
 
 const wraps = [];
 for (const t of Br.loadAll()) try { const w = JSON.parse(t); if (w?.format === WRAP) { wraps.push(w); continue; } const p = M.parseProject(t); app.projects.set(p.id, p); } catch { broken++; }

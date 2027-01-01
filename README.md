@@ -1,6 +1,6 @@
 # Raumader
 
-Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Projekte liegen auf dem Handy oder auf dem eigenen Raumader-Server, an dem mehrere gleichzeitig arbeiten können.
+Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Die App arbeitet mit einem Konto auf dem eigenen Raumader-Server. Projekte liegen nur auf dem Handy oder auch auf dem Server, dann arbeiten mehrere gleichzeitig daran. Nach der Anmeldung geht alles auch ohne Internet.
 
 ## Installieren
 1. Die [neueste APK](https://github.com/domiundergroun/APP-Wohnungs-bersicht-Elektro/raw/download/Raumader.apk) auf dem Handy laden und öffnen.
@@ -9,13 +9,16 @@ Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizu
 Danach meldet die App neue Versionen selbst (Einstellungen, „Automatisch nach Updates suchen“). Installiert wird erst nach Zustimmung.
 Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCore.
 
-## Online arbeiten
+## Anmelden und zusammenarbeiten
 - Den Server aufsetzen: siehe [Anleitung](server/README.md).
-- In der App auf „Online arbeiten“ tippen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht. Die Adresse des Servers ist voreingestellt, wenn sie beim Bauen hinterlegt wurde. Über „Ändern“ lässt sich jeder andere Server eintragen.
+- Ohne Anmeldung zeigt die App nur die Anmeldeseite. Dort auf „Anmelden“ tippen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht. Die Adresse des Servers ist voreingestellt, wenn sie beim Bauen hinterlegt wurde. Über „Ändern“ lässt sich jeder andere Server eintragen.
 - Admins finden auf der Startseite die **Verwaltung**: Benutzer freischalten und anlegen, Projekte und Rechte je Bereich zuteilen, Backup, Papierkorb, Server-Updates, Protokoll, Einstellungen.
 - Weitere Personen bekommen von dort eine Einladung zum Verschicken. Sie wird als Ganzes in das Feld „Benutzername“ eingefügt.
+- Die Anmeldung bleibt gespeichert und gilt auch ohne Verbindung. Erst wenn der Server sie ablehnt, etwa nach einem neuen Passwort, einem entfernten Gerät oder 180 Tagen ohne Kontakt, ist eine neue nötig. Projekte und offene Änderungen bleiben dabei auf dem Handy. Eigene Projekte lassen sich auch von der Anmeldeseite aus in eine Datei sichern.
+- Neue Projekte gehen gleich online, wenn der Schalter im Fenster „Neues Projekt“ an ist. Fehlt gerade die Verbindung, holt die App das nach.
+- Zugeteilte Projekte lädt die App von selbst aufs Handy (abschaltbar in den Einstellungen).
 - Über das Menü eines Projekts: „Online stellen“, „Kopie auf dem Handy speichern“, „Offline nehmen“.
-- Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
+- Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben. Haben zwei denselben Wert geändert, gilt der spätere. Den verworfenen zeigt die Verwaltung unter „Protokoll“.
 
 ## Datenschutz und Sicherheit
 Kamerabilder vom Scan werden nur auf dem Gerät ausgewertet und nicht gespeichert. Das gilt auch für das Foto vom Verteiler: Raumader löscht es nach dem Auswerten, ins Projekt kommen nur die erkannten Bauteile. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.

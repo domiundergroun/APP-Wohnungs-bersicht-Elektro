@@ -1,0 +1,55 @@
+// Schlechte und abreißende Verbindung, mehrere Personen gleichzeitig im selben Projekt, gegen den echten Server.
+import { test } from 'node:test'; import assert from 'node:assert/strict';
+import * as A from '../src/abgleich.js'; import * as M from '../src/model.js'; import { demoProject } from '../src/demo.js'; import { skip, PW, wait, rnd, boot, phone, view } from './echterserver.mjs';
+
+const until = async (f, ms = 4000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; ) { if (await f()) return; await wait(15); } assert.fail(`Nach ${ms} ms noch nicht: ${f}`); };
+const srv = (S, id) => S.call('GET', `/admin/projects/${id}/export`, null, S.chef), change = (p, r, f) => { f(r.project.floors[0], r.project); p.c.store(r); p.c.edited(r); };
+/** Server mit einem Projekt, das mehrere Handys offen haben. */
+async function team(n, more) {
+  const S = await boot(), d = demoProject(), P = [], R = [], id = [];
+  for (let i = 0; i < n; i++) { P.push(phone(S, undefined, more)); if (i) id[i] = await S.add('per' + i); await P[i].login(i ? 'per' + i : 'chef'); }
+  R[0] = await P[0].c.publish(d); await P[0].c.sync(R[0]); for (let i = 1; i < n; i++) { await S.rights(d.id, id[i], A.fullPerms()); await P[i].c.refresh(); R[i] = P[i].c.recs.get(d.id) ?? (await P[i].c.fetchProject(d.id, true)); }
+  return { S, P, R, pid: d.id, end: async () => { P.forEach(p => p.c.stop()); await S.close(); } };
+}
+
+test('Tote Verbindung, die niemand meldet: Ist das Netz zurück, geht die Änderung sofort hinaus', { skip, timeout: 30000 }, async () => {
+  const { S, P: [a, b], R: [ra, rb], pid, end } = await team(2); a.c.watch(ra); b.c.watch(rb); await until(() => ra.online?.length);
+  a.net.hang = true; change(a, ra, f => (f.rooms[0].name = 'Im Keller')); await wait(1300); assert.ok(ra.busy, 'hängt'); a.net.hang = false; await wait(2200); change(a, ra, f => (f.rooms[1].name = 'Auch im Keller'));
+  a.c.nudge(); await until(() => rb.project.floors[0].rooms[0].name === 'Im Keller' && rb.project.floors[0].rooms[1].name === 'Auch im Keller'); assert.equal(ra.pending, 0); await end();
+});
+test('Hängt eine Anfrage, versucht es die App bald neu und wartet nur bei langsamem Netz länger', { skip, timeout: 30000 }, async () => {
+  const { S, P: [a], R: [ra], end } = await team(1, { patience: 300 }); a.net.hang = true; change(a, ra, f => (f.rooms[0].name = 'Nun')); let t = Date.now(); await assert.rejects(a.c.sync(ra), e => e.code === 'offline'); assert.ok(Date.now() - t < 900); assert.equal(ra.pending, 1);
+  a.net.hang = false; a.net.lag = 650; a.net.r = () => 1 - 1e-9; a.net.p = 0; await a.c.sync(ra).catch(() => a.c.sync(ra)); assert.equal(ra.pending, 0, 'langsames Netz kommt durch'); assert.equal((await srv(S, ra.project.id)).floors[0].rooms[0].name, 'Nun'); await end();
+});
+test('App geht gleich nach einer Bearbeitung in den Hintergrund: Die Änderung ist trotzdem beim Server', { skip, timeout: 30000 }, async () => {
+  const { S, P: [a], R: [ra], pid, end } = await team(1); a.c.watch(ra); await until(() => ra.stale === false); change(a, ra, f => (f.rooms[0].name = 'Schnell noch')); a.c.sleep(); const t = Date.now(); await until(async () => (await srv(S, pid)).floors[0].rooms[0].name === 'Schnell noch', 700); assert.ok(Date.now() - t < 700); await end();
+});
+test('Anmeldung endet am Server: Bearbeitungen bleiben, auch nach einem Neustart, und gehen nach neuer Anmeldung hinüber', { skip, timeout: 30000 }, async () => {
+  const { S, P: [, b], R: [, rb], pid, end } = await team(2), neu = PW + 'x'; b.c.watch(rb); await until(() => rb.stale === false);
+  const zweit = phone(S); await zweit.login('per1'); await zweit.c.password(PW, neu); b.c.nudge(); await until(() => b.c.net === 'login'); assert.ok(!b.c.loggedIn);
+  change(b, rb, f => (f.rooms[0].name = 'Ohne Anmeldung')); assert.equal(rb.pending, 1); b.restart(); assert.equal(b.c.net, 'login', 'nach dem Neustart ist klar, dass die Anmeldung abgelaufen ist'); const r = b.c.recs.get(pid); assert.equal(r.pending, 1); assert.equal(r.project.floors[0].rooms[0].name, 'Ohne Anmeldung');
+  await b.c.login('https://s.test', 'per1', neu, 'Test'); await until(async () => (await srv(S, pid)).floors[0].rooms[0].name === 'Ohne Anmeldung'); await b.c.logout(); assert.equal(b.c.net, 'aus'); b.restart(); assert.equal(b.c.net, 'aus'); await end();
+});
+test('Derselbe Server unter neuer Adresse: Offline-Kopien gehören weiter dazu', { skip, timeout: 30000 }, async () => {
+  const { S, P: [a], R: [ra], pid, end } = await team(1); a.net.down = true; change(a, ra, f => (f.rooms[0].name = 'Umgezogen')); a.net.down = false; const f = a.c.env.fetch; a.c.env.fetch = (u, o) => f(u.replace('https://haus.test', 'https://s.test'), o);
+  await a.c.login('https://haus.test', 'chef', PW, 'Test'); assert.ok(a.c.mine(ra)); await until(async () => (await srv(S, pid)).floors[0].rooms[0].name === 'Umgezogen'); await end();
+});
+test('Zugeteilte Projekte liegen nach der Anmeldung von selbst auf dem Handy, abgewählte nicht', { skip, timeout: 30000 }, async () => {
+  const S = await boot(), a = phone(S), no = new Set(), ben = await S.add('ben'); await a.login('chef'); const ds = [1, 2, 3].map(i => ({ ...demoProject(), id: M.uid(), name: 'P' + i })); for (const d of ds) { await a.c.publish(d); await S.rights(d.id, ben, A.fullPerms()); }
+  const b = phone(S, undefined, { wants: id => !no.has(id) }); no.add(ds[1].id); await b.login('ben'); await until(() => b.disk.size === 2 && !b.c.filling); assert.deepEqual([...b.disk.keys()].sort(), [ds[0].id, ds[2].id].sort()); b.net.down = true; b.restart(); assert.equal(b.c.recs.get(ds[2].id).project.name, 'P3'); assert.equal(b.c.recs.get(ds[2].id).project.floors[0].rooms.length, ds[2].floors[0].rooms.length);
+  b.net.down = false; const [x, y] = await Promise.all([b.c.fetchProject(ds[1].id, false), b.c.fetchProject(ds[1].id, true)]); assert.equal(x, y, 'gleichzeitiges Öffnen und Laden ergibt einen Datensatz'); assert.ok(y.keep); a.c.stop(); b.c.stop(); await S.close();
+});
+test('Drei Personen arbeiten gleichzeitig, jede Verbindung reißt ständig ab: Nichts geht verloren, alle sehen am Ende dasselbe', { skip, timeout: 120000 }, async () => { // RS_SEEDS=1,2,3: andere Abläufe
+  for (const seed of (process.env.RS_SEEDS ?? '3,11').split(',').map(Number)) {
+    const { S, P, R, pid, end } = await team(3, { patience: 250 }), X = rnd(seed), mine = P.map(() => new Map()), n = R[0].project.floors[0].rooms.length; P.forEach((p, i) => { p.net.r = X; p.c.watch(R[i]); });
+    for (let s = 0; s < 60; s++) {
+      const i = s % 3, p = P[i], q = X(); p.net.hang = q < .25; p.net.down = q > .7; p.net.p = .15; p.net.lag = 60;
+      change(p, R[i], f => { const room = f.rooms[Math.floor(X() * n)], k = X(); // jeder setzt eigene Bauteile, beschriftet sie und benennt Räume um
+        if (k < .6) { const d = M.addDevice(f, ['steckdose', 'aus', 'lan'][i], { x: room.pts[0].x + 20 + X() * 90, y: room.pts[0].y + 20 + X() * 90 }, {}); mine[i].set(d.id, d.note = `${i}-${s}`); } else if (k < .8 && mine[i].size) { const id = [...mine[i].keys()][Math.floor(X() * mine[i].size)]; mine[i].set(id, M.byId(f.devices, id).note = `${i}-${s}b`); } else room.name = `R${i}-${s}`; });
+      if (X() < .15) { p.c.stop(); p.restart(); R[i] = p.c.recs.get(pid); p.c.watch(R[i]); } else if (X() < .2) p.c.nudge(); await wait(40 + X() * 120);
+    }
+    for (const p of P) Object.assign(p.net, { hang: false, down: false, p: 0, lag: 0 }); for (const p of P) p.c.nudge(); await until(() => R.every(r => r.pending === 0), 8000); let rev; await until(async () => { const k = R.map(r => r.state.since).join(); if (rev === k && new Set(R.map(r => r.state.since)).size === 1) return true; rev = k; await wait(200); }, 8000);
+    const end1 = await srv(S, pid); for (const [i, r] of R.entries()) assert.deepEqual(view(P[i].c.full(r), r.state.perms), view(end1, r.state.perms), `Lauf ${seed}, Handy ${i}`);
+    for (const [i, m] of mine.entries()) for (const [id, note] of m) assert.equal(M.byId(end1.floors[0].devices, id)?.note, note, `Lauf ${seed}: Bauteil von Handy ${i}`); await end();
+  }
+});

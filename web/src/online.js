@@ -7,22 +7,37 @@ import { setupAdmin } from './verwaltung.js';
 import { AREAS, canEdit } from './abgleich.js';
 import { $, esc } from './util.js';
 
-const KEEP = 'raumader.keep', LV = ['ausgeblendet', 'nur ansehen', 'bearbeiten'], ONE = { device: 1, line: 1 };
-const keepNew = () => { try { return localStorage[KEEP] !== '0'; } catch { return true; } };
+const KEEP = 'raumader.keep', ALONE = 'raumader.ohne', LATER = 'raumader.spaeter', NEW = 'raumader.neu', LV = ['ausgeblendet', 'nur ansehen', 'bearbeiten'], ONE = { device: 1, line: 1 };
+const flag = k => { try { return localStorage[k] !== '0'; } catch { return true; } }, note = (k, v) => { try { localStorage[k] = v; } catch { /* egal */ } }, list = k => { try { const a = JSON.parse(localStorage[k] || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+const keepNew = () => flag(KEEP), alone = new Set(list(ALONE)), copyOf = (id, on) => { on ? alone.delete(id) : alone.add(id); note(ALONE, JSON.stringify([...alone])); }; // alone: Projekte, deren Offline-Kopie jemand ausdrücklich nicht will
 const names = a => (a.length > 2 ? `${a.slice(0, 2).join(', ')} und ${a.length - 2} weitere` : a.join(' und '));
 const changes = n => `${n} ${n === 1 ? 'Änderung wartet' : 'Änderungen warten'} auf Verbindung`;
 const when = t => (t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : 'noch nie');
 
 export function setupOnline(app, ui) {
-  const { dialog, closeDialog, field, toast, ic } = ui, others = () => app.rec?.online || [];
-  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: Br.request, probe: Br.probe, download: Br.download, upload: Br.upload, pics: Br.pics }, {
-    change: () => { if (admin.on && !cloud.isAdmin) ui.home(); app.project ? badge() : ui.refreshHome(); ui.synced(); },
+  const { dialog, closeDialog, field, toast, ic } = ui, others = () => app.rec?.online || []; let was = '';
+  const cloud = (app.cloud = new Cloud({ save: Br.save, remove: Br.remove, saveAccount: Br.saveAccount, fetch: Br.request, probe: Br.probe, download: Br.download, upload: Br.upload, pics: Br.pics, wants: id => keepNew() && !alone.has(id) && !app.projects.has(id) }, {
+    change: () => { if (admin.on && !cloud.isAdmin) ui.home(); untangle(); app.project ? badge() : ui.refreshHome(); ui.synced(); if (cloud.net === 'login' && was !== 'login' && app.project) toast('Deine Anmeldung gilt nicht mehr. Du kannst hier weiterarbeiten, übertragen wird nach der nächsten Anmeldung.'); was = cloud.net; sendLater(); },
     foreign(rec, ops) { if (app.rec !== rec) return; const fid = app.floor?.id; app.log.push(...ops); app.project = rec.project; const i = app.project.floors.findIndex(f => f.id === fid); app.fi = Math.max(0, i); ui.redraw(); },
     note: t => toast(t),
     // Fremde Änderungen warten, solange gezogen, gezeichnet oder getippt wird
     idle: () => new Promise(ok => { const t0 = Date.now(), look = () => { const el = document.activeElement, typing = el?.closest?.('#sheet,.vsheet,#fv') && el.tagName === 'INPUT'; if (typing && Date.now() - t0 > 15000) el.blur(); if (ui.dragging() || $('#dlg:not([data-free])') || app.tool?.pts?.length || typing) setTimeout(look, 250); else ok(); }; look(); })
   }));
   addEventListener('online', () => cloud.nudge()); addEventListener('visibilitychange', () => (document.hidden ? cloud.sleep() : cloud.awake()));
+
+  // ---- Projekte online stellen, auch später: Ohne Verbindung warten sie in later, bis der Server erreichbar ist ----
+  const later = new Set(list(LATER)), setLater = (id, on) => { on ? later.add(id) : later.delete(id); note(LATER, JSON.stringify([...later])); }, trouble = e => (e.code === 'exists' ? 'Dieses Projekt gibt es auf dem Server schon. Lege eine Kopie an und stelle sie online.' : e.message); let sending = false;
+  /** true, wenn das Projekt jetzt online ist. Der Wunsch bleibt gemerkt, bis der Server geantwortet hat, auch wenn die App dazwischen endet. */
+  async function goOnline(p) {
+    setLater(p.id, true); let r; try { r = await cloud.publish(p); } catch (e) { if (e.status && e.status !== 401 && e.status < 500 && e.code !== 'change') setLater(p.id, false); throw e; }
+    if (!r) return false; setLater(p.id, false); ui.dropLocal(p.id); if (app.project === p) { app.rec = r; cloud.watch(r); badge(); } return true;
+  }
+  async function sendLater() {
+    if (sending || !later.size || cloud.net !== 'online' || !cloud.account.user.canCreate) return; sending = true;
+    try { for (const id of [...later]) { const p = app.projects.get(id); if (!p) { setLater(id, false); continue; } try { if (await goOnline(p)) toast(`„${p.name}“ ist jetzt online.`); } catch (e) { if (later.has(id)) return; toast(`„${p.name}“ bleibt auf diesem Handy. ${trouble(e)}`); } } } finally { sending = false; if (!app.project) ui.refreshHome(); }
+  }
+  /** Liegt ein Online-Projekt auch als eigenes auf dem Handy, etwa aus einer Datei, bekommt das eigene eine neue Kennung. Sonst teilten sich beide einen Speicherplatz. */
+  const untangle = () => { for (const e of cloud.list) { const p = app.projects.get(e.id); if (p && p !== app.project && !later.has(e.id) && !cloud.recs.has(e.id) && !cloud.creating.has(e.id)) ui.renew(p); } };
 
   // ---- Rechte im offenen Projekt ----
   const kindOf = { rooms: 'room', openings: 'opening', devices: 'device', lines: 'line' }, perms = () => cloud.perms(app.rec);
@@ -33,20 +48,31 @@ export function setupOnline(app, ui) {
   app.saveOnline = () => { const ok = cloud.store(app.rec); badge(); cloud.edited(app.rec); return ok; };
 
   // ---- Startseite ----
-  const status = r => (r.dead ? 'Nicht mehr mit dir geteilt' : !cloud.mine(r) ? 'Abgemeldet, Kopie auf dem Handy' : r.pending ? changes(r.pending) : null);
+  const status = r => (r.dead ? 'Nicht mehr mit dir geteilt' : !cloud.mine(r) ? 'Von einem anderen Konto, Kopie auf dem Handy' : r.pending ? changes(r.pending) : null);
   const online = {
     cards() { // [{ id, name, project, lines, busy }]
       const out = [...cloud.recs.values()].map(r => { const e = cloud.entry(r.project.id), p = cloud.perms(r), o = e?.online || []; return { id: r.project.id, project: r.project, name: r.project.name, warn: !!(r.dead || r.pending), info: status(r) || (o.length ? `${names(o)} ${o.length > 1 ? 'arbeiten' : 'arbeitet'} gerade daran` : Object.values(p).some(v => v > 1) ? 'Online' + (r.keep ? ', Kopie auf dem Handy' : '') : 'Online, nur ansehen'), icon: r.dead || cloud.net !== 'online' ? 'cloudoff' : 'cloud' }; });
-      for (const e of cloud.list) if (!cloud.recs.has(e.id)) out.push({ id: e.id, name: e.name, info: cloud.net === 'online' ? 'Nur online' : 'Zum Öffnen ist eine Verbindung nötig', icon: 'cloud' });
+      for (const e of cloud.list) if (!cloud.recs.has(e.id) && !app.projects.has(e.id)) out.push({ id: e.id, name: e.name, info: cloud.net === 'online' ? 'Nur online' : 'Zum Öffnen ist eine Verbindung nötig', icon: 'cloud' });
       return out;
     },
     title() { const a = cloud.account, t = { online: 'verbunden', offline: 'keine Verbindung', login: 'bitte neu anmelden', change: 'bitte Passwort festlegen', pin: 'Server prüfen', aus: 'abgemeldet' }[cloud.net], wait = cloud.overview?.pending; return a ? `<div class="srv"><h2>Online-Projekte</h2><button data-a="acc">${ic(cloud.net === 'online' ? 'cloud' : 'cloudoff')}${esc(a.user?.name || '')}, ${t}</button></div>${cloud.isAdmin ? `<button class="btn wide vw2" data-a="adm">${ic('users')}Verwaltung${wait ? `<em>${wait} ${wait === 1 ? 'wartet' : 'warten'}</em>` : ''}</button>` : ''}` : ''; },
-    foot: () => (cloud.account ? '' : `<button class="btn ghost" data-a="login">${ic('cloud')}Online arbeiten: ${HOME ? 'anmelden' : 'mit Server verbinden'}</button>`),
+    /** Ohne Anmeldung zeigt die App nur die Anmeldeseite. Grund dafür: aus, login (gilt nicht mehr), change (erst eigenes Passwort), sonst leer. Die gespeicherte Anmeldung genügt, eine Verbindung braucht es nicht. */
+    gate: () => (cloud.locked ? 'change' : cloud.loggedIn ? '' : cloud.net === 'login' ? 'login' : 'aus'),
+    gatePage(why) {
+      const n = app.projects.size + cloud.recs.size, open = [...cloud.recs.values()].reduce((s, r) => s + (r.pending || 0), 0);
+      const [h, t, a, b] = { aus: ['Bitte anmelden', `Raumader arbeitet mit einem Konto auf ${HOME ? 'eurem' : 'deinem eigenen'} Server. Du meldest dich einmal an, danach geht die App auch ohne Internet.`, 'Anmelden', 'Zugang beantragen'], login: ['Bitte neu anmelden', 'Deine Anmeldung gilt auf dem Server nicht mehr, zum Beispiel nach einem neuen Passwort.', 'Anmelden'], change: ['Eigenes Passwort festlegen', 'Das Startpasswort gilt nur für die erste Anmeldung. Lege jetzt dein eigenes fest.', 'Passwort festlegen', 'Abmelden'] }[why];
+      return `<section class="gt"><h2>${h}</h2><p>${t}</p><button class="btn pri" data-a="login">${ic(why === 'change' ? 'key' : 'user')}${a}</button>${b ? `<button class="btn ghost" data-a="${why === 'change' ? 'raus' : 'neu'}">${b}</button>` : ''}</section>${n ? `<section class="gk">${ic('phone')}<div><p>Auf diesem Handy ${n === 1 ? 'liegt ein Projekt. Es bleibt' : `liegen ${n} Projekte. Sie bleiben`} erhalten und ${n === 1 ? 'ist' : 'sind'} nach der Anmeldung wieder da.${open ? ` ${open === 1 ? 'Eine Änderung geht' : `${open} Änderungen gehen`} dann zum Server.` : ''}</p>${app.projects.size ? '<button class="lnk" data-a="bak">Eigene Projekte in eine Datei sichern</button>' : ''}</div></section>` : ''}`;
+    },
+    request: () => login(undefined, { neu: true }), leaveAccount: () => cloud.logout().then(() => ui.home()),
+    waits: id => later.has(id),
+    /** Schalter im Fenster „Neues Projekt“, nur für Konten, die Projekte online stellen dürfen. */
+    newField: () => (cloud.account.user.canCreate ? `<label class="tg"><span>Online speichern, damit andere mitarbeiten können</span><input type="checkbox" name="online" ${flag(NEW) ? 'checked' : ''}></label>` : ''),
+    created(p, f) { const o = f.elements.online; if (!o) return; note(NEW, o.checked ? '1' : '0'); if (o.checked) goOnline(p).then(ok => ok && toast(`„${p.name}“ ist jetzt online.`), e => later.has(p.id) || toast(`„${p.name}“ bleibt auf diesem Handy. ${trouble(e)}`)); },
     empty: () => (cloud.loggedIn && !cloud.locked ? `<p class="hint">Dir ist noch kein Online-Projekt zugeteilt.${cloud.account.user.canCreate ? ' Über das Menü eines Projekts kannst du es online stellen.' : ''}</p>` : ''),
-    has: id => cloud.recs.has(id) || !!cloud.entry(id),
+    has: id => cloud.recs.has(id) || (!!cloud.entry(id) && !app.projects.has(id)),
     async open(id) {
       let r = cloud.recs.get(id);
-      if (!r) { toast('Projekt wird geladen …'); try { r = await cloud.fetchProject(id, keepNew()); } catch (e) { return toast(e.message); } if (app.project) return; }
+      if (!r) { toast('Projekt wird geladen …'); try { r = await cloud.fetchProject(id, keepNew() && !alone.has(id)); } catch (e) { return toast(e.message); } if (app.project) return; }
       ui.open(r.project, r); if (cloud.mine(r)) cloud.watch(r); badge();
     },
     menu(id) {
@@ -56,8 +82,8 @@ export function setupOnline(app, ui) {
         const m = ev.target.closest('[data-m]')?.dataset.m; if (!m) return; const done = t => { closeDialog(); ui.home(); if (t) toast(t); };
         if (m === 'exp') return ui.exportDialog(r.project);
         if (m === 'ren') return dialog('Umbenennen', field('name', 'Name', name), g => { r.project.name = g.elements.name.value.trim() || name; cloud.store(r); cloud.sync(r).catch(() => {}); ui.home(); }, 'Speichern');
-        if (m === 'keep') { if (r) { r.keep = true; cloud.store(r); return done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } closeDialog(); toast('Kopie wird geladen …'); try { await cloud.fetchProject(id, true); done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } catch (e) { toast(e.message); } return; }
-        if (m === 'drop') { if (r.pending) return toast('Erst müssen deine Änderungen übertragen sein.'); r.keep = false; cloud.store(r); cloud.recs.delete(id); return done('Offline-Kopie entfernt. Online ist alles noch da.'); }
+        if (m === 'keep') { copyOf(id, true); if (r) { r.keep = true; cloud.store(r); return done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } closeDialog(); toast('Kopie wird geladen …'); try { await cloud.fetchProject(id, true); done('Kopie gespeichert. Das Projekt öffnet sich jetzt auch ohne Verbindung.'); } catch (e) { toast(e.message); } return; }
+        if (m === 'drop') { if (r.pending) return toast('Erst müssen deine Änderungen übertragen sein.'); copyOf(id, false); r.keep = false; cloud.store(r); cloud.recs.delete(id); return done('Offline-Kopie entfernt. Online ist alles noch da.'); }
         if (m === 'own') { if (!r.dead) { toast('Einen Moment …'); await cloud.fetchPhotos(r).catch(e => toast(`Nicht alle Fotos sind dabei: ${e.message}`)); } const p = structuredClone(cloud.full(r)); if (!r.dead) { p.id = M.uid(); p.name += ' (Kopie)'; } else cloud.detach(r); ui.putLocal(p); return done('Liegt jetzt als eigenes Projekt auf dem Handy.'); }
         if (m === 'rm') return dialog('Kopie löschen?', `<p>Die Kopie von „${esc(name)}“ wird vom Handy gelöscht.${r.pending ? ` <b>${r.pending} deiner Änderungen wurden nie übertragen und gehen verloren.</b>` : ''}</p>`, () => { cloud.detach(r); Br.remove(id); ui.home(); }, 'Löschen', true);
         const take = m === 'off'; dialog(take ? 'Projekt offline nehmen?' : 'Online-Projekt löschen?', `<p>${take ? `„${esc(name)}“ gibt es danach nur noch auf diesem Handy. Alle anderen verlieren den Zugriff.` : `„${esc(name)}“ wird für alle vom Server gelöscht. Ein Admin kann es aus dem Papierkorb zurückholen.`}</p>`, g => {
@@ -65,19 +91,19 @@ export function setupOnline(app, ui) {
         }, take ? 'Offline nehmen' : 'Löschen', true);
       };
     },
-    publishItem: () => `<button type="button" data-m="pub">${ic('cloud')}Online stellen</button>`,
+    publishItem: p => `<button type="button" data-m="pub">${ic(later.has(p.id) ? 'cloudoff' : 'cloud')}${later.has(p.id) ? 'Doch nicht online stellen' : 'Online stellen'}</button>`,
     publish(p) {
-      if (!cloud.loggedIn) return login(() => online.publish(p)); if (!cloud.account.user.canCreate) return toast('Dein Konto darf keine Projekte online stellen. Frag einen Admin.');
+      if (later.has(p.id)) { setLater(p.id, false); closeDialog(); ui.home(); return toast(`„${p.name}“ bleibt nur auf diesem Handy.`); } if (!cloud.account.user.canCreate) return toast('Dein Konto darf keine Projekte online stellen. Frag einen Admin.');
       const f = dialog('Online stellen', `<p>„${esc(p.name)}“ wird auf ${esc(host())} gespeichert. Wer mitarbeiten darf, legt ein Admin fest. Eine Kopie bleibt auf dem Handy.</p>`, () => {
-        const er = $('.err', f); (async () => { try { const r = await cloud.publish(p); ui.dropLocal(p.id); if (r && app.project === p) { app.rec = r; cloud.watch(r); badge(); } closeDialog(); ui.home(); toast(`„${p.name}“ ist jetzt online.`); } catch (e) { if (er.isConnected) er.textContent = e.code === 'exists' ? 'Dieses Projekt gibt es auf dem Server schon. Lege eine Kopie an und stelle sie online.' : e.message; else toast(e.message); } })(); return 'Wird hochgeladen …';
+        const er = $('.err', f), end = t => { closeDialog(); ui.home(); toast(t); }; goOnline(p).then(() => end(`„${p.name}“ ist jetzt online.`), e => { if (later.has(p.id)) { return end(`Gerade keine Verbindung. „${p.name}“ geht online, sobald der Server erreichbar ist.`); } er.isConnected ? (er.textContent = trouble(e)) : toast(trouble(e)); }); return 'Wird hochgeladen …';
       }, 'Online stellen');
     },
     loggedIn: () => cloud.loggedIn,
     account: () => (cloud.locked ? passwort() : cloud.net === 'pin' ? login() : cloud.loggedIn ? account() : login()),
     /** Nach dem Start: Wer sein eigenes Passwort noch nicht festgelegt hat, wird gleich danach gefragt. */
     resume() { if (cloud.locked) passwort(); },
-    settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : HOME ? 'Anmelden' : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte beim Öffnen auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
-    setKeep: v => { try { localStorage[KEEP] = v ? '1' : '0'; } catch { /* egal */ } },
+    settings: () => `<h3>Server</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : HOME ? 'Anmelden' : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte von selbst auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}`,
+    setKeep: v => { note(KEEP, v ? '1' : '0'); if (v) cloud.fill(); },
     leave() { cloud.leave(); app.rec = null; setTimeout(() => cloud.refresh().catch(() => {}), 1500); },
     rebase: (p, n) => (n < app.log.length ? applyOps(p, app.log.slice(n)) : p),
     start(account, wraps) { cloud.restore(account, wraps); cloud.refresh().catch(() => {}); setInterval(() => !app.project && !document.hidden && cloud.refresh().catch(() => {}), 60000); },
@@ -95,7 +121,7 @@ export function setupOnline(app, ui) {
   const rightsHtml = r => { const p = cloud.perms(r); return Object.entries(AREAS).map(([k, n]) => `<span>${esc(n)}</span><b class="l${p[k] ?? 0}">${LV[p[k] ?? 0]}</b>`).join(''); };
   function team() {
     const r = app.rec, f = dialog('Zusammenarbeit', `<div id="team">${teamHtml()}</div><label class="tg"><span>Kopie auf dem Handy behalten</span><input type="checkbox" name="keep" ${r.keep ? 'checked' : ''}></label><h3>Deine Rechte</h3><div class="pm" id="pm">${rightsHtml(r)}</div><button type="button" class="btn wide" data-now ${r.dead ? 'hidden' : ''}>${['login', 'pin'].includes(cloud.net) ? 'Neu anmelden' : cloud.net === 'change' ? 'Passwort festlegen' : 'Jetzt abgleichen'}</button>`);
-    f.parentNode.dataset.free = 1; $('[data-x]', f).textContent = 'Fertig'; f.elements.keep.onchange = e => { r.keep = e.target.checked; cloud.store(r); };
+    f.parentNode.dataset.free = 1; $('[data-x]', f).textContent = 'Fertig'; f.elements.keep.onchange = e => { r.keep = e.target.checked; copyOf(r.project.id, r.keep); cloud.store(r); };
     $('[data-now]', f).onclick = async e => { if (['login', 'pin', 'change'].includes(cloud.net)) return online.account(); const b = e.currentTarget; b.disabled = true; try { await cloud.sync(r); } catch (x) { toast(x.message); } b.disabled = false; badge(); };
   }
 
@@ -116,7 +142,7 @@ export function setupOnline(app, ui) {
         try {
           if (!hit) { const r = await cloud.reach(now.srv, neu ? '' : now.pass); if (!er.isConnected) return; if (r.info.api > 1) throw new Error('Der Server ist neuer als die App. Bitte die App aktualisieren.'); if (r.how === 'ask') return compare(r, () => login(then, now, r, true), () => login(then, now)); hit = r; }
           if (neu) { if (hit.info.registration === false) throw new Error('Auf diesem Server legt nur ein Admin neue Konten an.'); await cloud.register(hit.server, { user: now.us, name: now.name, password: now.pass }, hit.pin); if (er.isConnected) dialog('Zugang beantragt', '<p>Ein Admin muss dein Konto noch freischalten. Danach kannst du dich hier mit Benutzername und Passwort anmelden.</p>'); return; }
-          const pass = hit.password ?? now.pass; await cloud.login(hit.server, now.us, pass, Br.device(), $('.ot', g).hidden ? '' : val('otp').replace(/\s/g, ''), hit.pin); if (er.isConnected) closeDialog(); if (!app.project) ui.home();
+          const pass = hit.password ?? now.pass; await cloud.login(hit.server, now.us, pass, Br.device(), $('.ot', g).hidden ? '' : val('otp').replace(/\s/g, ''), hit.pin); if (er.isConnected) { closeDialog(); if (!app.project) ui.home(); } // von der Anmeldeseite aus ist die Startseite schon da
           const done = () => { if (app.rec && cloud.mine(app.rec)) cloud.watch(app.rec); if (typeof then === 'function') then(); else toast(`Angemeldet als ${cloud.account.user.name}`); }; if (cloud.locked) passwort(pass, then ? done : null); else done();
         } catch (e) { // Konto mit Anmeldung in zwei Schritten: erst jetzt nach dem Code fragen
           if (er.isConnected) { er.textContent = e.message; if (e.code === 'otp' || e.code === 'otp_wrong') { $('.ot', g).hidden = false; g.elements.otp.value = ''; g.elements.otp.focus(); } }
@@ -143,7 +169,7 @@ export function setupOnline(app, ui) {
     const first = cloud.locked, f = busyWin(first ? 'Lege dein eigenes Passwort fest' : 'Passwort ändern', `${first ? '<p class="hint">Das Startpasswort gilt nur für die erste Anmeldung.</p>' : ''}${old == null ? pw('pw', first ? 'Startpasswort' : 'Bisheriges Passwort') : ''}${pw('n1', 'Neues Passwort, mindestens 10 Zeichen')}${pw('n2', 'Neues Passwort wiederholen')}`, E => {
       const n = E.n1.value; if (n.length < 10) return 'Das neue Passwort braucht mindestens 10 Zeichen.'; if (n !== E.n2.value) return 'Die beiden neuen Passwörter sind verschieden.';
       return cloud.password(old ?? E.pw.value, n).then(() => { closeDialog(); toast(first ? 'Passwort festgelegt' : 'Passwort geändert. Andere Geräte müssen sich neu anmelden.'); if (!first) return; if (then) then(); else if (cloud.isAdmin && !app.project) admin.open(); });
-    }, first ? 'Festlegen' : 'Ändern'); if (first) { f.parentNode.dataset.free = 1; const x = $('[data-x]', f); x.textContent = 'Abmelden'; x.onclick = () => cloud.logout().then(() => { if (!app.project) ui.home(); }); }
+    }, first ? 'Festlegen' : 'Ändern'); if (first) { f.parentNode.dataset.free = 1; const x = $('[data-x]', f); x.textContent = 'Abmelden'; x.onclick = online.leaveAccount; }
   }
   function otp(then = () => {}) {
     const u = () => cloud.account.user, ask = pw('pw', 'Zur Sicherheit dein Passwort'), set = v => { u().otp = v; cloud.saveAccount(); then(); };
@@ -156,7 +182,7 @@ export function setupOnline(app, ui) {
     const a = cloud.account, f = dialog(a.user.name, `<p class="hint">Angemeldet als ${esc(a.user.user)} auf ${esc(host())}</p><div class="menu">${cloud.isAdmin && !admin.on ? `<button type="button" data-k="adm">${ic('users')}Verwaltung</button>` : ''}<button type="button" data-k="pw">${ic('key')}Passwort ändern</button><button type="button" data-k="otp">${ic('lock')}Anmeldung in zwei Schritten<small>${a.user.otp ? 'an' : 'aus'}</small></button><button type="button" data-k="out" class="red">${ic('x')}Abmelden</button></div>`); $('[data-x]', f).textContent = 'Fertig';
     f.onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
       if (k === 'adm') { closeDialog(); if (app.project) ui.home(); admin.open(); } if (k === 'pw') passwort(); if (k === 'otp') otp(admin.on ? admin.load : undefined);
-      if (k === 'out') { const n = [...cloud.recs.values()].reduce((s, r) => s + (r.pending || 0), 0); dialog('Abmelden?', `<p>Offline-Kopien bleiben auf dem Handy, werden aber nicht mehr abgeglichen.${n ? ` <b>${changes(n)}.</b> Sie werden nach der nächsten Anmeldung übertragen.` : ''}</p>`, () => { cloud.logout().then(() => { if (!app.project) ui.home(); toast('Abgemeldet'); }); }, 'Abmelden', true); }
+      if (k === 'out') { const n = [...cloud.recs.values()].reduce((s, r) => s + (r.pending || 0), 0); dialog('Abmelden?', `<p>Ohne Anmeldung lässt sich die App nicht nutzen, und für die nächste brauchst du eine Verbindung zum Server.${cloud.net === 'online' ? '' : ' <b>Die fehlt gerade.</b>'}</p><p>Alle Projekte bleiben auf dem Handy.${n ? ` <b>${changes(n)}.</b> Sie werden nach der nächsten Anmeldung übertragen.` : ''}</p>`, () => { cloud.logout().then(() => { ui.home(); toast('Abgemeldet'); }); }, 'Abmelden', true); }
     };
   }
   const admin = (online.admin = setupAdmin(cloud, ui, { passwort: () => passwort(), otp, menu: account }));

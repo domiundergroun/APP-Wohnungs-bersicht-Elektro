@@ -1,5 +1,5 @@
 // Übersichtspläne zum Drucken: je Etage die Draufsicht, danach jede Wand einzeln mit Maßen und Liste.
-import { DEV, CATS, LINES, BAU } from './catalog.js';
+import { DEV, CATS, LINES, BAU, circuitOf } from './catalog.js';
 import { bbox, edge, onEdge } from './geom.js';
 import { byId, OUTER, wallHoles } from './model.js';
 import { drawFloor, layout, symbolSvg, visible, CSS } from './plan2d.js';
@@ -44,8 +44,8 @@ function legend(f, rooms, layers) {
 }
 function table(D, two) {
   if (!D.items.length) return '<p class="no">An dieser Wand sind keine Bauteile eingezeichnet.</p>';
-  const info = q => [isFlush(q.d) && 'unterputz', q.bau && BAU[q.bau].name, q.dark && 'Leitungsverlauf unbekannt', q.d.note].filter(Boolean).join(', '), notes = D.items.some(info), circ = D.items.some(q => q.d.circuit), near = D.items.some(nearText);
-  const row = q => `<tr><td><b style="background:${CATS[q.t.cat].color}">${q.no}</b></td><td>${q.t.name}</td><td>${q.t.real ? (q.z > .5 ? `${cm(q.z)} (Unterkante)` : 'Boden') : cm(q.z)}</td><td>${cm(q.at[0])}</td><td>${cm(D.len - q.at.at(-1))}</td>${near ? `<td>${nearText(q)}</td>` : ''}${circ ? `<td>${esc(q.d.circuit)}</td>` : ''}${notes ? `<td>${esc(info(q))}</td>` : ''}</tr>`;
+  const info = q => [isFlush(q.d) && 'unterputz', q.bau && BAU[q.bau].name, q.dark && 'Leitungsverlauf unbekannt', q.d.note].filter(Boolean).join(', '), notes = D.items.some(info), circ = D.items.some(q => circuitOf(q.d)), near = D.items.some(nearText);
+  const row = q => `<tr><td><b style="background:${CATS[q.t.cat].color}">${q.no}</b></td><td>${q.t.name}</td><td>${q.t.real ? (q.z > .5 ? `${cm(q.z)} (Unterkante)` : 'Boden') : cm(q.z)}</td><td>${cm(q.at[0])}</td><td>${cm(D.len - q.at.at(-1))}</td>${near ? `<td>${nearText(q)}</td>` : ''}${circ ? `<td>${esc(circuitOf(q.d))}</td>` : ''}${notes ? `<td>${esc(info(q))}</td>` : ''}</tr>`;
   const part = a => `<table><tr><th>Nr.</th><th>Bauteil</th><th>Höhe</th><th>von links</th><th>von rechts</th>${near ? '<th>Tür, Fenster</th>' : ''}${circ ? '<th>Kreis</th>' : ''}${notes ? '<th>Notiz</th>' : ''}</tr>${a.map(row).join('')}</table>`;
   const n = two && !notes && D.items.length > 5 ? Math.ceil(D.items.length / 2) : 0; return n ? `<div class="two">${part(D.items.slice(0, n))}${part(D.items.slice(n))}</div>` : part(D.items);
 }

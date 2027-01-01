@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DEV } from './catalog.js';
 import { isFlush } from './verteiler.js';
+import { buildStair } from './treppe3d.js';
 const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .5, ...o });
 export const MAT = {
   white: M('#F7F7F4', { roughness: .35 }), off: M('#E3E4E0'), dark: M('#23282C', { roughness: .4 }), black: M('#0D0F11', { roughness: .15, metalness: .3 }),
@@ -69,7 +70,7 @@ export const K = {
   washer(g, o) { g.add(rbox(o.w - .6, o.h, o.d, 1, MAT.white, 0, o.h / 2, o.d / 2), cyl(17, 1.5, MAT.black, 0, o.h * .46, o.d + .5, 'z'), ringZ(18, 2, MAT.chrome, 0, o.h * .46, o.d + 1), box(18, 6, .3, MAT.black, 12, o.h - 8, o.d + .1), cyl(3, 1.6, MAT.chrome, -6, o.h - 8, o.d + .8, 'z')); },
   fridge(g, o) { const { w, h, d } = o; g.add(rbox(w - .6, h, d, 1.4, MAT.steel, 0, h / 2, d / 2), box(w - .4, .6, 1, MAT.dark, 0, h * .36, d - .1), box(1.4, 40, 2.5, MAT.chrome, -w / 2 + 5, h * .62, d + 1.2), box(1.4, 24, 2.5, MAT.chrome, -w / 2 + 5, h * .24, d + 1.2)); },
   tv(g, o) { g.add(rbox(o.w, o.h, 3, .8, MAT.dark, 0, o.h / 2, 4), box(o.w - 2, o.h - 2, .2, MAT.screen, 0, o.h / 2, 5.6)); },
-  stairs(g, o) { const n = 15, st = o.h / n, tr = o.d / n; for (let i = 0; i < n; i++) g.add(box(o.w, 4, tr + 2.5, MAT.wood, 0, (i + 1) * st - 2, o.d / 2 - (i + .5) * tr), box(o.w - 2, st - 4, 2, MAT.white, 0, (i + .5) * st - 2, o.d / 2 - i * tr - 1.5)); }
+  stairs(g, o) { buildStair(g, o.dev); }
 };
 function cab(g, { w, h, d }, plain) { g.add(box(w - .4, h - 14, d - 3, MAT.front, 0, (h - 4) / 2 + 5, (d - 3) / 2), box(w - .4, 10, d - 8, MAT.dark, 0, 5, (d - 8) / 2), box(w, 4, d, MAT.counter, 0, h - 2, d / 2)); if (!plain) g.add(cyl(.6, w * .3, MAT.chrome, 0, h - 14, d - .5, 'x')); }
 

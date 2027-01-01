@@ -1,11 +1,12 @@
 import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid } from './geom.js';
-import { DEV, OPEN, LINES, CATS, BAU } from './catalog.js';
+import { DEV, OPEN, LINES, CATS, BAU, circuitOf } from './catalog.js';
 import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { unknown, isWand, viewOf } from './umbau.js';
 import { GLOW } from './verbund.js';
 import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
 import { allDims, pickedDims } from './masse.js'; import { planSym, planFarbe } from './moebel.js';
+import { shape, stairSvg, onStair, wells } from './treppe.js';
 
 const INK = '#1E2F38', PAPER = '#FBFCFA';
 const TINT = { parkett: '#F6EBDA', dielen: '#FAF3E6', fliesen: '#E9F0F2', fliesen2: '#DDE3E6', teppich: '#EEEAF0', beton: '#ECECEA' };
@@ -13,9 +14,9 @@ const P = pts => pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.
 export const CSS = `text{font-family:'Barlow Semi Condensed',Barlow,sans-serif;text-anchor:middle;dominant-baseline:central;stroke:none}
 .sy path,.sy circle,.sy rect,.sy ellipse,.op path,.op rect,.w,.ln{vector-effect:non-scaling-stroke}.sy{fill:none;stroke-linecap:round;stroke-linejoin:round}.sy text{font-weight:600}`;
 
-export const devW = d => d.w ?? DEV[d.type].w;
+export const devW = d => d.type === 'treppe' ? shape(d).w : d.w ?? DEV[d.type].w;
 const NICHE = 9; // gezeichnete Tiefe eines Kastens in der Wand, cm
-export const devD = d => d.d ?? DEV[d.type].d;
+export const devD = d => d.type === 'treppe' ? shape(d).d : d.d ?? DEV[d.type].d;
 export function symbolSvg(type, color, size = 40) { // für Auswahlkacheln und Legende
   const t = DEV[type], asp = t.real ? Math.min(1, t.d / t.w) : 1, tall = t.real ? Math.min(1, t.w / t.d) : 1;
   return `<svg class="sy" viewBox="-58 -58 116 116" width="${size}" height="${size}" stroke="${color}" color="${color}" stroke-width="1.6">${sym(t.satz ? { ...t, sym: planSym({ type }) } : t, 0, [Math.max(tall, .45), Math.max(asp, .34)], t.farbe && planFarbe({ type }))}</svg>`;
@@ -81,7 +82,8 @@ function wandPiece(q, D, mark, on, floor) {
   const c = BAU[q.bau ?? 'neu'].color; let h = rect(0, q.bau ? '#FBE38A' : c, `stroke="${on ? '#E2661F' : c}" stroke-width="${on ? 4 : 1.4}"`);
   if (q.bau) { let d = ''; for (let x = -w / 2; x < w / 2; x += Math.max(12, D)) { const b = Math.min(x + D, w / 2); d += `M${x} 0L${b} ${-(b - x)}`; } h += `<path d="${d}" stroke="${c}" stroke-width="1.2" fill="none"/>`; } return h;
 }
-export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0, glow = null } = {}) { // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0, glow = null, wells = [] } = {}) { // wells: Treppenlöcher im Boden, von der Etage darunter
+  // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
   const S = Math.max(4 * mm, clamp(30 / s, 26, print ? 26 : 60)), px = 1 / s, o = [];
   const rooms = f.rooms, mark = f.phase === 'alles', dark = unknown(f); // mark: Bestand grau, was wegkommt gelb, neue Türen, Fenster und Wände rot
   o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
@@ -105,11 +107,12 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     if (on) g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="#E2661F" opacity=".35" stroke="none"/>`;
     o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})" fill="none" stroke="${col}" stroke-width="1.4">${g}</g>`);
   }
+  for (const w of wells) { const b = bbox(w), c = labelPoint(w), deg = b.h > b.w * 1.5 ? -90 : 0; o.push(`<g fill="none" stroke="#4A5568" stroke-width="1.3" class="op"><path d="${P(w)}Z" fill="#fff" fill-opacity=".7" stroke-dasharray="7 4"/><text x="${c.x}" y="${c.y}" font-size="${clamp(12 / s, 9, 20)}" fill="#4A5568" transform="rotate(${deg} ${c.x} ${c.y})">Treppe von unten</text></g>`); }
   const items = layout(f, S, layers);
   // Raumnamen dorthin, wo möglichst nichts anderes gezeichnet ist
   const segs = visible(layers, 'lines') ? f.lines.filter(l => visible(layers, LINES[l.type].cat)).flatMap(l => { const q = linePts(f, l); return q.slice(1).map((p, i) => [q[i], p]); }) : [];
   const swings = f.openings.filter(q => /^(tuer|haus)/.test(q.type) && !q.side && byId(rooms, q.room)).map(q => { const p = onEdge(edge(byId(rooms, q.room).pts, q.edge), q.off, q.w * .4); return { ...p, w: q.w * .8, h: q.w * .8, t: {} }; });
-  const tags = mm ? items.filter(i => i.d.circuit).map(i => ({ x: i.x + i.p.n.x * S * .75, y: i.y + i.p.n.y * S * .75, w: 5 * mm, h: 3 * mm, t: {} })) : [];
+  const tags = mm ? items.filter(i => circuitOf(i.d)).map(i => ({ x: i.x + i.p.n.x * S * .75, y: i.y + i.p.n.y * S * .75, w: 5 * mm, h: 3 * mm, t: {} })) : [];
   for (const r of rooms) {
     const b = bbox(r.pts), fs = Math.max(2.4 * mm, clamp(14 / s, 9, Math.min(34, Math.max(12, b.w / 6)))), hw = r.name.length * fs * 0.25 + 4, c = freeLabel(r, [...items, ...swings, ...tags], segs, hw, fs * 1.15);
     if (r.name) o.push(`<text x="${c.x}" y="${c.y - fs * 0.55}" font-size="${fs}" font-weight="600" fill="${INK}">${esc(r.name)}</text><text x="${c.x}" y="${c.y + fs * 0.55}" font-size="${fs * 0.82}" fill="#5B6B73">${fmt(area(r.pts) / 1e4, 1)} m²</text>`);
@@ -119,10 +122,11 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     const tag = (glow?.has(d.id) ? '' : mark && d.bau === 'weg' ? `<path d="M${-k} ${-k}L${k} ${k}M${-k} ${k}L${k} ${-k}" stroke="${BAU.weg.color}" stroke-width="2.4"/>` : '') + (dark.has(d.id) ? question(k * .95, k * .75, S * .2, -it.deg) : '');
     const S2 = t.satz ? { ...t, sym: planSym(d) } : t, fill = on ? '#FDE9DC' : planFarbe(d);
     const sc = t.real ? [it.w / 100, it.h / 100] : [S / 100, S / 100];
-    const bg = t.real ? (t.id === 'fbh' || t.moebel ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
+    const stair = t.id === 'treppe' && stairSvg(d, { deg: it.deg, fill: on ? '#FDE9DC' : '#fff', fs: clamp(12 / s, 11, 20) });
+    const bg = t.real ? (t.id === 'fbh' || t.moebel || stair ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
       : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>`;
-    if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${sym(S2, it.deg, sc, fill)}${tag}</g>`; }
-    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(S2, it.deg, sc, fill)}${tag}</g>`;
+    if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${stair || sym(S2, it.deg, sc, fill)}${tag}</g>`; }
+    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${stair || sym(S2, it.deg, sc, fill)}${tag}</g>`;
   };
   o.push(...items.filter(i => i.t.real).map(draw));
   if (visible(layers, 'lines')) for (const l of glow ? [...f.lines].sort((a, b) => glow.has(a.id) - glow.has(b.id)) : f.lines) {
@@ -133,7 +137,7 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     o.push(`<path class="ln" d="${d}" fill="none" stroke="${mark && l.bau ? BAU[l.bau].color : t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${mark && l.bau === 'weg' ? ' stroke-dasharray="3 5"' : t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
   }
   o.push(...items.filter(i => !i.t.real).map(draw));
-  if (print) for (const it of items) if (it.d.circuit) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(it.d.circuit)}</text>`);
+  if (print) for (const it of items) if (circuitOf(it.d)) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(circuitOf(it.d))}</text>`);
   // Maße
   for (const r of rooms) if (dims || sel === r.id) r.pts.forEach((_, i) => {
     const e = edge(r.pts, i); if (e.len < 20) return;
@@ -201,7 +205,7 @@ export class Plan {
     }
     this.svg.querySelector('#g1').style.display = v.s > 0.3 ? '' : 'none';
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
-    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow });
+    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow, wells: app.layers.geraet !== false && app.fi > 0 ? wells(viewOf(app.project, app.project.floors[app.fi - 1], app.stand === 'alt' ? 'alt' : 'neu')) : [] });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
@@ -237,7 +241,7 @@ export class Plan {
     }
     for (const it of [...items].reverse()) if (it.t.real) {
       const a = (-it.deg * Math.PI) / 180, dx = p.x - it.x, dy = p.y - it.y;
-      if (Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < Math.max(it.w / 2, tol) && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < Math.max(it.h / 2, tol)) return { kind: 'devices', id: it.d.id };
+      if (Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < Math.max(it.w / 2, tol) && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < Math.max(it.h / 2, tol) && (it.t.id !== 'treppe' || onStair(it.d, { x: dx * Math.cos(a) - dy * Math.sin(a), y: dx * Math.sin(a) + dy * Math.cos(a) }))) return { kind: 'devices', id: it.d.id };
     }
     const r = f.rooms.findLast(r => inside(p, r.pts)); return r ? { kind: 'rooms', id: r.id } : null;
   }

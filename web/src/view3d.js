@@ -6,6 +6,7 @@ import { edge, onEdge, cutWall, wallArea, outerRings, bbox, inside, labelPoint, 
 import { DEV, OPEN, LINES } from './catalog.js';
 import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER } from './model.js';
 import { viewOf } from './umbau.js';
+import { wells, without } from './treppe.js';
 import { GLOW } from './verbund.js';
 import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js';
 import { floorMat } from './textures.js';
@@ -90,17 +91,19 @@ export class View3D {
   dispose() { this.root.traverse(o => { if (o.userData.own) { o.geometry?.dispose(); if (o.material && o.userData.mat) o.material.dispose(); } }); this.root.clear(); }
   build() {
     this.dispose(); this.anims = []; this.roomMats = {}; this.lamps = [];
-    const p = this.app.project, ai = p.floors.indexOf(this.app.floor), walk = this.mode === 'walk'; let base = 0; this.base = 0;
+    const p = this.app.project, ai = p.floors.indexOf(this.app.floor), walk = this.mode === 'walk'; let base = 0, below = []; this.base = 0;
     p.floors.forEach((raw, i) => { const f = viewOf(p, raw, this.app.stand === 'alt' ? 'alt' : 'neu'); // „Alles“ zeigt in 3D den Stand nach dem Umbau
       if (i === ai) this.base = base;
-      if (walk ? i === ai : i <= ai) { const g = new THREE.Group(); g.position.y = base / 100; this.root.add(g); this.buildFloor(f, g, i === ai); }
+      if (walk ? i === ai : i <= ai) { const g = new THREE.Group(); g.position.y = base / 100; this.root.add(g); this.buildFloor(f, g, i === ai, below, i < p.floors.length - 1 ? wells(f) : []); }
+      below = wells(f);
       base += floorHeight(f) + SLAB;
     });
     this.ground.position.y = walk ? this.base / 100 - .32 - (ai > 0 ? this.base / 100 : 0) : -.32;
     this.light();
   }
   own(geo, mat, g, o = {}) { const m = new THREE.Mesh(geo, mat); m.castShadow = o.cast ?? true; m.receiveShadow = true; m.userData = { own: true, mat: o.mat, ...o.data }; g.add(m); return m; }
-  buildFloor(f, g, active) {
+  /** below: Treppenlöcher im Boden, above: in der Decke. */
+  buildFloor(f, g, active, below = [], above = []) {
     const walk = this.mode === 'walk', holes = wallHoles(f), H = floorHeight(f), trim = new Quads(), rev = new Quads(), base = new Quads();
     for (const r of f.rooms) {
       const Q = new Quads(), fl = new Quads(), ce = new Quads();
@@ -111,14 +114,15 @@ export class View3D {
           if (c.z0 === 0 && c.z1 > 8) { wallQuad(trim, e, { ...c, z1: 6 }, 1.2); const a = onEdge(e, c.x0), b = onEdge(e, c.x1), A = onEdge(e, c.x0, 1.2), B = onEdge(e, c.x1, 1.2); trim.add([V(a.x, 6, a.y), V(b.x, 6, b.y), V(B.x, 6, B.y), V(A.x, 6, A.y)], new THREE.Vector3(0, 1, 0)); }
         }
       });
-      fl.poly(r.pts, [], 0, true); ce.poly(r.pts, [], r.height, false);
+      for (const a of without(r.pts, below)) fl.poly(a.outer, a.holes, 0, true); for (const a of without(r.pts, above)) ce.poly(a.outer, a.holes, r.height, false);
       const mats = (this.roomMats[r.id] = { wall: new THREE.MeshStandardMaterial({ color: r.color, vertexColors: true, roughness: .92 }), floor: floorMat(r.floor), ceil: new THREE.MeshStandardMaterial({ color: '#FBFAF6', roughness: 1 }) });
       this.own(Q.geo(), mats.wall, g, { mat: 1 }); this.own(fl.geo(), mats.floor, g, { mat: 1 });
       if (walk) this.own(ce.geo(), mats.ceil, g, { mat: 1 });
     }
     if (!walk) { const cap = new Quads(); wallArea(f.rooms, OUTER, f.openings.filter(o => o.type === 'wand').map(o => this.gap(f, o))).forEach(a => cap.poly(a.outer, a.holes, H, true)); if (cap.i.length) this.own(cap.geo(), this.capMat ??= new THREE.MeshStandardMaterial({ color: '#33474F', roughness: .8 }), g, { cast: false }); }
     // Bodenplatte unter den Wänden, damit Türschwellen und Außenkanten sauber schließen
-    outerRings(f.rooms, OUTER).forEach(r => { base.poly(r, [], -1, true); r.forEach((_, i) => { const e = edge(r, i); wallQuad(base, e, { x0: 0, x1: e.len, z0: -SLAB, z1: -1 }, 0, { x: -e.n.x, y: -e.n.y }); }); });
+    outerRings(f.rooms, OUTER).forEach(r => { for (const a of without(r, below)) base.poly(a.outer, a.holes, -1, true); r.forEach((_, i) => { const e = edge(r, i); wallQuad(base, e, { x0: 0, x1: e.len, z0: -SLAB, z1: -1 }, 0, { x: -e.n.x, y: -e.n.y }); }); });
+    for (const w of below) w.forEach((_, i) => { const e = edge(w, i); wallQuad(base, e, { x0: 0, x1: e.len, z0: -SLAB, z1: 0 }); }); // Rand des Treppenlochs
     if (base.i.length) this.own(base.geo(), this.baseMat ??= new THREE.MeshStandardMaterial({ color: '#8C8A82', roughness: .8 }), g);
     if (walk) { // Dach nur als Schattenwerfer, sonst scheint die Sonne durch die Fugen
       const roof = new Quads(); outerRings(f.rooms, OUTER).forEach(r => { roof.poly(r, [], H + 1.5, true); roof.poly(r, [], H + 1.5, false); });

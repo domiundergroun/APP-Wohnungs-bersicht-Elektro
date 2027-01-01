@@ -17,11 +17,11 @@ const TEST_TXT = ['note', 'kind', 'netz', 'date', 'next', 'kunde', 'anlage', 'fi
 const TEST_LOOK = [...Array(12).keys()].map(i => 'b' + (i + 1)).concat([...Array(6).keys()].map(i => 'e' + (i + 1))); // Besichtigen und Erproben
 const GROUPS = {
   meta: { name: ['name'], std: ['std'], created: ['created'], umbau: ['umbau'] },
-  floor: { name: ['name'] },
+  floor: { name: ['name'], ord: ['ord'] },
   room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
   opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'], bau: ['bau'] },
-  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'] },
-  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'] },
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'], teile: ['teile'], farbe: ['farbe'], platte: ['platte'], griff: ['griff'], stair: ['stair'], steig: ['steig'] },
+  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'], kabel: ['kabel'] },
   part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
   wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] },
   // Prüfprotokoll: ein Objekt je Stromkreis oder FI, dazu eines mit part „@“ für die Angaben zur Prüfung. Jeder Wert ist eine eigene Gruppe, damit mehrere gleichzeitig messen können.
@@ -29,10 +29,11 @@ const GROUPS = {
   photo: { pos: ['room', 'edge'], note: ['note'], bild: ['at', 'w', 'h'] }
 };
 export const groupsOf = k => GROUPS[k];
-// Bestand und Umbau: Felder und die Öffnungsart „wand“ kennt ein Server erst, wenn er in der Antwort unter can „umbau“ nennt. Ein älterer verwirft sie.
-// Bis dahin schickt die App sie nicht und behält sie auf dem Handy.
-export const CAN = ['umbau'];
-const LATE = ['bau', 'blind', 'umbau'], isWall = (k, d) => k === 'opening' && d?.type === 'wand';
+// Später dazugekommene Felder (Gruppe und Feld heißen gleich) und wie sie in der Antwort des Servers unter can heißen. Ein älterer Server nennt sie nicht und verwirft sie.
+// Bis dahin schickt die App sie nicht und behält sie auf dem Handy. Dasselbe gilt für die Öffnungsart „wand“.
+const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen' };
+export const CAN = [...new Set(Object.values(LATE))];
+const isWall = (k, d) => k === 'opening' && d?.type === 'wand';
 const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };
 
 // ---- Rechte ------------------------------------------------------------------
@@ -66,6 +67,8 @@ export function fromFlat(flat, base) { // base: liefert Kopfdaten wie format, v 
   const p = { ...base, floors: [] }, fl = new Map();
   const m = flat.get('meta')?.d ?? {}; for (const k of fieldsOf('meta')) if (!empty(m[k])) p[k] = structuredClone(m[k]);
   for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [], photos: [] }; fl.set(o.id, f); p.floors.push(f); }
+  // Unterstes Stockwerk zuerst. Ohne ord (ältere App) ans Ende, bei Gleichstand bleibt die Reihenfolge des Anlegens.
+  p.floors.sort((a, b) => (a.ord ?? 1e9) - (b.ord ?? 1e9));
   const rooms = new Set(); for (const o of flat.values()) if (o.k === 'room' && fl.has(o.f)) rooms.add(o.id);
   for (const o of flat.values()) if (COLL[o.k] && fl.has(o.f)) {
     if ((o.k === 'opening' || o.k === 'photo') && !rooms.has(o.d.room)) continue;
@@ -116,16 +119,16 @@ export function prepare(state, project, now = Date.now()) {
   stamp(state, project, now);
   const sent = toFlat(project), ops = diff(shadowMap(state), sent);
   for (const o of ops) o.at = state.seen[o.id].at;
-  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, kinds: KINDS, now, ops: state.can?.includes('umbau') ? ops : ops.map(o => early(state, o)).filter(Boolean) } };
+  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, kinds: KINDS, now, ops: ops.map(o => early(state, o)).filter(Boolean) } };
 }
 /** Änderung ohne das, was ein älterer Server nicht kennt; null = bleibt nichts übrig. */
 function early(state, o) {
-  if (isWall(o.k, o.set) || isWall(o.k, state.shadow.find(s => s.id === o.id)?.d)) return null; if (o.del || !o.g.some(g => LATE.includes(g))) return o;
-  const g = o.g.filter(x => !LATE.includes(x)); return g.length || o.neu ? { ...o, g, set: pick(o.set, g.flatMap(n => GROUPS[o.k][n])) } : null;
+  const no = can => !state.can?.includes(can); if (no('umbau') && o.k === 'opening' && (isWall(o.k, o.set) || isWall(o.k, state.shadow.find(s => s.id === o.id)?.d))) return null;
+  if (o.del) return o; const g = o.g.filter(x => !LATE[x] || !no(LATE[x])); if (g.length === o.g.length) return o; return g.length || o.neu ? { ...o, g, set: pick(o.set, g.flatMap(n => GROUPS[o.k][n])) } : null;
 }
 // Übernimmt die Antwort. project ist der Stand JETZT (darf sich seit prepare geändert haben), Rückgabe ist der neue Stand.
 export function finish(state, sent, project, res) {
-  const was = shadowMap(state, true), shadow = res.full ? new Map() : shadowMap(state, true), both = state.can?.includes('umbau') && res.can?.includes('umbau');
+  const was = shadowMap(state, true), shadow = res.full ? new Map() : shadowMap(state, true), no = can => !(state.can?.includes(can) && res.can?.includes(can));
   for (const c of res.changes) { if (c.x) shadow.delete(c.id); else shadow.set(c.id, { id: c.id, k: c.k, f: c.f, d: c.d }); }
   const cur = toFlat(project), next = new Map(), late = diff(sent, cur);
   for (const id of [...cur.keys(), ...shadow.keys()]) if (shadow.has(id) && known(shadow.get(id))) next.set(id, structuredClone(shadow.get(id)));
@@ -135,12 +138,12 @@ export function finish(state, sent, project, res) {
     if (!BASE_KINDS.includes(o.k)) { if (!res.kinds?.includes(o.k) && held(o.d.panel) && held(o.d.part) && held(o.d.room)) next.set(o.id, structuredClone(o)); }
     else if (o.k === 'device' && !res.kinds?.includes('part') && next.has(o.id)) { const t = next.get(o.id); t.d = setGroups(t.d, 'device', ['panel'], o.d); }
   }
-  if (!both) { // noch nicht gesendet, oder der Server kennt es nicht: eigene Angaben zu Bestand und Umbau bleiben obenauf
+  if (CAN.some(no)) { // noch nicht gesendet, oder der Server kennt es nicht: diese eigenen Angaben bleiben obenauf
     for (const o of cur.values()) {
-      const old = was.get(o.id)?.d ?? {}, t = next.get(o.id); if (isWall(o.k, o.d)) { if (!same(o.d, old) && next.has(o.d.room)) next.set(o.id, structuredClone(o)); continue; }
-      if (t) for (const g of LATE) if (GROUPS[o.k][g] && !same(pick(o.d, [g]), pick(old, [g]))) t.d = setGroups(t.d, o.k, [g], o.d);
+      const old = was.get(o.id)?.d ?? {}, t = next.get(o.id); if (isWall(o.k, o.d) && no('umbau')) { if (!same(o.d, old) && next.has(o.d.room)) next.set(o.id, structuredClone(o)); continue; }
+      if (t) for (const g in LATE) if (no(LATE[g]) && GROUPS[o.k][g] && !same(pick(o.d, [g]), pick(old, [g]))) t.d = setGroups(t.d, o.k, [g], o.d);
     }
-    for (const o of was.values()) if (isWall(o.k, o.d) && known(o) && !cur.has(o.id) && !state.hid?.includes(o.id)) next.delete(o.id);
+    if (no('umbau')) for (const o of was.values()) if (isWall(o.k, o.d) && known(o) && !cur.has(o.id) && !state.hid?.includes(o.id)) next.delete(o.id);
   }
   for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
     if (o.del) { next.delete(o.id); continue; }
@@ -162,15 +165,18 @@ const int = v => Number.isInteger(v) && v >= 0 && v < 1000;
 const pos = v => num(v) && v > 0;
 const min0 = v => num(v) && v >= 0;
 const whole = (a, b) => v => Number.isInteger(v) && v >= a && v <= b;
-const txt = n => v => str(v, n), bau = v => v === 'alt' || v === 'weg', one = v => v === 1;
+const txt = n => v => str(v, n), bau = v => v === 'alt' || v === 'weg', one = v => v === 1, hex = v => /^#[0-9a-f]{6}$/i.test(v);
+const teile = v => Array.isArray(v) && v.length > 0 && v.length <= 24 && v.every(q => q && typeof q === 'object' && typeof q.k === 'string' && /^[a-z0-9]{1,12}$/.test(q.k) && num(q.w) && q.w >= 5 && q.w <= 400);
+// Die Treppenform prüft die App beim Lesen genauer, so braucht eine neue Treppenart kein Serverupdate
+const stair = v => { if (!v || typeof v !== 'object' || Array.isArray(v)) return false; const e = Object.entries(v); return e.length > 0 && e.length <= 20 && e.every(([k, x]) => /^[a-z]{1,10}$/.test(k) && (typeof x === 'string' ? x.length <= 20 : num(x) && x >= 0 && x <= 5000)); };
 const end = q => q && typeof q === 'object' && typeof q.p === 'string' && (q.p === '@' || ID.test(q.p)) && (q.k == null || str(q.k, 8));
 const CHECK = {
   meta: { umbau: one, name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
-  floor: { name: v => str(v, 200) },
-  room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: v => /^#[0-9a-f]{6}$/i.test(v) },
+  floor: { name: v => str(v, 200), ord: int },
+  room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: hex },
   opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num, bau },
-  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one },
-  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau },
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one, teile, farbe: hex, platte: txt(20), griff: txt(20), stair, steig: v => ID.test(v) },
+  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau, kabel: v => ID.test(v) },
   part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
   wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) },
   test: { panel: v => ID.test(v), part: v => v === '@' || ID.test(v), iso: min0, ...Object.fromEntries([...TEST_NUM.map(k => [k, min0]), ...['isoUp', ...TEST_FLAG].map(k => [k, v => v === 1]), ...TEST_TXT.map(k => [k, str]), ...TEST_LOOK.map(k => [k, txt(5)])]) },
@@ -184,6 +190,7 @@ export function clean(k, d) { // nur bekannte Felder mit gültigen Werten; null 
   if (k === 'device' && !(o.edge != null ? o.room && num(o.off) : num(o.x) && num(o.y))) return null;
   if (o.pts) o.pts = o.pts.map(q => ({ x: q.x, y: q.y, ...(q.dev ? { dev: q.dev } : {}) }));
   for (const e of ['a', 'b']) if (o[e]) o[e] = { p: o[e].p, k: o[e].k ?? '' };
+  if (o.teile) o.teile = o.teile.map(q => ({ k: q.k, w: q.w }));
   if (o.std) o.std = Object.fromEntries(['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].map(s => [s, o.std[s]]));
   return o;
 }

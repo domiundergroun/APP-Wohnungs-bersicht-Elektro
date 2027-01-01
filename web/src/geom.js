@@ -100,6 +100,11 @@ export function wallArea(rooms, t, gaps = []) {
       .map(p => ({ outer: back(p[0]), holes: p.slice(1).map(back) }));
   } catch { return []; }
 }
+const fine = pts => [pts.map(p => [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100])]; // runde Werte, sonst scheitert die Rechnung an Kanten, die sich fast berühren
+const polys = L => L.map(p => ({ outer: back(p[0]), holes: p.slice(1).map(back) }));
+/** Vereinigung und Differenz von Flächen: [{outer, holes}]. */
+export const union = L => { try { return polys(pc.union(...L.map(fine))); } catch { return []; } };
+export const difference = (pts, holes) => { try { return polys(pc.difference(fine(pts), ...holes.map(fine))); } catch { return [{ outer: pts, holes: [] }]; } };
 /** Raum minus Streifen: die Teile, die übrig bleiben, im Uhrzeigersinn. Krümel unter 0,25 m² fallen weg. */
 export function cutStrip(pts, strip) { try { return pc.difference(ring(pts), ring(strip)).map(p => clockwise(back(p[0]))).filter(p => Math.abs(area(p)) > 2500); } catch { return []; } }
 export function outerRings(rooms, t) {

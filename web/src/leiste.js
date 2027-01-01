@@ -19,5 +19,6 @@ export const DOCK = [
     { id: 'essen', name: 'Essen', dev: ['esstisch', 'rundtisch', 'essgruppe', 'stuhl', 'barhocker', 'bank'] },
     { id: 'bad', name: 'Bad', dev: ['waschbecken', 'waschtisch', 'wc', 'bidet', 'dusche', 'wanne', 'waschm', 'trockner', 'badschrank', 'spiegelschrank'] },
     { id: 'buero', name: 'Büro', dev: ['schreibtisch', 'buerostuhl', 'aktenschrank'] },
-    { id: 'mehr', name: 'Weiteres', dev: ['garderobe', 'schuhschrank', 'spiegel', 'treppe', 'auto', 'sonstiges'] }] }
+    { id: 'mehr', name: 'Weiteres', dev: ['garderobe', 'schuhschrank', 'spiegel', 'auto', 'sonstiges'] },
+    { id: 'treppe', name: 'Treppen', dev: ['treppe'], stairs: true }] }
 ];

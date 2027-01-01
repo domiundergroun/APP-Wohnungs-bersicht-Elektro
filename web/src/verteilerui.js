@@ -2,7 +2,7 @@
 import * as V from './verteiler.js';
 import * as M from './model.js';
 import * as Br from './bridge.js';
-import { DEV } from './catalog.js';
+import { DEV, hasCircuit } from './catalog.js';
 import { setupProtocol } from './pruefprotokollui.js';
 import { panelSvg } from './verteilerbild.js';
 import { circuitLines, checkLines, cableType, cableLen, joinCable, lineText } from './leitungen.js';
@@ -141,7 +141,7 @@ export function setupPanel(app, ui) {
     if (full) toast('Für die neue Breite ist im Verteiler kein Platz. Bitte die Breite selbst anpassen oder eine Reihe ergänzen.');
   }
   function assign(p) {
-    const list = app.project.floors.flatMap(f => f.devices.filter(d => ['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(DEV[d.type].cat) && !V.isPanel(d) && (!app.rec || app.mayNew('device', d.type))).map(d => ({ f, d }))); if (!list.length) return toast('Im Plan sind noch keine Bauteile, die du zuordnen kannst.');
+    const list = app.project.floors.flatMap(f => f.devices.filter(d => hasCircuit(d.type) && !V.isPanel(d) && (!app.rec || app.mayNew('device', d.type))).map(d => ({ f, d }))); if (!list.length) return toast('Im Plan sind noch keine Bauteile, die du zuordnen kannst.');
     const groups = new Map(); for (const x of list) { const r = M.byId(x.f.rooms, x.d.room), g = [r?.name ?? 'Außerhalb der Räume', app.project.floors.length > 1 ? x.f.name : ''].filter(Boolean).join(', '); (groups.get(g) ?? groups.set(g, []).get(g)).push(x); }
     dialog(`Stromkreis ${p.name}`, [...groups].map(([g, l]) => `<h3>${esc(g)}</h3>${l.map(({ d }) => `<label class="tg"><span>${esc(DEV[d.type].name)}${d.note ? `, ${esc(d.note)}` : ''}${d.circuit && V.key(d.circuit) !== V.key(p.name) ? `<small> bisher ${esc(d.circuit)}</small>` : ''}</span><input type="checkbox" name="${d.id}" ${V.key(d.circuit) === V.key(p.name) ? 'checked' : ''}></label>`).join('')}`).join(''), g => {
       const on = new Set([...g.querySelectorAll('input:checked')].map(i => i.name)); edit(() => { for (const { d } of app.project.floors.flatMap(f => f.devices.map(d => ({ d })))) if (list.some(x => x.d.id === d.id)) { if (on.has(d.id)) d.circuit = p.name; else if (V.key(d.circuit) === V.key(p.name)) d.circuit = ''; } });

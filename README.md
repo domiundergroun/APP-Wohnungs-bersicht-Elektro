@@ -81,6 +81,9 @@ Schnellaufnahme: `Photo` lädt das Foto aufrecht, `PanelReader` liest die Aufdru
 ## Materialliste
 `material.js` leitet die Liste aus Plan und Verteilern ab: Unterputzdosen, Einsätze, Wippen und Rahmen je Bauteil, Leitungen, Nagelschellen und Klemmen, dazu Verdrahtungsdraht, Aderendhülsen und Phasenschienen im Verteiler. Geräte, Lampen, Wallboxen, Möbel, Sanitärobjekte, Heizkörper, Türen und Fenster stehen nicht darin (`isMaterial`). Bauteile im Dosenraster (71 mm) auf gleicher Höhe teilen sich einen Rahmen. Nagelschellen zählen alle 30 cm, senkrecht alle 40 cm (Richtwerte nach VdS 2025). Drahtlängen sind aus der Lage im Verteiler geschätzt, ohne eingetragene Verdrahtung gilt der Vorschlag der App. Die Liste steht unter „Exportieren“ zum Ansehen, als CSV und im PDF.
 
+## Möbel und Küche
+Möbel stehen in `catalog.js` (`moebel`, ohne Stromkreis) und in der Leiste nach Räumen sortiert. Küchenzeilen und Schränke (`satz`) bestehen aus Elementen: `teile: [{ k: Art, w: Breite }]` von links nach rechts, dazu `farbe`, `platte`, `griff`. `moebel.js` enthält Regeln, Zeichnung und Einrasten, `moebelui.js` das Eigenschaftenfeld, `moebel3d.js` die 3D-Modelle. Schränke rasten bündig an Ecken und Nachbarn ein und stellen sich beim Setzen nicht vor Türen, frei stehende Möbel drehen sich mit dem Rücken zur Wand. Accesspoints mit `poe` bekommen ihren Strom über das Netzwerkkabel, der für die Steckdose übernimmt Lage und Stromkreis der nächsten Steckdose.
+
 ## Prüfprotokoll
 Im Verteiler unter „Prüfung“. Messwerte liegen je Stromkreis und FI in `tests`, die Angaben zur Prüfung in einem Eintrag mit `part: "@"`. Die App vergleicht mit diesen Grenzwerten:
 - Isolationswiderstand: 1 MΩ (DIN VDE 0100-600), bei Wiederholungsprüfungen 1000 Ω/V, mit angeschlossenen Verbrauchern 300 Ω/V (DIN VDE 0105-100)
@@ -94,6 +97,12 @@ Das Ergebnis ist nur ohne Lücken und ohne Mangel „in Ordnung“. Bestätigen 
 Im Projekt steht je Foto nur ein Eintrag in `photos` (Raum, Wand `edge` wie bei Bauteilen, Notiz, Datum, Größe). Das Bild selbst, ein JPEG mit höchstens 2048 Punkten Kantenlänge, liegt daneben und hat dieselbe Kennung. Es ändert sich nie. `fotos.js` ist die Oberfläche, die Übertragung steht in `cloud.js`: Erst legt der Abgleich den Eintrag an, dann folgt das Bild. Offline-Kopien laden fehlende Bilder von selbst, aber nicht über Mobilfunk. Dort kommt ein Bild erst beim Ansehen.
 
 Mit Fotos ist die Projektdatei ein ZIP (`paket.js`): `projekt.json` und je Wand ein Ordner mit Bildern, auf jedem PC lesbar. Eine Sicherung enthält stattdessen `sicherung.json`. Mit Passwort wird daraus eine Datei `.raumader` in Blöcken zu 1 MB, AES-256-GCM. Ohne Fotos bleibt es bei der JSON-Datei. Andere Ansichten öffnen die Fotos einer Wand mit `app.openPhotos(raumId, wandnummer)`.
+
+## Treppen
+
+`web/src/treppe.js` rechnet aus Art und Maßen (`stair` am Bauteil `treppe`) die Form jeder Stufe, daraus entstehen Plan (`stairSvg`), 3D (`treppe3d.js`), Eigenschaftenfeld (`treppeui.js`) und die Öffnung in der Decke (`wells`). n Steigungen ergeben n − 1 Stufen, die letzte endet auf dem Boden der oberen Etage. Gewendelte Stufen sind auf der Lauflinie gleich tief und innen verzogen. Grenzwerte: DIN 18065 für Wohnungen. Treppen aus älteren Versionen ohne `stair` bleiben gerade und gleich groß.
+
+Bauteile mit `ohneStrom: 1` in `catalog.js` bekommen keinen Stromkreis. Überall `hasCircuit` und `circuitOf` benutzen, nicht `d.circuit` direkt: In alten Projekten kann dort noch etwas stehen.
 
 ## Bestand und Umbau
 Mit `umbau: 1` am Projekt unterscheidet der Plan Bestand (grau), „kommt weg“ (gelb, durchgekreuzt) und neu (rot). Der Zustand steht im Feld `bau` an Öffnungen, Bauteilen und Leitungen: `"alt"`, `"weg"`, ohne Feld ist das Teil neu. Die Ansichten „Alles“, „Bestand“ und „Umbau“ zeigen mit `phaseFloor` eine gefilterte Etage, gespeichert wird immer die ganze. Neue Teile bekommen den Zustand der gerade gezeigten Ansicht.

@@ -168,6 +168,12 @@ satz('spiegelschrank', 'Spiegelschrank', 'haenge', [['spiegel', 40], ['spiegel',
 M('klavier', 'Klavier', 'floor', 150, 60, 125, 0, full + ln('M-46 10H46V44H-46Z') + ln('M-30 10V30M-15 10V30M0 10V30M15 10V30M30 10V30'), 'piano', { dock: 1, farbe: '#1F2326' });
 M('auto', 'Auto', 'floor', 185, 450, 150, 0, rc(-50, -50, 100, 100, 18) + ln('M-40 -22Q0 -34 40 -22L34 -8H-34ZM-34 26H34L38 38Q0 44 -38 38ZM-34 -8V26M34 -8V26'), 'car', { farbe: '#5C7C94' });
 export const DEV = D;
+// Ohne Strom: kein Stromkreis, weder im Eigenschaftenfeld noch im Verteiler. Merkmal ohneStrom im Katalog, Wasseranschlüsse gehören von sich aus dazu.
+for (const id of ['treppe', 'heizkoerper', 'fbh', 'erdung', 'lan', 'lan2', 'tae', 'sat', 'lautsprecher']) D[id].ohneStrom = 1;
+for (const t of Object.values(D)) if (t.cat === 'wasser' && t.id !== 'boiler') t.ohneStrom = 1;
+export const hasCircuit = type => !!D[type] && !D[type].ohneStrom;
+/** Stromkreis eines Bauteils. Was in älteren Projekten an einem Teil ohne Strom eingetragen war, zählt nicht. */
+export const circuitOf = d => (hasCircuit(d.type) ? d.circuit ?? '' : '');
 
 export const OPEN = {
   tuer:      { name: 'Tür', w: 88.5, h: 201, sill: 0, kind: 'door' },

@@ -99,6 +99,22 @@ Die Antwort enthält `can: ["umbau"]`. Erst dann sendet die App diese Angaben:
 
 Fehlt `can`, ist der Server älter: `finish` behält die Angaben in der App und zählt sie als nicht übertragen. Nach dem Update des Servers gleicht die App sofort ein zweites Mal ab und sendet sie. Ältere Apps lassen die Felder unverändert, sie zeigen ein Teil mit `bau` nur ohne Kennzeichnung.
 
+### Möbel und Küchenzeilen (ab Server 2.5.0)
+Die Antwort enthält in `can` auch `"moebel"`. Alle Felder gehören zum Bauteil und sind freiwillig: `teile` (1 bis 24 Schränke von links nach rechts, je `{ k, w }`, wird als Ganzes übertragen), `farbe` (`#rrggbb`), `platte` und `griff` (Kürzel, unbekannte bleiben erhalten). Passt die Summe der Breiten nicht zu `w`, rechnet die App um. Für jeden Eintrag in `can` gilt einzeln, was unter „Bestand und Umbau“ steht.
+
+### Treppen (ab Server 2.5.0)
+`can` enthält `"treppe"`. Das Bauteil `treppe` hat das Feld `stair`: ein flaches Objekt, das immer als Ganzes ersetzt wird. Der Server prüft nur die Form (1 bis 20 Schlüssel aus Kleinbuchstaben, Werte Zahlen von 0 bis 5000 oder Texte bis 20 Zeichen). Was die Schlüssel bedeuten, legt die App fest. Die Außenmaße stehen in `w`, `d` und `h`.
+
+### Stockwerke (ab Server 2.5.0)
+`can` enthält `"etagen"`.
+| Wo | Feld | Bedeutung |
+|---|---|---|
+| Etage | `ord` | Ganze Zahl von 0 bis 999, kleinste zuerst. `fromFlat` sortiert danach, Etagen ohne `ord` kommen ans Ende |
+| Bauteil | `steig` | Kennung. Zwei Bauteile auf verschiedenen Etagen mit demselben Wert sind ein Deckendurchbruch |
+| Leitung | `kabel` | Kennung. Leitungsstücke auf verschiedenen Etagen mit demselben Wert sind ein Kabel |
+
+Jedes Stück gehört weiter zu genau einer Etage, `pts[].dev` zeigt nur auf Bauteile derselben Etage. Der Server prüft nicht, ob es das Gegenstück gibt: Wird eine Etage, ein Durchbruch oder ein Leitungsstück gelöscht, bleibt das andere Ende stehen. Die App muss damit umgehen, auch weil jemand vielleicht nur eine der beiden Seiten bearbeiten darf.
+
 ### Fotos (ab Server 2.2.0)
 Das Foto ist ein Objekt der Art `photo` in `floors[].photos` (`room`, `edge`, `note`, `at`, `w`, `h`) und läuft über den Abgleich. Es gehört zum Raum wie eine Tür. Sehen dürfen es alle im Projekt, bearbeiten alle mit mindestens einem Bereich auf „bearbeiten“: `canEdit(perms, 'photo')`. Kennt eine App `photo` nicht, kann sie einen Raum mit Fotos nicht löschen und bekommt einen Hinweis.
 

@@ -179,7 +179,9 @@ export class View3D {
     const by = {};
     for (const l of f.lines) { if (this.app.layers[LINES[l.type].cat] === false) continue; const p = linePath3(f, l).map(q => V(q.x, q.z, q.y)), rad = Math.max(LINES[l.type].r, .9) / 100 * (this.app.sel?.id === l.id ? 2 : 1);
       for (let i = 0; i < p.length; i++) { (by[l.type] ??= []).push(new THREE.SphereGeometry(rad * 1.25, 8, 6).translate(p[i].x, p[i].y, p[i].z)); if (!i) continue; const v = p[i].clone().sub(p[i - 1]), L = v.length(); if (L < .001) continue; by[l.type].push(new THREE.CylinderGeometry(rad, rad, L, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())).translate((p[i].x + p[i - 1].x) / 2, (p[i].y + p[i - 1].y) / 2, (p[i].z + p[i - 1].z) / 2)); } }
-    for (const [t, gs] of Object.entries(by)) { const c = LINES[t].color, m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .35, roughness: .5, depthTest: false, transparent: true, opacity: .95 }); const o = this.own(mergeGeometries(gs), m, g, { mat: 1, cast: false }); o.renderOrder = 5; o.raycast = () => {}; gs.forEach(x => x.dispose()); }
+    // Was offen vor einem liegt, kräftig; was hinter Wänden anderer Räume läuft, nur schwach
+    for (const [t, gs] of Object.entries(by)) { const c = LINES[t].color, geo = mergeGeometries(gs); gs.forEach(x => x.dispose());
+      for (const [depthTest, opacity, order] of [[false, .16, 5], [true, 1, 6]]) { const o = this.own(geo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .35, roughness: .5, depthTest, depthWrite: depthTest, transparent: true, opacity }), g, { mat: 1, cast: false }); o.renderOrder = order; o.raycast = () => {}; } }
   }
   colliders(f) {
     const S = (this.segs = []), holes = wallHoles(f);

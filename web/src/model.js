@@ -233,16 +233,31 @@ export const linePts = (f, l) => l.pts.map(p => {
   const d = p.dev && byId(f.devices, p.dev);
   return d ? { ...devPos(f, d), dev: d } : { x: p.x, y: p.y }; // Anschluss fehlt oder ist für diesen Nutzer ausgeblendet
 });
+// Wand, in der ein Leitungspunkt liegt: bis 18 cm davor (so weit liegen mehrere Leitungen im Plan nebeneinander) oder im Mauerwerk. Ergebnis: Ort direkt an der Wand und Höhenversatz; null = frei im Raum
+const NEAR = 18;
+function inWall(f, p) {
+  const r = f.rooms.findLast(r => inside(p, r.pts)); let hit = null;
+  if (!r) return f.rooms.some(r => r.pts.some((a, i) => segDist(p, a, r.pts[(i + 1) % r.pts.length]) <= OUTER + 1)) ? { x: p.x, y: p.y, up: 0, r: null } : null;
+  r.pts.forEach((_, i) => {
+    const e = edge(r.pts, i), q = project(p, e); if (q.dn > NEAR + .5 || q.off < -NEAR - 1 || q.off > e.len + NEAR + 1) return;
+    hit ??= { x: p.x, y: p.y, up: Math.max(0, q.dn - 3), r }; const k = Math.min(0, 2 - q.dn); hit.x += e.n.x * k; hit.y += e.n.y * k;
+  });
+  return hit;
+}
 export function linePath3(f, l) { // {x,y,z} inklusive der senkrechten Stücke an den Anschlüssen
-  const z = lineZ(f, l), pts = linePts(f, l), out = [];
+  const pts = linePts(f, l), out = [], t = LINES[l.type], z = lineZ(f, l), cable = t.cat === 'strom' || t.cat === 'daten', H = floorHeight(f);
+  const wall = pts.map(p => (cable ? inWall(f, p) : null)), at = pts.map((p, i) => (wall[i] ? { x: wall[i].x, y: wall[i].y } : { x: p.x, y: p.y }));
+  const top = t.top != null && (l.z == null || l.z > H / 2), base = i => (top && l.z == null && wall[i] ? (wall[i].r?.height ?? H) - t.top + wall[i].up : z);
+  const low = d => d && DEV[d.type].mount === 'floor', onWall = p => p.dev && p.dev.edge != null;
+  // An der Wand verläuft eine Stromleitung waagerecht in der Zone unter der Decke, quer durch den Raum dagegen in der Decke
+  const runs = pts.slice(1).map((q, i) => {
+    const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+    if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c]; }
+    const a = base(i), b = base(i + 1); return onWall(p) && !onWall(q) ? [b, b] : onWall(q) && !onWall(p) ? [a, a] : [a, b];
+  });
   pts.forEach((p, i) => {
-    const q = { x: p.x + (p.dev && p.n ? p.n.x * 2 : 0), y: p.y + (p.dev && p.n ? p.n.y * 2 : 0) };
-    const dz = p.dev ? devZ(f, p.dev) : null;
-    if (dz != null && Math.abs(dz - z) > 1) {
-      if (i > 0) out.push({ ...q, z });
-      out.push({ ...q, z: dz });
-      if (i < pts.length - 1) out.push({ ...q, z });
-    } else out.push({ ...q, z });
+    const q = !wall[i] && onWall(p) && p.n ? { x: p.x + p.n.x * 2, y: p.y + p.n.y * 2 } : at[i], dz = p.dev ? devZ(f, p.dev) : null, hs = [runs[i - 1]?.[1], dz, runs[i]?.[0]].filter(v => v != null); let last = null;
+    for (const h of hs) if (last == null || Math.abs(h - last) > 1) { out.push({ ...q, z: h }); last = h; }
   });
   return out;
 }

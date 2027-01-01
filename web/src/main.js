@@ -6,7 +6,7 @@ import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
 import { report, csv, planPng, fileName } from './export.js';
-import { demoProject } from './demo.js';
+import { demoProject } from './demo.js'; import { layPower, needsPower, powered, isPower, sourceOf } from './verlegen.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
 import { setupOnline } from './online.js';
@@ -210,6 +210,16 @@ function hint() {
 }
 function hzChips(on, own) { const std = M.stdOf(app.project); return `<div class="hz" role="group" aria-label="Höhe">${Object.entries({ dose: 'Steckdose', schalter: 'Schalter', arbeit: 'Arbeitsfläche' }).map(([k, n]) => `<button type="button" data-hz="${k}" aria-pressed="${on === k}"><b>${r1(std[k])} cm</b>${n}</button>`).join('')}<button type="button" data-hz="eigen" aria-pressed="${!on}"><b>${!on && own != null ? r1(own) + ' cm' : '… cm'}</b>Eigenes Maß</button></div>`; }
 function ownHeight(v, cb) { dialog('Eigene Höhe', field('v', 'Mitte der Dose über dem fertigen Fußboden', v ?? '', 'cm'), g => { const z = parseNum(g.elements.v.value); if (z == null || z < 0 || z > 400) return 'Bitte eine Höhe zwischen 0 und 400 cm eingeben.'; closeDialog(); cb(z); }, 'Übernehmen').elements.v.select(); }
+function layDialog() {
+  const f = app.floor; if (!sourceOf(f)) return toast('Setze auf dieser Etage zuerst einen Sicherungskasten, unter „Weiteres“.');
+  const ds = f.devices.filter(d => needsPower(d) && M.byId(f.rooms, d.room)), on = powered(f), rooms = f.rooms.filter(r => ds.some(d => d.room === r.id)); if (!rooms.length) return toast('Hier gibt es noch keine Steckdosen, Schalter oder Lampen.');
+  dialog('Stromleitungen verlegen', `<p>Jeder Raum bekommt eine eigene Zuleitung vom Sicherungskasten. Im Raum geht es an den Wänden entlang und gerade über die Decke zu den Lampen.</p><label class="f"><span>Raum</span><span class="in"><select name="room"><option value="">Alle Räume</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></span></label>${f.lines.some(isPower) ? '<label class="tg"><span>Vorhandene Stromleitungen ersetzen</span><input type="checkbox" name="fresh"></label>' : ''}<p class="hint">Eine Planungshilfe. Die Ausführung legt deine Elektrofachkraft fest.</p>`, g => {
+    const fresh = !!g.elements.fresh?.checked, to = rooms.filter(r => !g.elements.room.value || r.id === g.elements.room.value);
+    if (!fresh && !ds.some(d => to.some(r => r.id === d.room) && !on.has(d.id))) return 'Hier ist schon alles angeschlossen. Zum Neuverlegen schalte „ersetzen“ ein.';
+    closeDialog(); app.tray = null; const r = edit(f => layPower(f, to, { fresh, may: l => app.may({ kind: 'lines', id: l.id }) }));
+    toast(r.lost.length ? `Kein Weg vom Sicherungskasten zu: ${r.lost.map(x => x.name).join(', ')}. Diese Räume berühren keinen anderen.` : `${r.lines} ${r.lines === 1 ? 'Leitung' : 'Leitungen'} verlegt.`);
+  }, 'Verlegen');
+}
 function setTool(t) { app.tool = t; app.sel = null; app.tray = null; drawSheet(); bar(); app.plan.render(); }
 function finishTool() {
   const t = app.tool; app.tool = null;
@@ -309,7 +319,7 @@ function drawSheet() {
     const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
     h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
       t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`
-      : (k === 'strom' && app.sees('strom') ? `<button class="btn wide vopen" data-b="panel">${ic('panelbox')}Verteiler (Sicherungskasten)</button>` : '') + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
+      : (k === 'strom' && app.sees('strom') ? `<button class="btn wide vopen" data-b="panel">${ic('panelbox')}Verteiler (Sicherungskasten)</button>` : '') + (t.id === 'eline' && app.mayNew('line', 'nym325') ? `<button class="btn wide vopen" data-b="lay">${ic('route')}Stromleitungen automatisch verlegen</button>` : '') + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
   }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
@@ -365,7 +375,7 @@ function click(e) {
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {
-    case 'home': return home(); case 'panel': return panel.start(); case 'popen': return panel.open(app.sel.id); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'home': return home(); case 'panel': return panel.start(); case 'popen': return panel.open(app.sel.id); case 'lay': return layDialog(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
     case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }

@@ -1,4 +1,5 @@
-import { newProject, newFloor, addRoom, rect, lshape, addDevice, addOpening, byId, devPos } from './model.js';
+import { layPower, layBetween, needsPower } from './verlegen.js';
+import { newProject, addRoom, rect, lshape, addDevice, addOpening, byId, devPos } from './model.js';
 export function demoProject() {
   const p = newProject('Beispielwohnung'), f = p.floors[0];
   const R = (name, pts) => addRoom(f, { name, pts, height: 255 });
@@ -12,30 +13,27 @@ export function demoProject() {
   O('tuer2', 240, 419); O('tuer', 640, 269); O('tuer', 200, 594); O('tuer', 540, 594, { hinge: 1 }); O('haustuer', 790, 430);
   O('terrasse', 240, 1); O('fenster2', 1, 210); O('fenster', 640, 1, { w: 120 }); O('fenster2', 200, 952); O('fenster', 540, 852, { w: 70, h: 80, sill: 130 });
   const V = (t, x, y, m) => addDevice(f, t, { x, y }, m);
-  const vt = V('verteiler', 789, 340);
-  const L = [V('pendel', 240, 210), V('lampe', 640, 135), V('lampe', 200, 510), V('lampe', 640, 430), V('lampe', 200, 770), V('spot', 480, 660), V('spot', 580, 660), V('spot', 480, 780), V('spot', 580, 780)];
-  const s1 = V('serie', 340, 419), s2 = V('aus', 710, 269), s4 = V('wechsel', 275, 594), s5 = V('aus', 470, 594);
+  V('verteiler', 789, 340);
+  [V('pendel', 240, 210), V('lampe', 640, 135), V('lampe', 200, 510), V('lampe', 640, 430), V('lampe', 200, 770), V('spot', 480, 660), V('spot', 580, 660), V('spot', 480, 780), V('spot', 580, 780)];
+  V('serie', 340, 419); V('aus', 710, 269); V('wechsel', 275, 594); V('aus', 470, 594);
   V('wechsel', 60, 433); V('wechsel', 789, 510); V('dimmer', 2, 640);
-  const sk = [V('steckdose3', 478, 120), V('steckdose2', 478, 330), V('steckdose', 2, 60), V('steckdose2', 2, 380)];
-  const k1 = V('steckdose2', 500, 1, { z: 115 }); V('steckdose2', 730, 1, { z: 115 }); V('steckdose2', 2, 720); V('steckdose2', 2, 900); V('steckdose', 398, 760);
+  V('steckdose3', 478, 120); V('steckdose2', 478, 330); V('steckdose', 2, 60); V('steckdose2', 2, 380);
+  V('steckdose2', 500, 1, { z: 115 }); V('steckdose2', 730, 1, { z: 115 }); V('steckdose2', 2, 720); V('steckdose2', 2, 900); V('steckdose', 398, 760);
   V('steckdose_fr', 414, 650, { z: 115 }); V('steckdose', 100, 580);
-  V('tv', 478, 210); const lan = V('lan2', 478, 165); V('sat', 478, 255); const tae = V('tae', 789, 385); const rt = V('router', 789, 460); V('lan', 2, 935); V('wlan', 330, 510);
+  V('tv', 478, 210); const lan = V('lan2', 478, 165); V('sat', 478, 255); const tae = V('tae', 493, 325); const rt = V('router', 493, 375); V('lan', 2, 935); V('wlan', 330, 510);
   V('sprech', 720, 580); V('rauch', 330, 330); V('rauch', 300, 700); V('rauch', 420, 520); V('thermostat', 140, 419);
-  const h1 = V('heizkoerper', 2, 210, { w: 140 }), h2 = V('heizkoerper', 200, 951, { w: 120 }), h3 = V('handtuch', 650, 640);
+  const h1 = V('heizkoerper', 2, 210, { w: 140 }), h2 = V('heizkoerper', 200, 951, { w: 120 }); V('handtuch', 650, 640);
   const bk = V('waschbecken', 413, 740); V('wc', 460, 851); V('dusche', 605, 851); 
-  const sp = V('spuele', 560, 1), hd = V('herd', 789, 120); V('spuelm', 493, 60, {}); V('kuehl', 789, 225); V('herd400', 789, 120);
-  const kw = V('kalt', 550, 1), ww = V('warm', 570, 1), ab = V('abfluss', 560, 1);
+  V('spuele', 560, 1); V('herd', 789, 120); V('spuelm', 493, 60, {}); V('kuehl', 789, 225); V('herd400', 789, 120);
+  const kw = V('kalt', 550, 1), ww = V('warm', 570, 1); V('abfluss', 560, 1);
   const line = (type, pts, extra = {}) => f.lines.push({ id: 'l' + f.lines.length + p.id.slice(0, 8), type, note: '', pts: pts.map(q => (q.id ? { ...xy(q), dev: q.id } : { x: q[0], y: q[1] })), ...extra });
   const xy = d => { const q = devPos(f, d); return { x: q.x, y: q.y }; };
-  const F = (...a) => a.forEach(([d, c]) => (d.circuit = c));
-  F([sk[0], 'F1'], [sk[1], 'F1'], [k1, 'F2'], [hd, 'F3'], [L[0], 'F4']);
-  line('nym325', [vt, [789.5, 283.5], [493.5, 283.5], [478, 283.5], sk[1], sk[0]]);
-  line('nym315', [vt, [789.5, 283.5], [340, 283.5], s1]); line('nym315', [s1, [340, 210], L[0]]);
-  line('nym315', [vt, [789.5, 283.5], [710, 283.5], s2]); line('nym315', [s2, [710, 135], L[1]]);
-  line('cat7', [rt, [789.5, 579.5], [478, 579.5], lan]);
+  // Stromkreise Raum für Raum, passend zur Vorlage im Verteiler
+  const kreis = { Küche: 'F2', Wohnzimmer: 'F4', Bad: 'F7', Schlafzimmer: 'F9', Flur: 'F11' };
+  for (const d of f.devices) if (needsPower(d)) d.circuit = d.type === 'herd400' ? 'F1' : kreis[byId(f.rooms, d.room)?.name] ?? '';
+  layPower(f); layBetween(f, 'cat7', rt, lan, 'Router zum Fernseher');
   line('tel', [tae, rt]);
-  line('kalt', [bk, [413.5, 430], [560, 430], [560, 60], kw]); line('warm', [bk, [418.5, 440], [570, 440], [570, 60], ww]);
-  line('vor', [h2, [100, 940], [100, 300], h1]); line('rueck', [h2, [110, 930], [110, 310], h1]);
-  void [newFloor, byId, h3, ab, sp, s4, s5];
+  line('kalt', [bk, [413.5, 430], [560, 430], [560, 60], kw]); line('warm', [bk, [412, 748], [418.5, 748], [418.5, 440], [570, 440], [570, 60], ww]);
+  line('vor', [h2, [200, 935], [100, 935], [100, 210], h1]); line('rueck', [h2, [208, 952], [208, 925], [110, 925], [110, 218], [1, 218], h1]);
   return p;
 }

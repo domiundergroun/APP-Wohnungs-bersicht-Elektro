@@ -78,7 +78,7 @@ export function addDevice(f, type, p, opts = {}) {
     const r = roomAt(f, p);
     Object.assign(d, { room: r?.id ?? null, x: r1(p.x), y: r1(p.y), rot: 0 });
   }
-  if (hzOf(type)) d.hz = hzOf(type);
+  if (hzOf(type)) d.hz = opts.z == null || 'hz' in opts ? hzOf(type) : ['dose', 'schalter', 'arbeit'].find(k => STD[k] === opts.z); // ein vorgegebenes Maß soll beim Ändern der Standardhöhe nicht verrutschen
   Object.assign(d, opts); if (!d.hz) delete d.hz;
   f.devices.push(d);
   return d;

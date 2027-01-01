@@ -5,7 +5,7 @@ import { DEV, CATS, OPEN, LINES, FLOORS, WALLS, ROOMS } from './catalog.js';
 import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
-import { report, csv, planPng, fileName } from './export.js';
+import { report, csv, planPng, fileName, materialHtml } from './export.js';
 import { demoProject } from './demo.js'; import { layPower, needsPower, powered, isPower, sourceOf } from './verlegen.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
@@ -14,6 +14,7 @@ import { WRAP } from './cloud.js';
 import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import { setupPanel } from './verteilerui.js';
 import { isPanel, copyPanel, partsOf } from './verteiler.js';
+import { setupNorm } from './normui.js';
 import I from './icons.js';
 
 globalThis.RS = {};
@@ -68,6 +69,7 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-ey
 const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
   putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id) });
 const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, root, edit: fn => edit(fn), travel: (a, b) => travel(a, b), setFloor: i => setFloor(i), inUse(on) { if (on && app.tool) finishTool(); if (on) { drawSheet(); bar(); app.plan.render(); } } });
+const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
 
 // ---------- Startseite ----------
 const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
@@ -161,7 +163,7 @@ function backupDialog() {
 function exportDialog(p) {
   const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
   const it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
-  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
   wireSecret(f);
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
@@ -169,6 +171,7 @@ function exportDialog(p) {
       if (b.dataset.e === 'json') { const t = await sealed(f, JSON.stringify(online.has(p.id) ? { ...p, id: M.uid() } : p)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
+      if (b.dataset.e === 'mat') dialog('Material', `<div class="matl">${materialHtml(p)}</div>`, () => {}, 'Schließen').querySelector('[data-x]').remove();
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
     } catch (x) { toast('Export fehlgeschlagen: ' + x.message); }
   };
@@ -295,7 +298,7 @@ app.dragMove = (d, a, b, thr) => {
   } else if (k === 'rooms') { M.moveRoom(f, o, b.x - a.x, b.y - a.y); const s = M.snapRoom(f, o, thr); M.moveRoom(f, o, s.x, s.y); }
   else if (k === 'lines') { const pr = o.pts[d.point - 1] || o.pts[d.point + 1]; const q = M.snapPoint(f, b, { prev: pr && !pr.dev ? pr : null, devR: thr * 1.4, wallR: thr }); o.pts[d.point] = q; }
   else if (k === 'openings') { const w = M.nearestWall(f, b); if (w) { const nw = Math.min(o.w, w.e.len); Object.assign(o, { room: w.room.id, edge: w.i, w: nw, off: r1(M.fitOff(w.e.len, Math.round(w.off), nw)) }); } }
-  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(f, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) }); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
+  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(f, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); M.shiftDevice(f, o, () => Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) })); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
   app.plan.render();
 };
 app.editEdge = i => { if (!app.may(app.sel)) return; const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
@@ -319,12 +322,17 @@ function drawSheet() {
     const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
     h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
       t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`
-      : (k === 'strom' && app.sees('strom') ? `<button class="btn wide vopen" data-b="panel">${ic('panelbox')}Verteiler (Sicherungskasten)</button>` : '') + (t.id === 'eline' && app.mayNew('line', 'nym325') ? `<button class="btn wide vopen" data-b="lay">${ic('route')}Stromleitungen automatisch verlegen</button>` : '') + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
+      : quick(k) + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
   }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
   if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
   if (h && app.sel && !k && !app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
+}
+/** Schnellzugriffe über den Kacheln. */
+function quick(k) {
+  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true]].filter(Boolean);
+  return `<div class="qk">${q.map(([b, i, n, on]) => `<button data-b="${b}"${on == null ? '' : ` aria-pressed="${on}"`}>${ic(i)}<span>${n}</span></button>`).join('')}</div>`;
 }
 const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
 const num = (k, l, v, u = 'cm') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" inputmode="decimal" value="${u === 'm' ? m2(v) : String(r1(v)).replace('.', ',')}"><b>${u}</b></span></label>`;
@@ -346,7 +354,7 @@ function apply(i) {
   if (!['name', 'floor', 'type', 'note', 'circuit'].includes(k)) { v = meters ? parseMeters(v) : parseNum(v); if (v == null || v < 0 || v > 5000 || (meters && !okH(v)) || (['w', 'h', 'dw', 'dd', 'dh'].includes(k) && v < 1)) { toast('Dieser Wert passt nicht.'); return drawSheet(); } }
   edit(f => {
     const len = room && o.edge != null ? edge(room.pts, o.edge).len : 0, W = o.w ?? DEV[o.type]?.w;
-    const fit = off => (o.off = r1(M.fitOff(len, off, W)));
+    const fit = off => { const go = () => { o.off = r1(M.fitOff(len, off, W)); }; app.sel.kind === 'devices' ? M.shiftDevice(f, o, go) : go(); };
     if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v + M.halfGang(o.type)); else if (k === 'dr') fit(len - v - M.halfGang(o.type)); else if (k === 'do') { const q = M.openDist(f, o); if (q) fit(q.ref + q.dir * (v + M.halfGang(o.type))); }
     else if (k === 'w' || k === 'dw') { o.w = len ? Math.min(v, r1(len)) : v; if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'dd') o.d = v; else if (k === 'dh') o.h = v;
     else if (k === 'h') o.h = Math.min(v, room.height - o.sill); else if (k === 'sill') { o.sill = Math.min(v, room.height - 20); o.h = Math.min(o.h, room.height - o.sill); }
@@ -367,7 +375,7 @@ function click(e) {
   if (d.hz) { const t = app.tool, o = app.selected(), std = M.stdOf(app.project), top = z => Math.min(z, M.byId(app.floor.rooms, o?.room)?.height ?? 1000);
     if (t) { if (d.hz !== 'eigen') { t.hz = d.hz; return hint(); } return ownHeight(t.z, z => { t.hz = 'eigen'; t.z = z; hint(); }); }
     if (d.hz !== 'eigen') return edit(() => { o.hz = d.hz; o.z = top(std[d.hz]); }); return ownHeight(r1(o.z), z => edit(() => { delete o.hz; o.z = top(z); })); }
-  if (d.spot) return edit(() => (app.selected().off = +d.spot));
+  if (d.spot) return edit(f => { const o = app.selected(); M.shiftDevice(f, o, () => { o.off = +d.spot; }); });
   if (d.c) return edit(() => (app.selected().color = d.c));
   if (d.p) { const o = app.selected(), k = app.sel.kind;
     if (d.p === 'del') { if (app.rec && k === 'rooms' && ['openings', 'devices'].some(q => app.floor[q].some(x => x.room === o.id && !app.may({ kind: q, id: x.id })))) return toast('In diesem Raum liegen Bauteile, die du nicht bearbeiten darfst. Er bleibt deshalb stehen.'); edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : 'Gelöscht'); }
@@ -375,15 +383,17 @@ function click(e) {
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {
-    case 'home': return home(); case 'panel': return panel.start(); case 'popen': return panel.open(app.sel.id); case 'lay': return layDialog(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'home': return home(); case 'panel': return panel.start(); case 'popen': return panel.open(app.sel.id); case 'lay': return layDialog(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
     case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }
 }
 const needRoom = () => app.floor.rooms.length || (toast('Lege zuerst einen Raum an.'), false);
+/** Ebene „Maße der Bauteile“ ein- oder ausschalten. */
+function showDims() { const on = (app.layers.masse = !app.layers.masse); if (on) app.tray = null; drawSheet(); bar(); app.plan.render(); toast(on ? 'Höhen sind eingeblendet. Zoome näher heran, dann erscheinen auch die Abstände.' : 'Maße ausgeblendet'); }
 function layersDialog() {
-  const L = [...Object.entries(CATS).filter(([k]) => app.sees(k)).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandmaße', '#41545E']];
-  const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(k === 'dims' ? app.layers.dims : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
+  const L = [...Object.entries(CATS).filter(([k]) => app.sees(k)).map(([k, c]) => [k, c.name, c.color]), ['lines', 'Leitungen', '#7C6F64'], ['dims', 'Wandlängen', '#41545E'], ['masse', 'Maße der Bauteile', '#B84A10']], opt = k => k === 'dims' || k === 'masse';
+  const f = dialog('Ebenen', L.map(([k, n, c]) => `<label class="tg"><i style="background:${c}"></i><span>${n}</span><input type="checkbox" name="${k}" ${(opt(k) ? app.layers[k] : app.layers[k] !== false) ? 'checked' : ''}></label>`).join(''));
   $('[data-x]', f).textContent = 'Fertig'; f.onchange = e => { app.layers[e.target.name] = e.target.checked; app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
 }
 function stdDialog() {

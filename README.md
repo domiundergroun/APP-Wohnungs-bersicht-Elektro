@@ -62,7 +62,9 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 ## Verteiler
 Zu jedem Bauteil „Verteiler“ gehören Bauteile auf Hutschienen (`parts`: Reihe, Platz und Breite in TE, Pole, Charakteristik, Strom, Hersteller, Artikelnummer) und Adern (`wires`, von Klemme zu Klemme). Die Phasenschiene ist ein eigenes Bauteil. Stromkreise hängen über ihren Namen am Feld „Stromkreis“ der Bauteile im Plan.
 
-Der Klemmblock (`zuleit`) nimmt die Zuleitung auf. Seine Felder: `amp` Vorsicherung, `char` Verlegeart, `cable` Leitung, Länge, Leistung und Schutzgerät als lesbarer Text. N- und PE-Schienen ergeben sich aus dem Inhalt und werden nicht gespeichert. `supply` bemisst die Zuleitung nach DIN VDE 0298-4 (Kupfer, 25 °C, drei belastete Adern) und DIN 18015-1.
+Der Klemmblock (`zuleit`) nimmt die Zuleitung auf. Seine Felder: `amp` Vorsicherung, `char` Verlegeart, `cable` Leitung, Länge, Leistung und Schutzgerät als lesbarer Text. N- und PE-Schienen ergeben sich aus dem Inhalt und werden nicht gespeichert. `supply` bemisst die Zuleitung nach DIN VDE 0298-4 (Kupfer, 25 °C, drei belastete Adern) und DIN 18015-1. Vom Klemmblock gehen nur einzelne Adern ab, nie eine Phasenschiene; `freeBlock` stellt ältere Verteiler beim Öffnen um.
+
+Gedrückt halten hebt ein Bauteil an, `moveTo` setzt es ab. Nachbarn rücken in der Reihe zur Seite, ist sie voll, bleibt alles wie es war. Eine unveränderte automatische Verdrahtung wird danach neu vorgeschlagen, eigene Adern bleiben. `checkBig` prüft Abgänge für Wallbox und CEE-Steckdosen.
 
 `leitungen.js` prüft die Stromkreise: Länge aus den Leitungen im Plan oder von Hand (steht hinter dem Leitungstyp in `cable`), Querschnitt, Absicherung und Spannungsfall ab dem Zähler. `verteilerplan.js` druckt Beschriftungsstreifen, Stromkreisliste und Stromlaufplan. Schleifenimpedanz und Kurzschluss rechnet die App nicht.
 

@@ -41,6 +41,8 @@ export const stdWidth = (type, poles) => { const w = PT[type]?.w ?? 1; return ty
 export const CABLES = ['NYM-J 3×1,5', 'NYM-J 5×1,5', 'NYM-J 3×2,5', 'NYM-J 5×2,5', 'NYM-J 5×4', 'NYM-J 5×6', 'NYM-J 5×10', 'NYM-J 5×16'];
 /** Übliche Leitung für einen neuen Abgang: Steckdosen in Wohnungen auf 3×1,5 mm², Drehstrom (Herd) auf 5×2,5 mm². */
 export const cableFor = (type, o = {}) => { const v = { ...PT[type]?.def, ...o }; return PT[type]?.out && v.amp <= 16 && ['1', '1N', '3', '3N'].includes(v.poles) ? { cable: v.poles[0] === '3' ? 'NYM-J 5×2,5' : 'NYM-J 3×1,5' } : {}; };
+/** Fertige Abgänge für große Anschlüsse: FI und LS in einem Gerät, damit sie keinen anderen Stromkreis mit abschalten. */
+export const READY = { wallbox: ['Wallbox 11 kW', { char: 'B', amp: 16, cable: 'NYM-J 5×2,5' }], cee16: ['CEE-Steckdose 16 A', { char: 'C', amp: 16, cable: 'NYM-J 5×2,5' }], cee32: ['CEE-Steckdose 32 A', { char: 'C', amp: 32, cable: 'NYM-J 5×6' }] };
 export const POLES = { 1: '1-polig', '1N': '1-polig + N', 2: '2-polig', 3: '3-polig', '3N': '3-polig + N', 4: '4-polig', 8: '8 Kanäle' };
 const ZU_P = { '1N': '3-polig', '3N': '5-polig' }, FI_P = { '1N': '2-polig', '3N': '4-polig' }; // FI-Schalter heißen im Handel nach allen geschalteten Polen
 export const poleName = p => (p.type === 'fi' ? FI_P[p.poles] : p.type === 'zuleit' ? ZU_P[p.poles] : p.type === 'aktor' && p.poles === '4' ? '4 Kanäle' : POLES[p.poles]) ?? '';
@@ -137,6 +139,35 @@ export function shift(f, d, p, dx, dr) {
   for (let x = p.x + dx; x >= 0 && x + p.w <= teOf(d); x += dx) if (free(f, d, p.row, x, p.w, p)) { p.x = x; return true; } return false;
 }
 
+/**
+ * Bauteil an eine beliebige Stelle setzen. Sitzt dort schon etwas, rücken die Nachbarn zur Seite: was links der Mitte liegt nach links, der Rest nach rechts.
+ * Ergebnis: neue Lage aller Bauteile dieser Reihe als Map id → x, oder null, wenn die Reihe zu voll ist.
+ */
+export function arrange(f, d, p, row, x) {
+  const te = teOf(d); if (row < 0 || row >= rowsOf(d) || p.w > te) return null; const o = partsOf(f, d.id).filter(q => q !== p && q.row === row), sum = l => l.reduce((s, q) => s + q.w, 0); if (sum(o) + p.w > te) return null;
+  x = Math.max(0, Math.min(te - p.w, x)); const out = new Map([[p.id, x]]); if (!o.some(q => hit(q, x, p.w))) { for (const q of o) out.set(q.id, q.x); return out; }
+  const mid = x + p.w / 2, left = o.filter(q => q.x + q.w / 2 < mid), right = o.filter(q => !left.includes(q)); x = Math.max(sum(left), Math.min(te - sum(right) - p.w, x)); out.set(p.id, x);
+  let e = x; for (const q of left.toReversed()) { e = Math.min(q.x, e - q.w); out.set(q.id, e); } e = x + p.w; for (const q of right) { const at = Math.max(q.x, e); out.set(q.id, at); e = at + q.w; }
+  // Was dabei über den Rand geriet, zurückschieben
+  let m = te; for (const q of right.toReversed()) { const at = Math.min(out.get(q.id), m - q.w); out.set(q.id, at); m = at; } m = 0; for (const q of left) { const at = Math.max(out.get(q.id), m); out.set(q.id, at); m = at + q.w; }
+  return out;
+}
+const sig = w => { const e = q => `${q.p}:${q.k}`; return [[e(w.a), e(w.b)].sort().join('|'), w.ader, w.kind ?? ''].join('|'); };
+/** Entspricht die Verdrahtung noch genau dem Vorschlag der App? */
+export function isAuto(f, d) { const ws = wiresOf(f, d.id); if (!ws.length) return false; const g = { ...f, wires: [] }; autoWire(g, d); const s = new Set(g.wires.map(sig)); return s.size === ws.length && ws.every(w => s.has(sig(w))); }
+/**
+ * Lage ändern und die Verdrahtung mitnehmen. fn ändert die Lage und liefert, ob es geklappt hat. Eine unveränderte automatische Verdrahtung wird neu vorgeschlagen,
+ * sonst wechselt nur ein Abgang am Ende der Schiene auf die neue Schiene. Von Hand gezogene Adern bleiben.
+ */
+export function relocate(f, d, p, fn) {
+  const auto = isAuto(f, d); if (!fn()) return false;
+  if (auto) { const old = new Map(wiresOf(f, d.id).map(w => [sig(w), w])); autoWire(f, d); f.wires = f.wires.map(w => { const o = w.panel === d.id && old.get(sig(w)); return o ? { ...o, a: w.a, b: w.b } : w; }); return true; }
+  const mine = wiresOf(f, d.id).filter(w => w.kind === 'sch' && (w.a.p === p.id || w.b.p === p.id)); if (!['ls', 'afdd'].includes(p.type) || !mine.length || mine.some(w => w.a.p === p.id)) return true;
+  const fi = q => feedOf(q, feeds(f, d.id))?.fi, ps = partsOf(f, d.id), near = ps.slice(0, ps.indexOf(p)).findLast(q => q.type === 'fi'); if (mine.every(w => isBar(f, w)) && fi(p) === near) return true;
+  const gone = new Set(mine); const keep = f.wires; f.wires = f.wires.filter(w => !gone.has(w) && !(w.b.p === p.id && w.b.k === 'uN')); if (!joinBar(f, d, p)) f.wires = keep; return true;
+}
+export const moveTo = (f, d, p, row, x) => relocate(f, d, p, () => { const a = arrange(f, d, p, row, x); if (!a) return false; p.row = row; for (const q of partsOf(f, d.id)) if (a.has(q.id)) q.x = a.get(q.id); return true; });
+
 // ---- Klemmen -------------------------------------------------------------------------
 // k: „o“ oben, „u“ unten, dazu der Pol; A1/A2 Spule, PE Schutzleiter. ph: 1–3 Außenleiter in der Reihenfolge der Pole, N, PE oder S (Steuerung)
 export function pins(p) {
@@ -173,13 +204,23 @@ export function railLoad(f, id) {
 /** Phasenschienen unten an den Geräten, aus den Verbindungen der Ausführung „Phasenschiene“ in derselben Reihe: [{ row, x0, x1, pins: [{ x, ader, p, k, w }] }] */
 export function bars(f, id) {
   const by = new Map(partsOf(f, id).map(p => [p.id, p])), seg = new Map(), at = e => { const p = by.get(e.p), i = p && pins(p).find(q => q.k === e.k); return i?.side === 'u' ? { x: p.x + i.fx * p.w, row: p.row, p, k: e.k } : null; };
-  for (const w of wiresOf(f, id)) { const a = at(w.a), b = at(w.b); if (w.kind !== 'sch' || !a || !b || a.row !== b.row) continue; (seg.get(a.row) ?? seg.set(a.row, []).get(a.row)).push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), w, a, b }); }
+  for (const w of wiresOf(f, id)) { const a = at(w.a), b = at(w.b); if (w.kind !== 'sch' || !a || !b || a.row !== b.row || [a, b].some(e => e.p.type === 'zuleit')) continue; (seg.get(a.row) ?? seg.set(a.row, []).get(a.row)).push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), w, a, b }); }
   const out = []; for (const [row, l] of seg) { let c; for (const s of l.sort((a, b) => a.x0 - b.x0)) {
     if (!c || s.x0 > c.x1 + 1e-6) out.push((c = { row, x0: s.x0, x1: s.x1, pins: new Map() })); c.x1 = Math.max(c.x1, s.x1);
     for (const e of [s.a, s.b]) { const k = `${e.p.id}:${e.k}`; if (!c.pins.has(k) || e === s.b) c.pins.set(k, { x: e.x, ader: s.w.ader, p: e.p, k: e.k, w: s.w }); } } }
   return out.map(c => ({ ...c, pins: [...c.pins.values()].sort((a, b) => a.x - b.x) })).sort((a, b) => a.row - b.row || a.x0 - b.x0);
 }
-export const isBar = (f, w) => { if (w.kind !== 'sch') return false; const q = [w.a, w.b].map(e => f.parts.find(p => p.id === e.p)); return !!q[0] && !!q[1] && q[0].row === q[1].row && [w.a, w.b].every(e => e.k[0] === 'u'); };
+export const isBar = (f, w) => { if (w.kind !== 'sch') return false; const q = [w.a, w.b].map(e => f.parts.find(p => p.id === e.p)); return !!q[0] && !!q[1] && q.every(p => p.type !== 'zuleit') && q[0].row === q[1].row && [w.a, w.b].every(e => e.k[0] === 'u'); };
+/**
+ * Vom Klemmblock geht keine Phasenschiene ab, nur einzelne Adern. Frühere Fassungen haben sie dort angesetzt: Je Außenleiter und Reihe führt jetzt eine Ader zum ersten Gerät,
+ * erst dort beginnt die Schiene. Elektrisch ändert sich nichts. Liefert, ob etwas zu ändern war.
+ */
+export function freeBlock(f, id, dry) {
+  const by = new Map(partsOf(f, id).map(p => [p.id, p])), isZ = e => by.get(e.p)?.type === 'zuleit', l = wiresOf(f, id).filter(w => w.kind === 'sch' && (isZ(w.a) || isZ(w.b))); if (dry || !l.length) return l.length > 0;
+  const g = new Map(), X = e => by.get(e.p).x; for (const w of l) { const [z, o] = isZ(w.a) ? [w.a, w.b] : [w.b, w.a], p = by.get(o.p), k = p && !isZ(o) && o.k[0] === 'u' ? `${z.p}:${z.k}:${p.row}` : w.id; (g.get(k) ?? g.set(k, []).get(k)).push({ w, z, o }); }
+  for (const q of g.values()) { q.sort((a, b) => (by.has(a.o.p) && by.has(b.o.p) ? X(a.o) - X(b.o) : 0)); const [first, ...rest] = q; Object.assign(first.w, { a: first.z, b: first.o }); delete first.w.kind; for (const { w, o } of rest) Object.assign(w, { a: { ...first.o }, b: o }); }
+  return true;
+}
 /** Neuer Abgang rechts neben FI oder Abgang: an dessen Phasenschiene anschließen, mit dem nächsten Außenleiter. */
 export function joinBar(f, d, p) {
   if (!['ls', 'afdd'].includes(p.type) || p.poles === '3N') return false; const ps = partsOf(f, d.id), left = []; let c = p;
@@ -243,7 +284,7 @@ export function autoWire(f, d) {
   // Mit Klemmblock geht N erst durch die Einspeisegeräte, die ihn mitschalten, und dann auf die N-Schiene
   const toRail = () => { if (railed.N) return; railed.N = true; link(sup.N, at('N'), 'N', mmFor(amp)); sup.N = at('N'); };
   // Je Reihe eine Phasenschiene. In eine neue Reihe führt je Außenleiter eine Ader, von dort geht es auf der Schiene weiter
-  const bar = (g, k, p, to, mm) => { const m = (g.bar ??= {}), q = `${p.row}:${k}`, from = g[k], src = ps.find(x => x.id === from?.p); m[q] ??= src?.row === p.row && from.k[0] === 'u' ? from : null; if (m[q]) link(m[q], to, 'L' + k, mm, 'sch'); else { link(from, to, 'L' + k, mm); m[q] = to; } };
+  const bar = (g, k, p, to, mm) => { const m = (g.bar ??= {}), q = `${p.row}:${k}`, from = g[k], src = ps.find(x => x.id === from?.p); m[q] ??= src?.row === p.row && src.type !== 'zuleit' && from.k[0] === 'u' ? from : null; if (m[q]) link(m[q], to, 'L' + k, mm, 'sch'); else { link(from, to, 'L' + k, mm); m[q] = to; } };
   // Mehrpolig: L1 bis L3 der Reihe nach; einpolig: nächster Außenleiter, damit sich die Last verteilt
   const pick = (p, src) => { const n = nP(p), have = [1, 2, 3].filter(i => src[i]); if (n >= 3) return [1, 2, 3].slice(0, n); const r = []; for (let i = 0; i < n; i++) r.push(have[turn++ % have.length]); return r; };
   // Zuerst die Einspeisung. Manche Verteiler haben den Hauptschalter rechts, dann zählt der erste, wo immer er sitzt
@@ -267,6 +308,29 @@ export function autoWire(f, d) {
   toRail(); if (zu) link(pin(zu, 'uPE'), at('PE'), 'PE', mmFor(Math.min(amp, 63)));
   return wiresOf(f, id).length;
 }
+
+/** Große Anschlüsse aus dem Plan: passt der Abgang dazu? */
+const BIG = { wallbox: { n: 'Wallbox', max: 32, alone: 1 }, cee16: { n: 'CEE-Steckdose 16 A', max: 16 }, cee32: { n: 'CEE-Steckdose 32 A', max: 32 } };
+export function checkBig(project, f, d) {
+  const out = [], F = feeds(f, d.id), cs = circuits(f, d.id);
+  for (const p of cs) {
+    const l = loads(project, p.name), kinds = [...new Set(l.map(x => x.d.type))].filter(t => Object.hasOwn(BIG, t)), v = feedOf(p, F), rcd = p.type === 'fils' ? p : v?.rcd, say = (lv, text) => out.push({ lv, text: `${p.name}: ${text}`, id: p.id });
+    for (const t of kinds) {
+      const b = BIG[t]; if (p.amp > b.max) say('warn', `${p.amp} A sind für ${t === 'wallbox' ? 'eine Wallbox' : `eine ${b.n}`} zu viel, erlaubt sind höchstens ${b.max} A.`);
+      if (t !== 'wallbox' && !p.poles?.startsWith('3')) say('warn', `Eine 5-polige ${b.n} braucht einen 3-poligen Schutzschalter.`);
+      if (t === 'wallbox') {
+        if (l.length > 1) say('warn', 'Eine Wallbox gehört an einen eigenen Stromkreis.');
+        if (rcd && rcd.type === 'fi' && cs.some(q => q !== p && feedOf(q, F)?.fi === rcd)) say('warn', `${rcd.name} schützt noch andere Stromkreise. Jeder Ladepunkt braucht einen eigenen FI-Schutz (DIN VDE 0100-722).`);
+        if (rcd && rcd.rcd !== 'B') say('info', `FI Typ ${rcd.rcd ?? 'A'} reicht nur, wenn die Wallbox Gleichfehlerströme ab 6 mA selbst erkennt. Sonst ist Typ B nötig. Siehe Anleitung der Wallbox.`);
+        say('info', 'Die Wallbox muss beim Netzbetreiber angemeldet werden, über 12 kVA braucht sie seine Zustimmung.');
+      }
+    }
+  }
+  return out;
+}
+/** Große Verbraucher, die zusätzlich zum üblichen Bedarf der Wohnung gleichzeitig laufen, in kVA. */
+export const EXTRA = [[0, 'Nichts davon'], [11, 'Wallbox 11 kW oder CEE 16 A'], [22, 'Wallbox 22 kW oder CEE 32 A'], [33, 'Beides zusammen (33 kW)']];
+export const splitDemand = kva => { for (const [k, b] of Object.entries(DEMAND)) for (const [e] of EXTRA) if (Math.abs(b + e - kva) < .01) return { kind: k, extra: e }; return { kind: kva == null ? 'ohne' : 'eigen', extra: 0 }; };
 
 // ---- Zuleitung --------------------------------------------------------------------------
 // Strombelastbarkeit Iz in A nach DIN VDE 0298-4: Kupfer, PVC 70 °C, Umgebung 25 °C, drei belastete Adern, ohne Häufung (ABB 2CDC400027D0104, Tabelle 3).

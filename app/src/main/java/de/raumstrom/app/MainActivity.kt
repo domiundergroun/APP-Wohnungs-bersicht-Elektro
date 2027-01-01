@@ -242,7 +242,10 @@ class MainActivity : Activity() {
                 webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail) = true
                     override fun onPageFinished(v: WebView, url: String) {
-                        val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
+                        // Papier und Ausrichtung stehen in der Seite selbst (@page), der Druckdialog übernimmt sie als Vorschlag
+                        val page = Regex("@page\\s*\\{\\s*size:\\s*(A[34])( landscape)?").find(html)
+                        val paper = if (page?.groupValues?.get(1) == "A3") PrintAttributes.MediaSize.ISO_A3 else PrintAttributes.MediaSize.ISO_A4
+                        val attrs = PrintAttributes.Builder().setMediaSize(if (page?.groupValues?.get(2).isNullOrEmpty()) paper else paper.asLandscape()).build()
                         runCatching { getSystemService(PrintManager::class.java).print(title, v.createPrintDocumentAdapter(title), attrs) }.onFailure { toast("Drucken wird auf diesem Gerät nicht unterstützt.") }
                     }
                 }

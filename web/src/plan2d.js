@@ -69,8 +69,8 @@ function freeLabel(r, items, segs, hw, hh) {
 const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
 const cross = (a, b, c, d) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
 
-export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null } = {}) {
-  const S = clamp(30 / s, 26, print ? 26 : 60), px = 1 / s, o = [];
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0 } = {}) { // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
+  const S = Math.max(4 * mm, clamp(30 / s, 26, print ? 26 : 60)), px = 1 / s, o = [];
   const rooms = f.rooms;
   o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
   for (const r of rooms) o.push(`<path d="${P(r.pts)}Z" fill="${TINT[r.floor] || '#F4F4F0'}"${sel === r.id ? ` stroke="#E2661F" stroke-width="${3 * px}"` : ''}/>`);
@@ -95,8 +95,9 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
   // Raumnamen dorthin, wo möglichst nichts anderes gezeichnet ist
   const segs = visible(layers, 'lines') ? f.lines.filter(l => visible(layers, LINES[l.type].cat)).flatMap(l => { const q = linePts(f, l); return q.slice(1).map((p, i) => [q[i], p]); }) : [];
   const swings = f.openings.filter(q => /^(tuer|haus)/.test(q.type) && !q.side && byId(rooms, q.room)).map(q => { const p = onEdge(edge(byId(rooms, q.room).pts, q.edge), q.off, q.w * .4); return { ...p, w: q.w * .8, h: q.w * .8, t: {} }; });
+  const tags = mm ? items.filter(i => i.d.circuit).map(i => ({ x: i.x + i.p.n.x * S * .75, y: i.y + i.p.n.y * S * .75, w: 5 * mm, h: 3 * mm, t: {} })) : [];
   for (const r of rooms) {
-    const b = bbox(r.pts), fs = clamp(14 / s, 9, Math.min(34, Math.max(12, b.w / 6))), hw = r.name.length * fs * 0.25 + 4, c = freeLabel(r, [...items, ...swings], segs, hw, fs * 1.15);
+    const b = bbox(r.pts), fs = Math.max(2.4 * mm, clamp(14 / s, 9, Math.min(34, Math.max(12, b.w / 6)))), hw = r.name.length * fs * 0.25 + 4, c = freeLabel(r, [...items, ...swings, ...tags], segs, hw, fs * 1.15);
     if (r.name) o.push(`<text x="${c.x}" y="${c.y - fs * 0.55}" font-size="${fs}" font-weight="600" fill="${INK}">${esc(r.name)}</text><text x="${c.x}" y="${c.y + fs * 0.55}" font-size="${fs * 0.82}" fill="#5B6B73">${fmt(area(r.pts) / 1e4, 1)} m²</text>`);
   }
   const draw = it => {
@@ -114,7 +115,7 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     o.push(`<path class="ln" d="${d}" fill="none" stroke="${t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
   }
   o.push(...items.filter(i => !i.t.real).map(draw));
-  if (print) for (const it of items) if (it.d.circuit) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="9" font-weight="600" fill="${INK}">${esc(it.d.circuit)}</text>`);
+  if (print) for (const it of items) if (it.d.circuit) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(it.d.circuit)}</text>`);
   // Maße
   for (const r of rooms) if (dims || sel === r.id) r.pts.forEach((_, i) => {
     const e = edge(r.pts, i); if (e.len < 20) return;

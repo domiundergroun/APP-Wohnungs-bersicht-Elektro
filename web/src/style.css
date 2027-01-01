@@ -1,4 +1,4 @@
-@import './verteiler.css';@import '@fontsource/barlow/latin-400.css';@import '@fontsource/barlow/latin-500.css';@import '@fontsource/barlow/latin-600.css';@import '@fontsource/barlow-semi-condensed/latin-500.css';@import '@fontsource/barlow-semi-condensed/latin-600.css';
+@import './verteiler.css';@import './fotos.css';@import '@fontsource/barlow/latin-400.css';@import '@fontsource/barlow/latin-500.css';@import '@fontsource/barlow/latin-600.css';@import '@fontsource/barlow-semi-condensed/latin-500.css';@import '@fontsource/barlow-semi-condensed/latin-600.css';
 :root{--ink:#1E2F38;--mut:#566870;--line:#D3DDDB;--bg:#EEF3F1;--card:#fff;--petrol:#17424D;--or:#E2661F;--or2:#B84A10;--red:#B3263A;--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}[hidden]{display:none!important}
 html,body{height:100%;overscroll-behavior:none}body{font:16px/1.4 Barlow,sans-serif;color:var(--ink);background:var(--bg);-webkit-user-select:none;user-select:none}

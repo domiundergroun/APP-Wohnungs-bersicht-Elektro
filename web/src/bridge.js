@@ -21,9 +21,18 @@ export function printHtml(title, html) {
   if (N) return N.print(title, html);
   const w = window.open('', '_blank'); if (w) { w.document.write(html); w.document.close(); }
 }
-export function pickFile(cb) {
-  if (N) { globalThis.RS.onImport = cb; return N.importFile(); }
-  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.raumader,.raumstrom'; i.onchange = async () => i.files[0] && cb(await i.files[0].text()); i.click();
+/** Eine in der App zwischengespeicherte Datei als Blob. Sie wird danach gelöscht. */
+export async function fetched(name) { try { const r = await fetch('/import/' + name); if (!r.ok) throw new Error(); return await r.blob(); } catch { throw new Error('Die Datei konnte nicht gelesen werden.'); } finally { N?.importDone(name); } }
+/** Große Datei aus Stücken (Uint8Array) speichern oder teilen, ohne sie als Ganzes im Speicher zu halten. */
+export async function shareParts(name, mime, parts, mode = 'share') {
+  if (!N) { const all = []; for await (const p of parts) all.push(p.slice()); return shareFile(name, mime, new Uint8Array(await new Blob(all).arrayBuffer()), mode); }
+  const full = () => new Error('Der Speicher auf dem Handy reicht nicht.'), put = u => { if (!N.fileAdd(b64(u))) throw full(); }; if (!N.fileStart()) throw full();
+  const buf = new Uint8Array(786432); let n = 0; for await (const p of parts) for (let o = 0; o < p.length;) { const k = Math.min(buf.length - n, p.length - o); buf.set(p.subarray(o, o + k), n); n += k; o += k; if (n === buf.length) { put(buf); n = 0; } } if (n) put(buf.subarray(0, n));
+  N.fileEnd(name, mime, mode);
+}
+export function pickFile(cb) { // cb bekommt ein Blob
+  if (N) { globalThis.RS.onImport = name => fetched(name).then(cb, e => globalThis.RS.toast(e.message)); return N.importFile(); }
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.zip,.raumader,.raumstrom'; i.onchange = () => i.files[0] && cb(i.files[0]); i.click();
 }
 // Anmeldung am Server: in der App außerhalb der Android-Sicherung, im Browser im lokalen Speicher
 export function loadAccount() { try { return JSON.parse((N ? N.loadAccount() : localStorage['raumader.konto']) || 'null'); } catch { return null; } }
@@ -70,3 +79,22 @@ export async function upload(url, headers, pin, onStart) {
 }
 export function shareText(text) { if (N?.shareText) N.shareText(text); else navigator.clipboard?.writeText(text); }
 export function codeApp(uri) { if (N?.codeApp) N.codeApp(uri); else location.href = uri; }
+
+// ---- Fotos der Wände. Die Bilder liegen verschlüsselt neben den Projekten, im Projekt steht nur die Kennung. Im Browser bleiben sie bis zum Schließen im Speicher. ----
+const mem = new Map();
+export const pics = {
+  have: new Map(Object.entries(N?.photoList ? JSON.parse(N.photoList()) : {})), // Kennung → Größe in Byte
+  has: id => pics.have.has(id),
+  url: (id, small) => (N ? `/foto/${id}${small ? '?klein' : ''}` : mem.get(id)?.url),
+  async bytes(id) { if (N) { const r = await fetch('/foto/' + id); if (!r.ok) throw new Error('Ein Foto ist nicht lesbar.'); return new Uint8Array(await r.arrayBuffer()); } return mem.get(id).data; },
+  put(id, u8) { if (!/^[\w-]{1,40}$/.test(id) || u8.length > 8e6 || u8[0] !== 255 || u8[1] !== 216) return false; if (N) { if (!N.photoSave(id, b64(u8))) return false; } else mem.set(id, { data: u8, url: URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' })) }); pics.have.set(id, u8.length); return true; },
+  remove(id) { if (N) N.photoRemove(id); else { const m = mem.get(id); if (m) URL.revokeObjectURL(m.url); mem.delete(id); } pics.have.delete(id); },
+  /** Aufnehmen (cam) oder wählen (pick). Antworten kommen über RS.onWallPhoto, auch nach einem Neustart der App. */
+  take(source, target) {
+    if (N) return N.photoTake(source, target);
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true; i.onchange = async () => { for (const f of i.files) { const b = await createImageBitmap(f), k = Math.min(1, 2048 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = b.width * k; c.height = b.height * k; c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); const u = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .82))).arrayBuffer()), id = crypto.randomUUID().replaceAll('-', '').slice(0, 20); pics.put(id, u); globalThis.RS.onWallPhoto({ id, w: c.width, h: c.height, at: f.lastModified, size: u.length, for: target }); } }; i.click();
+  },
+  async send(id, url, headers, pin) { if (N) return ask(q => N.photoSend(q, id, url, JSON.stringify(headers), pin)); const r = await fetch(url, { method: 'PUT', headers: { ...headers, 'Content-Type': 'image/jpeg' }, body: mem.get(id).data }); return { status: r.status, body: await r.text() }; },
+  async load(id, url, headers, pin) { if (N) { const r = await ask(q => N.photoLoad(q, id, url, JSON.stringify(headers), pin)); if (r.status === 200) pics.have.set(id, 500000); return r; } const r = await fetch(url, { headers }); if (!r.ok) return { status: r.status, body: await r.text() }; pics.put(id, new Uint8Array(await r.arrayBuffer())); return { status: 200, body: '' }; },
+  metered: () => N?.metered?.() ?? false
+};

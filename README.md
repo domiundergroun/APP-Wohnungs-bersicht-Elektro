@@ -95,6 +95,12 @@ Im Projekt steht je Foto nur ein Eintrag in `photos` (Raum, Wand `edge` wie bei 
 
 Mit Fotos ist die Projektdatei ein ZIP (`paket.js`): `projekt.json` und je Wand ein Ordner mit Bildern, auf jedem PC lesbar. Eine Sicherung enthält stattdessen `sicherung.json`. Mit Passwort wird daraus eine Datei `.raumader` in Blöcken zu 1 MB, AES-256-GCM. Ohne Fotos bleibt es bei der JSON-Datei. Andere Ansichten öffnen die Fotos einer Wand mit `app.openPhotos(raumId, wandnummer)`.
 
+## Treppen
+
+`web/src/treppe.js` rechnet aus Art und Maßen (`stair` am Bauteil `treppe`) die Form jeder Stufe, daraus entstehen Plan (`stairSvg`), 3D (`treppe3d.js`), Eigenschaftenfeld (`treppeui.js`) und die Öffnung in der Decke (`wells`). n Steigungen ergeben n − 1 Stufen, die letzte endet auf dem Boden der oberen Etage. Gewendelte Stufen sind auf der Lauflinie gleich tief und innen verzogen. Grenzwerte: DIN 18065 für Wohnungen. Treppen aus älteren Versionen ohne `stair` bleiben gerade und gleich groß.
+
+Bauteile mit `ohneStrom: 1` in `catalog.js` bekommen keinen Stromkreis. Überall `hasCircuit` und `circuitOf` benutzen, nicht `d.circuit` direkt: In alten Projekten kann dort noch etwas stehen.
+
 ## Bestand und Umbau
 Mit `umbau: 1` am Projekt unterscheidet der Plan Bestand (grau), „kommt weg“ (gelb, durchgekreuzt) und neu (rot). Der Zustand steht im Feld `bau` an Öffnungen, Bauteilen und Leitungen: `"alt"`, `"weg"`, ohne Feld ist das Teil neu. Die Ansichten „Alles“, „Bestand“ und „Umbau“ zeigen mit `phaseFloor` eine gefilterte Etage, gespeichert wird immer die ganze. Neue Teile bekommen den Zustand der gerade gezeigten Ansicht.
 

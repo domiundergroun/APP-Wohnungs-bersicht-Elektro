@@ -14,5 +14,6 @@ export const DOCK = [
     { id: 'heizung', name: 'Heizung', dev: dev('heizung') }, { id: 'wline', name: 'Leitungen', line: line('wasser', 'heizung') }] },
   { id: 'ein', icon: 'sofa', name: 'Einrichtung', tabs: [
     { id: 'kueche', name: 'Küche', dev: ['herd', 'spuele', 'spuelm', 'kuehl'] }, { id: 'bad', name: 'Bad', dev: ['waschbecken', 'wc', 'dusche', 'wanne', 'waschm', 'trockner'] },
-    { id: 'mehr', name: 'Weiteres', dev: ['tv', 'treppe', 'sonstiges'] }] }
+    { id: 'mehr', name: 'Weiteres', dev: ['tv', 'sonstiges'] },
+    { id: 'treppe', name: 'Treppen', dev: ['treppe'], stairs: true }] }
 ];

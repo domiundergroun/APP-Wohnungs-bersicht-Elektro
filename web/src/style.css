@@ -90,3 +90,6 @@ html:not(.wide) .bar [data-b=undo],html:not(.wide) .bar [data-b=redo]{display:no
 .low .seg.st{top:10px;left:150px}.low .h3{left:auto;right:10px}
 .bar [data-b=look][aria-pressed=true]{background:var(--petrol);color:#fff}.lk{margin:0 0 8px;line-height:1.35}.lk span{display:block;color:var(--mut);font-size:14px}.lk b{font-weight:600}
 .seg.st:not([hidden])~.rochip{top:112px}.low .seg.st:not([hidden])~.rochip{top:60px}
+
+/* Treppe */
+.trok{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:#1F7A4D;font-weight:600}.trwarn{margin-top:12px;padding:10px 12px;border-radius:12px;background:#FFF3D6;color:#6B4A00}.trwarn p{margin:0}.trwarn p+p{margin-top:6px}

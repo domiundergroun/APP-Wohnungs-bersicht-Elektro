@@ -101,6 +101,12 @@ add('tv', 'geraet', 'Fernseher', 'wall', 123, 6, 71, 90, '<rect x="-50" y="-50" 
 add('treppe', 'geraet', 'Treppe', 'floor', 100, 300, 280, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M-50 -37H50M-50 -25H50M-50 -12H50M-50 0H50M-50 12H50M-50 25H50M-50 37H50M0 44V-44M-10 -36L0 -46L10 -36"/>', 'stairs', { real: 1 });
 add('sonstiges', 'geraet', 'Sonstiger Anschluss', 'wall', 8, 2, 8, 105, box('?', 32), 'plate');
 export const DEV = D;
+// Ohne Strom: kein Stromkreis, weder im Eigenschaftenfeld noch im Verteiler. Merkmal ohneStrom im Katalog, Wasseranschlüsse gehören von sich aus dazu.
+for (const id of ['treppe', 'heizkoerper', 'fbh', 'erdung', 'lan', 'lan2', 'tae', 'sat', 'lautsprecher']) D[id].ohneStrom = 1;
+for (const t of Object.values(D)) if (t.cat === 'wasser' && t.id !== 'boiler') t.ohneStrom = 1;
+export const hasCircuit = type => !!D[type] && !D[type].ohneStrom;
+/** Stromkreis eines Bauteils. Was in älteren Projekten an einem Teil ohne Strom eingetragen war, zählt nicht. */
+export const circuitOf = d => (hasCircuit(d.type) ? d.circuit ?? '' : '');
 
 export const OPEN = {
   tuer:      { name: 'Tür', w: 88.5, h: 201, sill: 0, kind: 'door' },

@@ -108,6 +108,13 @@ Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mi
 
 `blind: 1` an einem Bauteil heißt: Verlauf der Leitung unbekannt. Die App verlegt dorthin nichts, und die Prüfung meldet die fehlende Leitung nicht. Hängt später eine Leitung daran, gilt das Feld nicht mehr. Die Materialliste zählt nur neue Teile. Ob eine Wand trägt, weiß die App nicht.
 
+## Stockwerke
+
+- Tippe oben auf den Namen des Stockwerks. Dort legst du Stockwerke an (ganz oben oder ganz unten), änderst die Reihenfolge und übernimmst den Grundriss eines anderen Stockwerks, entweder mit allen Räumen oder nur mit den Außenwänden.
+- Leitungen gehen durch Deckendurchbrüche ins nächste Stockwerk: beim Zeichnen auf „Stockwerk“ tippen. „Leitungen verlegen“ holt den Strom von selbst vom nächsten Sicherungskasten, wenn das Stockwerk keinen eigenen hat.
+- Technik (`web/src/etagen.js`): `floors` läuft von unten nach oben, `ord` hält die Reihenfolge für den Abgleich fest. Ein Durchbruch besteht aus zwei Bauteilen mit demselben `steig`, `z` ist die Höhe, bis zu der die Leitung auf diesem Stockwerk läuft. Jede Leitung gehört zu einem Stockwerk, Stücke eines Kabels tragen dasselbe `kabel`. `follow` führt nach jeder Bearbeitung die Gegenstücke nach.
+- Außenwände laufen außen gerade durch: Absätze und schmale Nuten bis 30 cm füllt die Wand aus (`straighten` in `geom.js`). Die Raummaße ändern sich dadurch nicht.
+
 ## Ansichtsmodus
 Im Ansichtsmodus lässt sich nichts ändern. Ein angetippter Schalter oder eine Steckdose lässt alles leuchten, was über Leitungen damit verbunden ist (`connected` in `verbund.js`). Die Suche endet am Verteiler, sonst leuchtete die ganze Wohnung. Der Modus gilt nur auf dem Gerät und wird nicht gespeichert.
 

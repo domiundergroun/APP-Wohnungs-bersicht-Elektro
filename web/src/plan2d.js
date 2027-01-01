@@ -1,10 +1,11 @@
-import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid } from './geom.js';
+import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid, wallArea, outerDepth } from './geom.js';
 import { DEV, OPEN, LINES, CATS, BAU, circuitOf } from './catalog.js';
 import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { unknown, isWand, viewOf } from './umbau.js';
 import { GLOW } from './verbund.js';
 import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
+import { riserNames } from './etagen.js';
 import { allDims, pickedDims } from './masse.js';
 import { shape, stairSvg, onStair, wells } from './treppe.js';
 
@@ -46,6 +47,8 @@ export function layout(f, S, layers) {
     } else Object.assign(it, { x: p.x, y: p.y, w: S, h: S });
     out.push(it);
   }
+  // Zwei Durchbrüche an einer Stelle, einer nach oben und einer nach unten, stehen nebeneinander
+  for (const it of out) if (it.t.riser) { if (!(it.d.z > 0)) it.deg = 180; const k = out.find(q => q !== it && q.t.riser && dist(q.p, it.p) < 2); if (k) it.x += S * .42 * (it.d.z > k.d.z || (it.d.z === k.d.z && it.d.id > k.d.id) ? 1 : -1); }
   for (const l of Object.values(byWall)) {
     l.sort((a, b) => a.d.z - b.d.z);
     const put = [];
@@ -82,16 +85,16 @@ function wandPiece(q, D, mark, on, floor) {
   const c = BAU[q.bau ?? 'neu'].color; let h = rect(0, q.bau ? '#FBE38A' : c, `stroke="${on ? '#E2661F' : c}" stroke-width="${on ? 4 : 1.4}"`);
   if (q.bau) { let d = ''; for (let x = -w / 2; x < w / 2; x += Math.max(12, D)) { const b = Math.min(x + D, w / 2); d += `M${x} 0L${b} ${-(b - x)}`; } h += `<path d="${d}" stroke="${c}" stroke-width="1.2" fill="none"/>`; } return h;
 }
-export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0, glow = null, wells = [] } = {}) { // wells: Treppenlöcher im Boden, von der Etage darunter
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0, glow = null, to = null, wells = [] } = {}) { // wells: Treppenlöcher im Boden, von der Etage darunter
   // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
   const S = Math.max(4 * mm, clamp(30 / s, 26, print ? 26 : 60)), px = 1 / s, o = [];
   const rooms = f.rooms, mark = f.phase === 'alles', dark = unknown(f); // mark: Bestand grau, was wegkommt gelb, neue Türen, Fenster und Wände rot
-  o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
+  o.push(`<path class="w" d="${wallArea(rooms, OUTER).flatMap(a => [a.outer, ...a.holes]).map(r => P(r) + 'Z').join('')}" fill="${INK}" fill-rule="evenodd" stroke="none"/>`);
   for (const r of rooms) o.push(`<path d="${P(r.pts)}Z" fill="${TINT[r.floor] || '#F4F4F0'}"${sel === r.id ? ` stroke="#E2661F" stroke-width="${3 * px}"` : ''}/>`);
   // Öffnungen
   for (const q of [...f.openings].sort((a, b) => isWand(b) - isWand(a))) {
     const r = byId(rooms, q.room); if (!r || (isWand(q) && !f.phase)) continue;
-    const e = edge(r.pts, q.edge), c = onEdge(e, q.off), nb = neighbor(f, q), D = nb ? nb.gap : OUTER;
+    const e = edge(r.pts, q.edge), c = onEdge(e, q.off), nb = neighbor(f, q), D = nb ? nb.gap : outerDepth(rooms, e, q.off, OUTER);
     const deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI, w = q.w, T = OPEN[q.type], on = sel === q.id, col = on ? '#E2661F' : mark && q.bau !== 'alt' ? BAU[q.bau ?? 'neu'].color : INK;
     if (isWand(q)) { o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})">${wandPiece(q, D, mark, on, TINT[r.floor] || '#F4F4F0')}</g>`); continue; }
     let g = `<rect x="${-w / 2}" y="${-D - 0.6}" width="${w}" height="${D + 1.2}" fill="${PAPER}" stroke="none"/>`;
@@ -137,6 +140,8 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
   }
   o.push(...items.filter(i => !i.t.real).map(draw));
   if (print) for (const it of items) if (circuitOf(it.d)) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(circuitOf(it.d))}</text>`);
+  // Deckendurchbrüche: wohin sie führen
+  if (to) for (const it of items) if (it.t.riser) { const fs = Math.max(2 * mm, 11.5 * (print ? 1 : px)); o.push(`<text x="${it.x}" y="${it.y + (S * .5 + fs * .7) * (it.d.z > 0 ? -1 : 1)}" font-size="${fs}" font-weight="600" fill="${CATS[it.t.cat].color}" stroke-width="${fs * .28}" paint-order="stroke" style="stroke:#fff">${esc(to.get(it.d.id) ?? '?')}</text>`); }
   // Maße
   for (const r of rooms) if (dims || sel === r.id) r.pts.forEach((_, i) => {
     const e = edge(r.pts, i); if (e.len < 20) return;
@@ -150,11 +155,11 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
   return o.join('');
 }
 
-export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, masse = false, print = true, pad = 45, bg = '#fff' } = {}) {
+export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, masse = false, print = true, pad = 45, bg = '#fff', to = null } = {}) {
   if (!f.rooms.length) return '';
   const b = bbox(f.rooms.flatMap(r => r.pts)), W = b.w + pad * 2, H = b.h + pad * 2;
   const s = h ? Math.min(w / W, h / H) : w / W; h ??= H * s;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, masse, print })}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, masse, print, to })}</g></svg>`;
 }
 
 export class Plan {
@@ -204,7 +209,7 @@ export class Plan {
     }
     this.svg.querySelector('#g1').style.display = v.s > 0.3 ? '' : 'none';
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
-    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow, wells: app.layers.geraet !== false && app.fi > 0 ? wells(viewOf(app.project, app.project.floors[app.fi - 1], app.stand === 'alt' ? 'alt' : 'neu')) : [] });
+    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow, to: riserNames(app.project), wells: app.layers.geraet !== false && app.fi > 0 ? wells(viewOf(app.project, app.project.floors[app.fi - 1], app.stand === 'alt' ? 'alt' : 'neu')) : [] });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);

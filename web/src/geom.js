@@ -90,12 +90,35 @@ export function offsetPoly(pts, t) { // nach außen, auf Gehrung
 }
 const ring = pts => [pts.map(p => [p.x, p.y])];
 const back = r => r.slice(0, -1).map(([x, y]) => ({ x, y }));
+/** Umrisse der Räume samt Außenwand. Kleine Absätze bis step cm, zum Beispiel weil ein Raum etwas kürzer ist als der Nachbar, füllt die Wand aus: außen läuft sie gerade durch. */
+export const STEP = 30;
+const clean = pts => { let p = pts; for (let hit = true; hit && p.length > 3;) { hit = false; p = p.filter((b, i) => { if (hit) return true; const a = p[(i + p.length - 1) % p.length], c = p[(i + 1) % p.length]; if (dist(a, b) < .05 || Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) < .01 * (dist(a, b) + dist(b, c))) { hit = true; return false; } return true; }); } return p; };
+export function straighten(pts, step = STEP) { // pts im Uhrzeigersinn, edge().n zeigt nach innen
+  let p = clean(pts); const no = new Set(), id = (a, b) => [a.x, a.y, b.x, b.y].map(v => v.toFixed(1)).join();
+  for (let g = 0; g < 400 && p.length > 4; g++) {
+    const n = p.length, at = i => p[((i % n) + n) % n]; let best = null;
+    for (let i = 0; i < n; i++) { const e = edge(p, i), a = edge(p, (i + n - 1) % n), b = edge(p, (i + 1) % n), par = a.d.x * b.d.x + a.d.y * b.d.y; if (e.len > step + .05 || no.has(id(e.a, e.b)) || (best && best.len <= e.len)) continue;
+      if (par > .998 && Math.abs(e.d.x * a.d.x + e.d.y * a.d.y) < .5) best = { i, len: e.len, out: e.d.x * a.n.x + e.d.y * a.n.y > 0 ? 'b' : 'a', a, b }; // Stufe: welche der beiden Wände liegt weiter innen?
+      else if (par < -.998 && e.d.x * a.n.x + e.d.y * a.n.y < -.9) best = { i, len: e.len, out: 'u', a, b }; } // schmale Nut
+    if (!best) break; const { i, a, b } = best, k = ((i % n) + n) % n;
+    const meet = (l, m) => { const c = l.d.x * m.d.y - l.d.y * m.d.x; if (Math.abs(c) < .05) return null; const t = ((m.a.x - l.a.x) * m.d.y - (m.a.y - l.a.y) * m.d.x) / c; return { x: l.a.x + l.d.x * t, y: l.a.y + l.d.y * t }; };
+    const q = p.map(v => ({ ...v })), set = (j, v) => { q[((j % n) + n) % n] = v; }, drop = (...js) => js.map(j => ((j % n) + n) % n); let gone;
+    if (best.out === 'b') { const m = meet(a, edge(p, (i + 2) % n)); if (m) { set(i + 2, m); gone = drop(i, i + 1); } } else if (best.out === 'a') { const m = meet(edge(p, (i + n - 2) % n), b); if (m) { set(i - 1, m); gone = drop(i, i + 1); } }
+    else { const L = Math.min(a.len, b.len); set(i, { x: at(i).x - a.d.x * L, y: at(i).y - a.d.y * L }); set(i + 1, { x: at(i + 1).x + b.d.x * L, y: at(i + 1).y + b.d.y * L }); gone = []; }
+    const r = gone && clean(q.filter((_, j) => !gone.includes(j))); if (!r || r.length < 4 || area(r) < area(p) - 1 || selfIntersects(r)) { no.add(id(at(k), at(k + 1))); continue; } p = r;
+  }
+  return p;
+}
+/** Außenkanten der Außenwände: [{ outer, holes }], schmale Hohlräume zwischen Räumen zählen als Mauerwerk. */
+const kept = new Map(); // der Plan zeichnet bei jeder Fingerbewegung neu
+export function outline(rooms, t) { const k = t + JSON.stringify(rooms.map(r => r.pts)); if (!kept.has(k)) { if (kept.size > 11) kept.delete(kept.keys().next().value); kept.set(k, trace(rooms, t)); } return kept.get(k); }
+function trace(rooms, t) { return pc.union(...rooms.map(r => ring(offsetPoly(r.pts, t)))).map(p => ({ outer: straighten(clockwise(back(p[0]))), holes: p.slice(1).map(back).filter(h => { const b = bbox(h); return Math.min(b.w, b.h) > STEP; }) })); }
 // Wandfläche = Vereinigung der versetzten Räume minus Räume → [{outer, holes}]
 // gaps: Flächen, an denen keine Wand steht
 export function wallArea(rooms, t, gaps = []) {
   if (!rooms.length) return [];
   try {
-    const all = pc.union(...rooms.map(r => ring(offsetPoly(r.pts, t))));
+    const all = outline(rooms, t).map(o => [ring(o.outer)[0], ...o.holes.map(h => ring(h)[0])]);
     return pc.difference(all, ...rooms.map(r => ring(r.pts)), ...gaps.map(ring))
       .map(p => ({ outer: back(p[0]), holes: p.slice(1).map(back) }));
   } catch { return []; }
@@ -109,8 +132,13 @@ export const difference = (pts, holes) => { try { return polys(pc.difference(fin
 export function cutStrip(pts, strip) { try { return pc.difference(ring(pts), ring(strip)).map(p => clockwise(back(p[0]))).filter(p => Math.abs(area(p)) > 2500); } catch { return []; } }
 export function outerRings(rooms, t) {
   if (!rooms.length) return [];
-  try { return pc.union(...rooms.map(r => ring(offsetPoly(r.pts, t)))).map(p => clockwise(back(p[0]))); }
+  try { return outline(rooms, t).map(o => o.outer); }
   catch { return []; }
+}
+/** Stärke der Außenwand an einer Stelle: t, oder mehr, wo die Wand einen Absatz ausfüllt. */
+export function outerDepth(rooms, e, off, t) {
+  let best = Infinity; const c = onEdge(e, off); for (const r of outerRings(rooms, t)) r.forEach((_, i) => { const g = edge(r, i); if (g.n.x * e.n.x + g.n.y * e.n.y < .99) return; const q = project(c, g); if (q.dn > t - 1 && q.dn < best && q.off > -.5 && q.off < g.len + .5) best = q.dn; });
+  return best <= t + STEP * 2 ? best : t;
 }
 // Rechteck L×H mit rechteckigen Löchern in Rechtecke zerlegen
 export function cutWall(L, H, holes) {

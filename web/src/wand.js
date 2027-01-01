@@ -26,7 +26,7 @@ export function wallData(f, room, i, { layers = {}, holes = wallHoles(f), glow =
     return { d, t, w, h, x: d.off, x0: d.off - w / 2, x1: d.off + w / 2, z0: mid - h / 2, z1: mid + h / 2, z: t.real ? d.z : mid, at: half ? [d.off - half, d.off + half] : [d.off], m: measure(f, d, holes), dark: dark.has(d.id), bau: mark ? d.bau : undefined, lit: glow?.has(d.id) };
   }).sort((a, b) => a.at[0] - b.at[0] || a.z - b.z).map((q, n) => ({ ...q, no: n + 1 }));
   const lines = []; // Leitungsstücke, die in oder direkt vor dieser Wand verlaufen
-  if (on('lines')) for (const l of f.lines) { const t = LINES[l.type]; if (!on(t.cat)) continue; let cur = null; const path = linePath3(f, l).map(p => ({ ...project(p, e), z: p.z }));
+  if (on('lines')) for (const l of f.lines) { const t = LINES[l.type]; if (!on(t.cat)) continue; let cur = null; const path = linePath3(f, l).map(p => ({ ...project(p, e), z: Math.min(p.z, room.height) }));
     path.forEach((p, k) => { const q = path[k - 1], ok = p => p.dn > -8 && p.dn < NEAR && p.off > -8 && p.off < e.len + 8; if (!q || !ok(p) || !ok(q)) return void (cur = null);
       if (Math.hypot(p.off - q.off, p.z - q.z) < 1) return; if (!cur) lines.push(cur = { l, t, bau: mark ? l.bau : undefined, lit: glow?.has(l.id), pts: [q] }); cur.pts.push(p); }); }
   const long = l => l.pts.some(p => Math.hypot(p.off - l.pts[0].off, p.z - l.pts[0].z) > 6); // Stummel von Leitungen der Nachbarwand weglassen

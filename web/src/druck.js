@@ -6,6 +6,7 @@ import { drawFloor, layout, symbolSvg, visible, CSS } from './plan2d.js';
 import { wallData, fitWall, wallKey, wallName, nearText, cm } from './wand.js';
 import { viewOf, unknown, VIEWS } from './umbau.js';
 import { isFlush } from './verteiler.js';
+import { riserNames } from './etagen.js';
 import { esc, m2 } from './util.js';
 
 export const TRADES = { alles: { name: 'Alles' }, elektro: { name: 'Nur Elektro, Licht und Netzwerk', cats: ['strom', 'licht', 'daten'] }, wasser: { name: 'Nur Wasser und Heizung', cats: ['wasser', 'heizung'] } };
@@ -28,9 +29,9 @@ function wallMarks(f, rooms, k, layers) {
     return `<g transform="translate(${c.x} ${c.y}) rotate(${deg})"><rect x="${-W / 2}" y="${-r}" width="${W}" height="${2 * r}" rx="${r}" fill="#fff" opacity=".85"/><circle cx="${-W / 2 + r}" r="${r}" fill="#1E2F38"/><text x="${-W / 2 + r}" font-size="${fs}" font-weight="600" fill="#fff">${wallName(i)}</text><text x="${W / 2 - tw / 2}" font-size="${fs}" fill="#1E2F38">${t}</text></g>`;
   })).join('');
 }
-function planSvg(f, rooms, layers, W, H) {
+function planSvg(f, rooms, layers, W, H, to) {
   const b = bbox(rooms.flatMap(r => r.pts)), pad = OUTER + 12, w = b.w + 2 * pad, h = b.h + 2 * pad, s = SCALES.find(s => w / s * 10 <= W && h / s * 10 <= H) ?? Math.ceil(Math.max(w / W, h / H) / 10) * 100, k = s / 10;
-  return { s, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0 - pad} ${b.y0 - pad} ${w} ${h}" style="width:${(w / k).toFixed(2)}mm;height:${(h / k).toFixed(2)}mm">${drawFloor(f, { s: 1, layers, print: true, mm: k })}${wallMarks(f, rooms, k, layers)}</svg>` };
+  return { s, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0 - pad} ${b.y0 - pad} ${w} ${h}" style="width:${(w / k).toFixed(2)}mm;height:${(h / k).toFixed(2)}mm">${drawFloor(f, { s: 1, layers, print: true, mm: k, to })}${wallMarks(f, rooms, k, layers)}</svg>` };
 }
 /** Maßstabsleiste zum Nachmessen auf dem Ausdruck. */
 const ruler = s => { const m = s <= 30 ? 50 : s <= 50 ? 100 : s <= 100 ? 200 : 500, w = m / s * 10; return `<span class="ru"><i style="width:${w.toFixed(2)}mm"></i>${m / 100 === .5 ? '50 cm' : m / 100 + ' m'}</span>`; };
@@ -58,10 +59,10 @@ export function printPlans(p, o = {}) {
   const layers = layersOf(o), jobs = p.floors.filter(f => f.rooms.length && (!o.floor || f.id === o.floor)).map(f => views.get(f)).map(f => ({ f, rooms: o.room ? [byId(f.rooms, o.room)].filter(Boolean) : f.rooms })).filter(j => j.rooms.length);
   // Ein Dokument hat eine Ausrichtung: große Wände quer, zwei je Seite hoch, nur die Draufsicht so, wie sie größer wird
   const wide = o.walls ? o.per === 1 : jobs.reduce((s, { rooms }) => { const b = bbox(rooms.flatMap(r => r.pts)); return s + b.w - b.h; }, 0) > 0, [a, b] = PAPER[o.paper], W = wide ? b : a, H = wide ? a : b;
-  const out = [];
+  const out = [], names = riserNames(p);
   for (const { f, rooms } of jobs) {
     if (o.plan) {
-      const L = legend(f, rooms, layers), cols = Math.floor(W / 45), lh = Math.ceil(L.length / cols) * 6.5 + 10, full = H - 22, a = planSvg(f, rooms, layers, W - 2, full), b = planSvg(f, rooms, layers, W - 2, full - lh); // Legende nur dann auf ein eigenes Blatt, wenn der Plan sonst kleiner würde
+      const L = legend(f, rooms, layers), cols = Math.floor(W / 45), lh = Math.ceil(L.length / cols) * 6.5 + 10, full = H - 22, a = planSvg(f, rooms, layers, W - 2, full, names), b = planSvg(f, rooms, layers, W - 2, full - lh, names); // Legende nur dann auf ein eigenes Blatt, wenn der Plan sonst kleiner würde
       const split = b.s > a.s, leg = L.length ? `<ul style="columns:${cols}">${L.join('')}</ul>` : '';
       const title = o.room ? `${esc(rooms[0].name || 'Raum')}, Draufsicht` : 'Draufsicht';
       out.push(`<section class="pg">${head(p, f, title, (split ? a : b).s)}<div class="ct">${(split ? a : b).svg}</div>${split ? '' : leg}</section>`);

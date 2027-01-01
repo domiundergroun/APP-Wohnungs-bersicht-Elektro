@@ -3,7 +3,7 @@
 // Welche Installationszone eine Leitung an der Wand benutzt, entscheidet wallLeg in model.js.
 import { DEV, LINES, OPEN } from './catalog.js';
 import { edge, onEdge, project, inside, dist } from './geom.js';
-import { byId, uid, devPos, wallHoles, wallLeg, OUTER } from './model.js';
+import { byId, uid, devPos, nearestWall, wallHoles, wallLeg, OUTER } from './model.js';
 
 const FIRST = 3, LANE = 3; // Abstand der ersten Leitung zur Wand und der Leitungen untereinander im Plan
 const SOCKET = 'nym315'; // Steckdosenkreise in Wohnungen: NYM-J 3×1,5 mit 16 A
@@ -19,7 +19,7 @@ export const powered = f => new Set(f.lines.filter(l => l.bau !== 'weg' && LINES
 export const sourceOf = f => { const ok = f.devices.filter(d => d.bau !== 'weg' && d.edge != null && byId(f.rooms, d.room)).sort((a, b) => !!a.bau - !!b.bau); return ok.find(d => d.type === 'verteiler') ?? ok.find(d => d.type === 'zaehler'); };
 
 // ---------- Wege an den Wänden: ein Ort ist {r: Raum, e: Wand, off: Abstand vom Wandanfang}, ein Weg eine Liste gerader Stücke {r, e, a, b} ----------
-const spot = (f, d) => { const r = byId(f.rooms, d.room), e = d.edge % r.pts.length; return { r, e, off: Math.max(0, Math.min(d.off, edge(r.pts, e).len)) }; };
+const spot = (f, d) => { if (d.edge == null) { const w = nearestWall(f, d); return { r: w.room, e: w.i, off: w.off }; } const r = byId(f.rooms, d.room), e = d.edge % r.pts.length; return { r, e, off: Math.max(0, Math.min(d.off, edge(r.pts, e).len)) }; };
 const len = (r, e) => edge(r.pts, e).len, sum = runs => runs.reduce((s, q) => s + (q.hop ?? Math.abs(q.b - q.a)), 0);
 function around(A, B) { // im selben Raum: beide Wege herum
   const r = A.r, n = r.pts.length, go = fwd => {
@@ -95,8 +95,8 @@ export function layBetween(f, type, a, b, note = '') {
 }
 
 /** Verlegt in den Räumen alles, was noch keinen Strom hat. fresh: vorher die vorhandenen Stromleitungen dieser Räume entfernen. Ergebnis: {lines: Anzahl, lost: Räume ohne Weg zum Verteiler} oder null ohne Verteiler. */
-export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true } = {}) {
-  const box = sourceOf(f); if (!box) return null; const inRoom = new Set(rooms.map(r => r.id)), todo = [...rooms], before = f.lines.length;
+export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true, from = null } = {}) { // from: Durchbruch zum Stockwerk mit dem Verteiler
+  const box = from ?? sourceOf(f); if (!box || !f.rooms.length) return null; const inRoom = new Set(rooms.map(r => r.id)), todo = [...rooms], before = f.lines.length;
   let gone = 0; if (fresh) {
     const at = new Map(f.devices.map(d => [d.id, d])), hit = l => isPower(l) && !l.bau && may(l) && l.pts.some(p => p.dev && p.dev !== box.id && inRoom.has(at.get(p.dev)?.room)), old = f.lines.filter(hit); gone = old.length;
     f.lines = f.lines.filter(l => !old.includes(l));
@@ -122,7 +122,7 @@ export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true }
     let src = [...sw, ...loads].filter(d => !need(d)), live = sw.filter(d => !need(d));
     if (!src.length && !free.some(q => !need(q.d))) {
       const s = near(sw) ?? near(loads) ?? near(wl);
-      if (s) { feed(SOCKET, `${name}: Zuleitung${loads.length ? ' und Steckdosen' : ''}`, s); src = r === start.r ? [s, box] : [s]; // im Raum des Verteilers dürfen Steckdosen auch direkt von dort kommen
+      if (s) { feed(SOCKET, `${name}: Zuleitung${loads.length ? ' und Steckdosen' : ''}`, s); src = r === start.r && !from ? [s, box] : [s]; // im Raum des Verteilers dürfen Steckdosen auch direkt von dort kommen
         if (isSwitch(s)) live = [s]; }
       else { const c = free.flatMap(q => q.land.filter(l => W.has(l)).map(l => ({ q, l, d: W.get(l).d + l.dn }))).sort((a, b) => a.d - b.d)[0]; if (c) { feeds.push({ type: 'nym315', note: `${name}: Licht`, d: c.d, steps: [{ dev: box }, { runs: W.get(c.l).runs }, { dev: c.q.d }], last: c.q.d }); have.add(c.q.d.id); } }
       if (!s && !free.some(q => !need(q.d))) { lost.push(r); continue; }

@@ -1,7 +1,7 @@
 {
-  "version": "2.5.0",
-  "code": 11,
-  "size": 45568212,
-  "sha256": "532fa4858359789d7ceaba5611cdcf7ba3d98d42cd280c0a91ba380ec160f6df",
-  "notes": "- Maße sehen: neue Wandansicht für jede Wand mit Höhe, Abstand zu Tür, Fenster und Ecke. Im Plan lassen sich die Maße ebenfalls einblenden\n- Leitungen, Höhen und Abstände nach DIN 18015-3, im Bad nach DIN VDE 0100-701. Die Normprüfung zeigt Abweichungen und rückt sie auf Wunsch zurecht\n- Steckdosenkreise mit NYM 3×1,5\n- Verteiler neu gezeichnet mit Phasenschienen, N- und PE-Schiene und Klemmblock für die Zuleitung\n- Zuleitung berechnen, Spannungsfall und Absicherung je Stromkreis prüfen\n- Beschriftungsstreifen, Stromkreisliste und Stromlaufplan drucken\n- Prüfprotokoll mit Messwerten als PDF\n- Fotos offener Wände speichern\n- Vollständige Materialliste mit Dosen, Rahmen, Draht, Aderendhülsen und Nagelschellen\n- Übersichtspläne drucken: Draufsicht und jede Wand einzeln"
+  "version": "2.6.0",
+  "code": 12,
+  "size": 45570308,
+  "sha256": "1a22cb87e4c8b27b01605995d465a69d0511d88e4af0ed2aec21053b11abe050",
+  "notes": "- Die App braucht jetzt eine Anmeldung. Sie bleibt gespeichert, danach geht alles auch ohne Internet.\n- Vorhandene Projekte bleiben erhalten und sind nach der Anmeldung wieder da.\n- Bei schlechter oder abreißender Verbindung kommen Änderungen schneller an, auch wenn mehrere gleichzeitig im selben Projekt arbeiten.\n- Zugeteilte Projekte lädt die App von selbst aufs Handy, damit sie sich auch ohne Verbindung öffnen.\n- Neue Projekte gehen auf Wunsch gleich online. Fehlt die Verbindung, holt die App das nach."
 }

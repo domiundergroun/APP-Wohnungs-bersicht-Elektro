@@ -1,7 +1,7 @@
 {
-  "version": "2.7.0",
-  "code": 13,
-  "size": 45579224,
-  "sha256": "e7348f643d25a3ce9bf7ab94676660ded56de14d6a4fa942b5f03804e4134a46",
-  "notes": "- Startseite: Oben wählst du direkt dein Projekt aus. Du siehst nur Projekte, die du angelegt hast oder für die du freigeschaltet bist.\n- Neues Projekt und Importieren stecken jetzt im Plus neben dem Zahnrad.\n- Die Verwaltung für Admins liegt in den Einstellungen. Alle anderen Projekte öffnest du dort unter „Projekte“.\n- Neu unter Elektro, Starkstrom: Wallbox und CEE-Steckdosen mit 16 A und 32 A, mit eigener Leitung und passendem Abgang im Verteiler.\n- Verteiler: Bauteile gedrückt halten und an eine andere Stelle ziehen, auch in eine andere Reihe. Die Verdrahtung zieht mit.\n- Klemmblock neu gezeichnet, von dort gehen nur noch einzelne Adern ab.\n- Materialliste nur noch mit Installationsmaterial, ohne Geräte, Lampen und Wallboxen."
+  "version": "2.7.1",
+  "code": 14,
+  "size": 45579372,
+  "sha256": "6ba35956cb3d1054606d368e7147885af4f0a9a7a5955f43d9276663a5cda329",
+  "notes": "- IP-Adresse und Port des Servers sind in der App nicht mehr zu sehen. Nur Admins finden sie noch in der Verwaltung unter „Zugang für andere“.\n- Einladungen enthalten keine Adresse mehr. Schon verschickte Einladungen gelten weiter."
 }

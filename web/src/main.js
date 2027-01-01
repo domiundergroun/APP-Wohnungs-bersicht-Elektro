@@ -6,6 +6,7 @@ import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
 import { report, csv, planPng, fileName, materialHtml } from './export.js';
+import { printPlans, wallsOf, TRADES } from './druck.js';
 import { demoProject } from './demo.js'; import { layPower, needsPower, powered, isPower, sourceOf } from './verlegen.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
@@ -188,7 +189,7 @@ function backupDialog() {
 function exportDialog(p) {
   const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
   const np = M.allPhotos(p).length, it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
-  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + (np ? `<label class="tg"><span>Fotos der Wände mitnehmen (${np}${photoBytes(p) ? `, ${fmt(Math.max(.1, photoBytes(p) / 1e6), 1)} MB` : ''})</span><input type="checkbox" name="fotos" checked></label>` : '') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + (np ? `<label class="tg"><span>Fotos der Wände mitnehmen (${np}${photoBytes(p) ? `, ${fmt(Math.max(.1, photoBytes(p) / 1e6), 1)} MB` : ''})</span><input type="checkbox" name="fotos" checked></label>` : '') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button><button type="button" class="btn pri wide" data-e="plan">${ic('ruler')}Übersichtspläne drucken</button>`);
   wireSecret(f);
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
@@ -199,9 +200,25 @@ function exportDialog(p) {
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
       if (b.dataset.e === 'mat') dialog('Material', `<div class="matl">${materialHtml(p)}</div>`, () => {}, 'Schließen').querySelector('[data-x]').remove();
+      if (b.dataset.e === 'plan') return planDialog(p);
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
     } catch (x) { $('.err', f).textContent = ''; toast('Export fehlgeschlagen: ' + x.message); }
   };
+}
+
+/** Übersichtspläne: Draufsicht und jede Wand einzeln. Der Druckdialog von Android kann auch als PDF speichern. */
+function planDialog(p) {
+  const fs = p.floors.filter(f => f.rooms.length), cur = app.project === p && app.floor.rooms.length ? app.floor : fs[0], sel = app.project === p && app.sel?.kind === 'rooms' ? app.sel.id : '';
+  const pick = (n, l, opts, v) => `<label class="f"><span>${l}</span><span class="in"><select name="${n}">${opts.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>`, tick = (n, l, on) => `<label class="tg"><span>${l}</span><input type="checkbox" name="${n}"${on ? ' checked' : ''}></label>`;
+  const where = fs.flatMap(f => [[f.id, fs.length > 1 ? `${f.name}, alle Räume` : 'Alle Räume'], ...f.rooms.map(r => [`${f.id}:${r.id}`, fs.length > 1 ? `${f.name}, ${r.name || 'Raum'}` : r.name || 'Raum'])]); if (fs.length > 1) where.unshift(['', 'Ganzes Projekt']);
+  const f = dialog('Übersichtspläne drucken', tick('plan', 'Draufsicht', true) + tick('walls', 'Einzelne Wände', true) + pick('where', 'Räume', where, sel ? `${cur.id}:${sel}` : cur.id) + pick('trade', 'Inhalt', Object.entries(TRADES).map(([k, t]) => [k, t.name]), 'alles') + tick('lines', 'Leitungen einzeichnen', true)
+    + `<div data-w>${pick('per', 'Wände je Seite', [['2', 'Zwei, Hochformat'], ['1', 'Eine, groß im Querformat']], '2')}${tick('skip', 'Wände ohne Anschlüsse weglassen', false)}</div>` + pick('paper', 'Papier', [['A4', 'A4'], ['A3', 'A3']], 'A4') + '<p class="hint" data-n></p>', g => {
+    const o = opts(g); if (!o.plan && !o.walls) return 'Bitte Draufsicht oder Wände auswählen.'; if (!o.plan && !count(o)) return 'Hier gibt es keine Wand mit Anschlüssen.'; Br.printHtml(`${p.name} Übersichtspläne`, printPlans(p, o));
+  }, 'Drucken oder als PDF');
+  const opts = g => { const e = g.elements, [floor, room] = e.where.value.split(':'); return { plan: e.plan.checked, walls: e.walls.checked, floor, room, trade: e.trade.value, lines: e.lines.checked, per: +e.per.value, skip: e.skip.checked, paper: e.paper.value }; };
+  const count = o => (o.walls ? fs.filter(f => !o.floor || f.id === o.floor).reduce((s, f) => s + wallsOf(f, o.room ? f.rooms.filter(r => r.id === o.room) : f.rooms, o).length, 0) : 0);
+  const draw = () => { const o = opts(f), n = count(o); $('[data-w]', f).hidden = !o.walls; $('[data-n]', f).textContent = o.walls ? `${n} ${n === 1 ? 'Wand' : 'Wände'}${o.plan ? ' und die Draufsicht' : ''}. Jede Wand hat einen Buchstaben, den du in der Draufsicht wiederfindest.` : ''; };
+  f.onchange = draw; draw();
 }
 
 // ---------- Editor ----------

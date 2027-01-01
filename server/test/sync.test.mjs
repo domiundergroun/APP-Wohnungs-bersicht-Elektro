@@ -10,7 +10,7 @@ const start = () => ({ format: 'raumstrom', v: 1, id: 'p1', name: 'Haus', create
   rooms: [room('bad'), room('flur', 420)],
   openings: [{ id: 'o1', type: 'tuer', room: 'bad', edge: 1, off: 150, w: 88.5, h: 201, sill: 0, hinge: 0, side: 0 }],
   devices: [{ id: 's1', type: 'steckdose', room: 'bad', edge: 0, off: 100, z: 30, hz: 'dose', circuit: '', note: '' }, { id: 'l1', type: 'lampe', room: 'bad', x: 200, y: 150, rot: 0, z: 0, circuit: '', note: '' }, { id: 'w1', type: 'kalt', room: 'bad', edge: 2, off: 100, z: 55, circuit: '', note: '' }],
-  parts: [], wires: [], photos: [], lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
+  parts: [], wires: [], tests: [], photos: [], lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
 
 function world() {
   const db = openDb(':memory:'); db.migrate(); db.unlock(Buffer.alloc(32, 7));
@@ -195,7 +195,8 @@ test('Zufälliges paralleles Arbeiten endet bei allen im selben gültigen Stand'
       if (rnd(4) === 0) { rnd(5) ? c.sync() : c.send(); continue; }
       c.edit(f => { const R = f.rooms, r = R[rnd(R.length || 1)], d = f.devices[rnd(f.devices.length || 1)];
         const v = f.devices.find(q => q.type === 'verteiler'), P = v ? f.parts.filter(q => q.panel === v.id) : [], t = P[rnd(P.length || 1)], id = 'e' + round + '_' + n++;
-        switch (rnd(12)) {
+        switch (rnd(13)) {
+          case 12: if (t) { const m = f.tests.find(q => q.part === t.id); if (m) m.zs = rnd(50) / 10; else f.tests.push({ id: 't-' + t.id, panel: v.id, part: t.id, rpe: 0.3 }); } break;
           case 7: if (r) f.devices.push({ id, type: 'verteiler', room: r.id, edge: 0, off: 50, z: 120, circuit: '', note: '', rows: 2, te: 12 }); break;
           case 8: if (v) f.parts.push(part(id, rnd(20) / 2, { panel: v.id })); break;
           case 9: if (P.length > 1) f.wires.push({ ...wire(id, P[0].id, P[1].id), panel: v.id }); break;
@@ -213,7 +214,30 @@ test('Zufälliges paralleles Arbeiten endet bei allen im selben gültigen Stand'
     const norm = c => JSON.stringify([...A.toFlat(c.p).values()].sort((x, y) => (x.id < y.id ? -1 : 1)));
     assert.equal(norm(cs[0]), norm(cs[1])); assert.equal(norm(cs[1]), norm(cs[2]));
     const f = cs[0].p.floors[0]; for (const o of [...f.devices, ...f.openings]) assert.ok(f.rooms.some(r => r.id === o.room));
-    for (const o of [...f.parts, ...f.wires]) assert.ok(f.devices.some(d => d.id === o.panel)); for (const o of f.wires) for (const e of [o.a.p, o.b.p]) assert.ok(e === '@' || f.parts.some(q => q.id === e));
+    for (const o of f.tests) assert.ok(f.parts.some(q => q.id === o.part)); for (const o of [...f.parts, ...f.wires, ...f.tests]) assert.ok(f.devices.some(d => d.id === o.panel)); for (const o of f.wires) for (const e of [o.a.p, o.b.p]) assert.ok(e === '@' || f.parts.some(q => q.id === e));
     const server = toProject(w.db, w.db.get('SELECT * FROM projects')); assert.equal(norm({ p: server }), norm(cs[0]));
   }
+});
+
+// ---- Messwerte des Prüfprotokolls ----
+const mess = (part, o = {}) => ({ id: 't-' + part, panel: 'v1', part, ...o });
+const withTests = () => { const r = withPanel(); r[1].edit(f => (f.tests = [mess('p1', { iso: 999, isoUp: 1, note: 'ok' }), mess('p2', { zs: 0.5 }), { ...mess('@'), id: 't-v1', kind: 'erst' }])); r[1].sync(); r[2].sync(); return r; };
+test('Messwerte: kommen an, verschiedene Werte am selben Stromkreis bleiben beide', () => {
+  const [, a, b] = withTests(); assert.equal(a.last.results.length, 0); assert.equal(ids(b, 'tests'), 't-p1,t-p2,t-v1'); assert.equal(A.stamp(b.state, b.p), 0);
+  a.edit(f => (f.tests[0].rpe = 0.3)); b.edit(f => (f.tests[0].zs = 0.9)); a.sync(); b.sync(); a.sync(); const t = a.p.floors[0].tests.find(t => t.id === 't-p1'); assert.equal(t.rpe, 0.3); assert.equal(t.zs, 0.9); assert.equal(t.isoUp, 1);
+});
+test('Messwerte: zwei Geräte messen offline zum ersten Mal denselben Stromkreis', () => {
+  const [, a, b] = withPanel(); a.edit(f => (f.tests = [mess('p1', { rpe: 0.2 })])); b.edit(f => (f.tests = [mess('p1', { iso: 500 })])); a.sync(); b.sync(); a.sync();
+  for (const c of [a, b]) { assert.equal(ids(c, 'tests'), 't-p1'); assert.equal(c.p.floors[0].tests[0].rpe, 0.2); assert.equal(c.p.floors[0].tests[0].iso, 500); }
+});
+test('Messwerte: gehen mit dem Bauteil und dem Verteiler weg und kommen mit ihm zurück', () => {
+  let [, a, b] = withTests(); a.edit(f => { rm(f, 'parts', 'p2'); }); a.sync(); b.sync(); assert.equal(ids(b, 'tests'), 't-p1,t-v1');
+  a.edit(f => { rm(f, 'devices', 'v1'); }); a.sync(); b.sync(); for (const c of [a, b]) { assert.equal(ids(c, 'tests'), ''); assert.equal(c.last.results.length, 0); }
+  [, a, b] = withTests(); a.edit(f => { dropPanel(f); f.tests = []; }); b.edit(f => (f.tests[0].rpe = 0.4)); a.sync(); b.sync(); a.sync();
+  for (const c of [a, b]) { assert.equal(ids(c, 'tests'), 't-p1,t-p2,t-v1'); assert.equal(ids(c, 'parts'), 'p1,p2'); }
+});
+test('Messwerte: Server ohne diese Art nimmt sie der App nicht weg, ausgenommen gelöschte Stromkreise', () => {
+  const [, a, b] = withPanel(), old = c => { const { sent, res } = c.send(x => ({ ...x, kinds: x.kinds.filter(k => k !== 'test') })); c.p = A.finish(c.state, sent, c.p, res); };
+  a.edit(f => (f.tests = [mess('p1', { rpe: 0.2 }), mess('p2', { rpe: 0.3 })])); old(a); assert.equal(ids(a, 'tests'), 't-p1,t-p2');
+  b.edit(f => rm(f, 'parts', 'p2')); b.sync(); old(a); assert.equal(ids(a, 'tests'), 't-p1'); a.sync(); b.sync(); assert.equal(ids(b, 'tests'), 't-p1');
 });

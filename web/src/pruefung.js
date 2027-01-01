@@ -40,3 +40,5 @@ export function checkFloor(f, std = STD) {
   return out.sort((a, b) => !!b.bad - !!a.bad);
 }
 export const applyFix = (f, list, move) => { for (const { dev, fix } of list) if (fix) move(f, dev, () => { Object.assign(dev, fix); if ('hz' in fix && !fix.hz) delete dev.hz; }); };
+/** Alles zurechtrücken, was sich selbst lösen lässt. Nach jedem Schritt wird neu geprüft, damit zwei Bauteile nicht auf denselben Platz rücken. */
+export function fixAll(f, std, may, move) { const tried = new Set(); let n = 0; for (;;) { const q = checkFloor(f, std).find(q => q.fix && !tried.has(q.dev.id + q.why) && may(q.dev)); if (!q) return n; tried.add(q.dev.id + q.why); applyFix(f, [q], move); n++; } }

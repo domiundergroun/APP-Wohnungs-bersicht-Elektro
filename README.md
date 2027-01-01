@@ -18,11 +18,12 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 - Ohne Verbindung geht alles weiter. Änderungen werden gesammelt und später übertragen. Verschiedene Änderungen am selben Projekt werden zusammengeführt, nicht überschrieben.
 
 ## Datenschutz und Sicherheit
-Kamerabilder werden nur auf dem Gerät ausgewertet und nicht gespeichert. Das gilt auch für das Foto vom Verteiler: Raumader löscht es nach dem Auswerten, ins Projekt kommen nur die erkannten Bauteile. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.
+Kamerabilder vom Scan werden nur auf dem Gerät ausgewertet und nicht gespeichert. Das gilt auch für das Foto vom Verteiler: Raumader löscht es nach dem Auswerten, ins Projekt kommen nur die erkannten Bauteile. Raumader spricht mit genau zwei Gegenstellen: dem voreingestellten oder selbst eingetragenen Server und GitHub für die Suche nach Updates.
 
 Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der [Datenschutzerklärung von Google](https://policies.google.com/privacy) unterliegen.
 
 - **Auf dem Handy:** Projekte und Anmeldung liegen mit AES-256-GCM verschlüsselt im privaten Speicher der App (`Vault.kt`). Der Datenschlüssel ist mit einem Schlüssel aus dem Android Keystore verpackt, der das Gerät nicht verlassen kann. Das Passwort wird nie gespeichert. Projekte aus Versionen vor 2.1 werden beim ersten Start übernommen.
+- **Fotos der Wände:** die einzigen Bilder, die Raumader behält. Jedes liegt als eigene Datei mit derselben Verschlüsselung auf dem Handy (`PhotoStore.kt`), nicht in der Galerie. Beim Speichern fallen Ort und Kameradaten weg, nur das Aufnahmedatum bleibt. Zum eigenen Server gehen sie nur, wenn das Projekt online ist. Gehört ein Bild zu keinem Projekt mehr, wird es gelöscht.
 - **Keine Android-Sicherung:** Weil der Schlüssel im Handy bleibt, wäre sie unlesbar und ist abgeschaltet. Zum Umziehen auf ein anderes Handy: Einstellungen, „Alle Projekte sichern“, oder die Projekte online stellen.
 - **Unterwegs:** nur HTTPS, unverschlüsselte Verbindungen sperrt Android für diese App. Der eigene Server hat meist nur eine IP-Adresse und ein selbst erzeugtes Zertifikat. Die App merkt sich deshalb beim ersten Verbinden seinen öffentlichen Schlüssel und nimmt danach nur noch genau diesen an (`Http.kt`). Bei der ersten Anmeldung beweist der Server mit dem Startpasswort, dass er der richtige ist, bevor die App es sendet. Sonst entscheidet der Prüfcode aus der Einladung oder ein Vergleich von Hand (`vertrauen.js`). Für alle anderen Verbindungen gelten nur Zertifikate, denen Android selbst vertraut.
 - **Startpasswörter:** gelten nur für die erste Anmeldung, der Server lässt bis zum Wechsel nichts anderes zu.
@@ -35,6 +36,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
   - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Reiter der unteren Leiste. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
   - `verteiler.js`: Bauteile, Hersteller, Verdrahtung und Prüfung des Verteilers, ohne Oberfläche. `verteilerui.js` und `verteilerbild.js`: Oberfläche und Zeichnung dazu. `verteilerfoto.js`: macht aus gelesenen Aufdrucken eine Anordnung
+  - `pruefprotokoll.js`: Messwerte, Grenzwerte und Druckfassung des Prüfprotokolls, ohne Oberfläche. `pruefprotokollui.js`: Ansicht dazu
   - `verlegen.js`: verlegt Stromleitungen Raum für Raum an den Wänden und über die Decke, ohne Oberfläche. Wie hoch eine Leitung in 3D liegt, entscheidet `linePath3` in `model.js`
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
@@ -62,6 +64,23 @@ Der Klemmblock (`zuleit`) nimmt die Zuleitung auf. Seine Felder: `amp` Vorsicher
 Artikelnummern schlägt die App nur für Hager, Siemens und ABB vor, und nur dort, wo das Nummernschema aus Unterlagen der Hersteller bekannt ist. Die Prüfung findet typische Fehler wie fehlende FI-Schalter oder Kurzschlüsse in der Zeichnung. Eine Prüfung durch eine Elektrofachkraft ersetzt sie nicht.
 
 Schnellaufnahme: `Photo` lädt das Foto aufrecht, `PanelReader` liest die Aufdrucke (PP-OCRv5 mobile, Apache 2.0, aus `PaddlePaddle/PP-OCRv5_mobile_det_onnx` und `PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx`, umgebaut mit `tools/ocr_umbauen.py`), `verteilerfoto.js` leitet daraus Reihen, Reihenfolge und Werte ab. Unsicheres wird zum Nachsehen markiert, übernommen wird erst nach Bestätigung. `PanelReaderTest` wertet mit gesetztem `RS_VERTEILER` eigene Fotos aus. Solche Fotos gehören nicht ins Repository.
+
+## Materialliste
+`material.js` leitet die Liste aus Plan und Verteilern ab: Unterputzdosen, Einsätze, Wippen und Rahmen je Bauteil, Leitungen, Nagelschellen und Klemmen, dazu Verdrahtungsdraht, Aderendhülsen und Phasenschienen im Verteiler. Bauteile im Dosenraster (71 mm) auf gleicher Höhe teilen sich einen Rahmen. Nagelschellen zählen alle 30 cm, senkrecht alle 40 cm (Richtwerte nach VdS 2025). Drahtlängen sind aus der Lage im Verteiler geschätzt, ohne eingetragene Verdrahtung gilt der Vorschlag der App. Die Liste steht unter „Exportieren“ zum Ansehen, als CSV und im PDF.
+
+## Prüfprotokoll
+Im Verteiler unter „Prüfung“. Messwerte liegen je Stromkreis und FI in `tests`, die Angaben zur Prüfung in einem Eintrag mit `part: "@"`. Die App vergleicht mit diesen Grenzwerten:
+- Isolationswiderstand: 1 MΩ (DIN VDE 0100-600), bei Wiederholungsprüfungen 1000 Ω/V, mit angeschlossenen Verbrauchern 300 Ω/V (DIN VDE 0105-100)
+- Schleifenimpedanz: 230 V geteilt durch den Sofortauslösestrom (B 5-fach, C 10-fach, D 20-fach, K 14-fach, Z 3-fach), ab zwei Dritteln davon ein Hinweis. Mit FI davor ist ein zu hoher Wert nur ein Hinweis, im TT-System ist der FI Pflicht
+- FI: höchstens Nennfehlerstrom, 300 ms und 50 V. Zeitverzögerte FI (Typ S) kennt die App nicht
+- Schutzleiter: ohne festen Grenzwert, über 1 Ω ein Hinweis
+
+Das Ergebnis ist nur ohne Lücken und ohne Mangel „in Ordnung“. Bestätigen muss es eine Elektrofachkraft.
+
+## Fotos der Wände
+Im Projekt steht je Foto nur ein Eintrag in `photos` (Raum, Wand `edge` wie bei Bauteilen, Notiz, Datum, Größe). Das Bild selbst, ein JPEG mit höchstens 2048 Punkten Kantenlänge, liegt daneben und hat dieselbe Kennung. Es ändert sich nie. `fotos.js` ist die Oberfläche, die Übertragung steht in `cloud.js`: Erst legt der Abgleich den Eintrag an, dann folgt das Bild. Offline-Kopien laden fehlende Bilder von selbst, aber nicht über Mobilfunk. Dort kommt ein Bild erst beim Ansehen.
+
+Mit Fotos ist die Projektdatei ein ZIP (`paket.js`): `projekt.json` und je Wand ein Ordner mit Bildern, auf jedem PC lesbar. Eine Sicherung enthält stattdessen `sicherung.json`. Mit Passwort wird daraus eine Datei `.raumader` in Blöcken zu 1 MB, AES-256-GCM. Ohne Fotos bleibt es bei der JSON-Datei. Andere Ansichten öffnen die Fotos einer Wand mit `app.openPhotos(raumId, wandnummer)`.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

@@ -2,6 +2,7 @@ import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, c
 import { DEV, OPEN, LINES, CATS } from './catalog.js';
 import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { esc, fmt, m2 } from './util.js';
+import { allDims, pickedDims } from './masse.js';
 
 const INK = '#1E2F38', PAPER = '#FBFCFA';
 const TINT = { parkett: '#F6EBDA', dielen: '#FAF3E6', fliesen: '#E9F0F2', fliesen2: '#DDE3E6', teppich: '#EEEAF0', beton: '#ECECEA' };
@@ -68,7 +69,7 @@ function freeLabel(r, items, segs, hw, hh) {
 const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
 const cross = (a, b, c, d) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
 
-export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false } = {}) {
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null } = {}) {
   const S = clamp(30 / s, 26, print ? 26 : 60), px = 1 / s, o = [];
   const rooms = f.rooms;
   o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
@@ -123,14 +124,15 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     o.push(chip ? `<g transform="translate(${c.x} ${c.y})"><rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="#E2661F"/><text font-size="${14 * px}" font-weight="600" fill="#fff">${t}</text></g>`
       : `<text x="${c.x}" y="${c.y}" transform="rotate(${deg} ${c.x} ${c.y})" font-size="${print ? 11 : 11 * Math.max(px, 0.9)}" fill="#41545E">${t}</text>`);
   });
+  if (masse) o.push(allDims(f, items.filter(i => i.d.id !== sel), s, print ? { near: 0 } : {})); if (pick) o.push(pickedDims(f, pick, items, s));
   return o.join('');
 }
 
-export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, print = true, pad = 45, bg = '#fff' } = {}) {
+export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, masse = false, print = true, pad = 45, bg = '#fff' } = {}) {
   if (!f.rooms.length) return '';
   const b = bbox(f.rooms.flatMap(r => r.pts)), W = b.w + pad * 2, H = b.h + pad * 2;
   const s = h ? Math.min(w / W, h / H) : w / W; h ??= H * s;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, print })}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, masse, print })}</g></svg>`;
 }
 
 export class Plan {
@@ -161,8 +163,8 @@ export class Plan {
   /** Schiebt den Plan gerade so weit, dass das ausgewählte Teil neben oder über dem Eigenschaftenfeld sichtbar bleibt. */
   reveal() {
     const { app, v } = this, f = app.floor, k = app.sel?.kind, o = k && byId(f[k], app.sel.id); if (!o) return; const [W, H] = this.size;
-    const p = k === 'rooms' ? centroid(o.pts) : k === 'lines' ? linePts(f, o)[0] : k === 'openings' ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off) : devPos(f, o);
-    const x = v.x + p.x * v.s, y = v.y + p.y * v.s; v.x += clamp(x, 48, Math.max(48, W - 48)) - x; v.y += clamp(y, 74, Math.max(74, H - 56)) - y;
+    const p = k === 'rooms' ? centroid(o.pts) : k === 'lines' ? linePts(f, o)[0] : k === 'openings' ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off, 40 / v.s) : o.edge != null ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off, 45 / v.s) : devPos(f, o); // mit den Maßlinien davor
+    const x = v.x + p.x * v.s, y = v.y + p.y * v.s; v.x += clamp(x, 48, Math.max(48, W - 48)) - x; v.y += clamp(y, 84, Math.max(84, H - 72)) - y;
   }
   fit() {
     const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
@@ -180,7 +182,7 @@ export class Plan {
     }
     this.svg.querySelector('#g1').style.display = v.s > 0.3 ? '' : 'none';
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
-    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true });
+    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool ? null : app.sel });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);

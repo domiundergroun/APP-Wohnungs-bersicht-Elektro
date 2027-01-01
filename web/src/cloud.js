@@ -28,9 +28,12 @@ export class Cloud {
   constructor(env, on) { Object.assign(this, { env, on, recs: new Map(), list: [], account: null, net: 'aus', current: null, creating: new Set(), getting: new Map(), patience: env.patience ?? 20000 }); }
 
   // ---- Laden und Speichern ----
-  restore(account, wraps) {
+  /** home: fest hinterlegter Server. Hat er eine neue Adresse, ziehen Anmeldung und Kopien mit um. Gesendet wird dort nur etwas, wenn sein Schlüssel noch derselbe ist, ohne gemerkten Schlüssel ist eine neue Anmeldung nötig. */
+  restore(account, wraps, home = '') {
+    const from = account?.server, moved = !!home && !!from && from !== home; if (moved) { account = { ...account, server: home, ...(account.pin ? {} : { token: '', expired: !!(account.token || account.expired) }) }; wraps = wraps.map(w => (w?.server === from ? { ...w, server: home } : w)); }
     this.account = account?.server ? account : null; this.list = this.account?.list || []; if (this.loggedIn) this.net = 'offline'; else if (this.account?.expired) this.net = 'login';
-    for (const w of wraps) if (w?.project?.id && w.state) { const r = { ...w }; r.pending = this.count(r); this.recs.set(w.project.id, r); }
+    for (const w of wraps) if (w?.project?.id && w.state) { const r = { ...w }; r.pending = this.count(r); this.recs.set(w.project.id, r); if (moved && r.server === home) this.store(r); }
+    if (moved) this.saveAccount();
   }
   get loggedIn() { return !!this.account?.token; }
   /** Mit einem Startpasswort angemeldet: Bis zum eigenen Passwort lässt der Server nichts anderes zu. */

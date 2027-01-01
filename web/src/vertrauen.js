@@ -28,8 +28,11 @@ export function invitation(text, home = HOME) {
 }
 /** Beim Bauen hinterlegter Server aus server.properties, '' ohne. Er steht absichtlich nicht im Quellcode. */
 export const HOME = typeof __SERVER__ === 'string' ? __SERVER__ : '';
-/** Gehört das Konto zum voreingestellten Server? Dessen Adresse zeigt die App nur Admins, und nur in der Verwaltung. */
-export const isPreset = (server, home = HOME) => !!home && address(home)?.servers[0] === server;
+/** Adresse des hinterlegten Servers ohne Prüfcode, '' ohne. Ist einer hinterlegt, gibt es nur diesen: Die App fragt nie nach einer Adresse und zeigt sie auch nicht an. */
+export const homeOf = (home = HOME) => (home && address(home)?.servers[0]) || '';
+export const isPreset = (server, home = HOME) => !!server && homeOf(home) === server;
+/** Passt die Adresse aus einer Einladung zum hinterlegten Server? Ältere Einladungen enthalten sie noch. */
+export const fits = (text, home = HOME) => !home || !!address(text)?.servers.includes(homeOf(home));
 export const SERVER = 'Raumader-Server';
 
 export const nonce = () => hex(crypto.getRandomValues(new Uint8Array(16)));

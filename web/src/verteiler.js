@@ -4,6 +4,10 @@
 export const uid = () => globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 20);
 export const PANELS = ['verteiler', 'zaehler'];
 export const isPanel = d => PANELS.includes(d?.type);
+/** Unterputz: Der Kasten sitzt in der Wand, davor steht nur der Rahmen mit der Tür. Steht ohne eigenes Feld in der Tiefe d, so bleibt der Abgleich mit älteren Apps heil. */
+export const FLUSH = 1;
+export const isFlush = d => isPanel(d) && d.edge != null && d.d > 0 && d.d <= 2;
+export const setFlush = (d, on) => { if (on) d.d = FLUSH; else if (isFlush(d)) delete d.d; };
 export const BRANDS = ['Hager', 'Siemens', 'ABB', 'AEG'];
 export const rowsOf = d => d.rows ?? 2, teOf = d => d.te ?? 12;
 

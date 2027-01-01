@@ -3,7 +3,7 @@
 import { DEV, CATS, LINES } from './catalog.js';
 import { materials, linePath3, byId } from './model.js';
 import { fmt } from './util.js';
-import { isPanel, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
+import { isPanel, isFlush, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
 import { wantsPower, powered } from './verlegen.js';
 import { cableType } from './leitungen.js';
 
@@ -121,7 +121,7 @@ export function materialList(p) {
 
   const parts = new Map(), wire = new Map(), fer = new Map(), twin = new Map(), rail = new Map(); let blank = 0, caps = 0, nRail = 0; const guess = [], gap = [], kept = [];
   for (const f of p.floors) for (const d of f.devices.filter(isPanel)) {
-    const ps = partsOf(f, d.id); if (d.bau) { if (d.bau === 'alt' && ps.length) kept.push(panelName(d)); continue; } add(size, `${DEV[d.type].name}${d.type === 'verteiler' || ps.length ? `, ${rowsOf(d)} ${rowsOf(d) === 1 ? 'Reihe' : 'Reihen'} mit je ${teOf(d)} TE` : ''}`); if (!ps.length) continue;
+    const ps = partsOf(f, d.id); if (d.bau) { if (d.bau === 'alt' && ps.length) kept.push(panelName(d)); continue; } add(size, `${DEV[d.type].name}${isFlush(d) ? ' unterputz' : ''}${d.type === 'verteiler' || ps.length ? `, ${rowsOf(d)} ${rowsOf(d) === 1 ? 'Reihe' : 'Reihen'} mit je ${teOf(d)} TE` : ''}`); if (!ps.length) continue;
     for (const q of ps) add(parts, join(longName(q), q.brand, q.art)); blank += Math.max(0, rowsOf(d) * teOf(d) - ps.reduce((s, q) => s + q.w, 0)); nRail += ps.filter(q => q.type === 'fi').length;
     const w = panelWiring(f, d); if (!w.own && w.wire.size) guess.push(panelName(d)); if (w.own && w.open.length) gap.push(`${panelName(d)}: ${w.open.map(q => q.name || longName(q)).join(', ')}`);
     for (const [k, n] of w.wire) add(wire, k, n); for (const [k, n] of w.ferrules) add(fer, k, n); for (const [k, n] of w.twin) add(twin, k, n); for (const r of w.rails) { add(rail, `Phasenschiene ${r.ph}-polig, ${mm2(r.mm)}, ${r.te} TE`); caps += 2; }

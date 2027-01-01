@@ -6,6 +6,7 @@ import { wallHoles, halfGang, measure, devZ, linePath3 } from './model.js';
 import { NORM, bands, workRoom } from './norm.js';
 import { unknown } from './umbau.js';
 import { GLOW } from './verbund.js';
+import { isFlush } from './verteiler.js';
 import { esc, fmt } from './util.js';
 
 /** Farben der Zeichnung; opts.colors überschreibt einzelne davon (dunkles Thema). */
@@ -73,6 +74,7 @@ function device(q, H, u, C) {
     else if (t.cat === 'licht') g.push(`<path d="M${x - 2.4} ${z - 2.4}l4.8 4.8m0 -4.8l-4.8 4.8"/>`);
     else g.push(`<circle cx="${x}" cy="${z}" r="1.1" fill="${c}"/>`);
   }
+  if (isFlush(q.d)) g.push(`<rect x="${q.x0 + .6 * u}" y="${y + .6 * u}" width="${Math.max(1, q.w - 1.2 * u)}" height="${Math.max(1, q.h - 1.2 * u)}" stroke-dasharray="${.9 * u} ${.6 * u}"/>`); // Kasten in der Wand
   if (q.bau === 'weg') g.push(`<path d="M${q.x0} ${y}l${q.w} ${q.h}m0 ${-q.h}l${-q.w} ${q.h}" stroke-width="${.4 * u}"/>`);
   const r = 1.3 * u, ask = q.dark ? `<circle cx="${q.x1}" cy="${H - q.z0}" r="${r}" fill="#17424D"/><text x="${q.x1}" y="${H - q.z0}" font-size="${r * 1.6}" font-weight="600" fill="#fff">?</text>` : '';
   const fs = 2.1 * u, fit = t.real && t.name.length * .52 * fs < q.w * .94 && q.h > fs * 1.6;

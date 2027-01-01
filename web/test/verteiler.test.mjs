@@ -1,4 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
+import { layout } from '../src/plan2d.js';
 import * as V from '../src/verteiler.js'; import * as M from '../src/model.js'; import { readPanel, readToken } from '../src/verteilerfoto.js';
 import { demoProject } from '../src/demo.js'; import { toFlat, fromFlat, clean } from '../src/abgleich.js';
 const setup = () => { const p = M.newProject('x'), f = p.floors[0]; M.addRoom(f, { name: 'Flur', pts: M.rect(0, 0, 400, 300) }); const d = M.addDevice(f, 'verteiler', { x: 100, y: 1 }); d.rows = 2; d.te = 12; return { p, f, d }; };
@@ -132,4 +133,8 @@ test('Vom Klemmblock geht keine Phasenschiene ab, alte Verteiler werden umgestel
   // So sah es vorher aus: alle Abgänge per Schiene am Klemmblock
   for (const w of V.wiresOf(f, d.id)) if (w.ader[0] === 'L') { w.a = { p: zu.id, k: 'u' + w.ader[1] }; w.kind = 'sch'; } assert.equal(V.bars(f, d.id).length, 0); const n = f.wires.length, was = ph();
   assert.ok(V.freeBlock(f, d.id, true)); assert.ok(V.freeBlock(f, d.id)); assert.equal(f.wires.length, n); assert.equal(ph(), was); assert.equal(fromZ().length, 3); assert.ok(V.isAuto(f, d)); assert.deepEqual(V.shorts(f, d.id), []); assert.ok(f.wires.every(w => clean('wire', w))); assert.ok(!V.freeBlock(f, d.id));
+});
+test('Unterputz: nur der Rahmen steht vor der Wand, der Abgleich kennt es ohne neues Feld', () => {
+  const { f, d } = setup(); d.edge ??= 0; assert.ok(!V.isFlush(d)); V.setFlush(d, true); assert.ok(V.isFlush(d)); assert.ok(clean('device', { ...d, room: f.rooms[0]?.id ?? 'r1' })); const it = layout(f, 30, {}).find(i => i.d === d); assert.ok(it, 'im Plan gezeichnet'); const n = it.p.n; assert.ok((it.x - it.p.x) * n.x + (it.y - it.p.y) * n.y < 0);
+  V.setFlush(d, false); assert.ok(!('d' in d)); d.d = 12; V.setFlush(d, false); assert.equal(d.d, 12); assert.ok(!V.isFlush({ type: 'wallbox', edge: 0, d: 1 }));
 });

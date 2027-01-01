@@ -30,14 +30,15 @@ export function setupPanel(app, ui) {
     dl.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i != null) { closeDialog(); go(l[+b.dataset.i]); } if ('nw' in b.dataset) create(); };
   }
   function go({ i, d }) { if (app.fi !== i) setFloor(i); open(d.id); }
+  const mount = on => `<label class="f"><span>Einbau</span><span class="in"><select name="flush"><option value="">Aufputz, Kasten vor der Wand<option value="1"${on ? ' selected' : ''}>Unterputz, Kasten in der Wand</select></span></label>`;
   function create() {
     if (!app.mayNew('device', 'verteiler')) return toast('Du darfst im Bereich Elektro nichts anlegen.');
     const rooms = app.floor.rooms, fl = rooms.find(r => /flur|diele|eingang|keller|hauswirt|technik/i.test(r.name)) ?? rooms[0];
-    dialog('Neuer Verteiler', field('name', 'Name', '', '', 'placeholder="z. B. Unterverteilung Wohnung"') + (rooms.length ? `<label class="f"><span>Raum</span><span class="in"><select name="room">${rooms.map(r => `<option value="${r.id}"${r === fl ? ' selected' : ''}>${esc(r.name)}`).join('')}</select></span></label>` : '') + `<div class="two">${field('rows', 'Reihen', '2', 'Reihen')}${field('te', 'Plätze je Reihe', '12', 'TE')}</div><p class="hint">Üblich sind 12 Plätze je Reihe. Reihen kommen bei Bedarf von selbst dazu. Die genaue Stelle an der Wand legst du später im Plan fest.</p>`, g => {
+    dialog('Neuer Verteiler', field('name', 'Name', '', '', 'placeholder="z. B. Unterverteilung Wohnung"') + (rooms.length ? `<label class="f"><span>Raum</span><span class="in"><select name="room">${rooms.map(r => `<option value="${r.id}"${r === fl ? ' selected' : ''}>${esc(r.name)}`).join('')}</select></span></label>` : '') + `<div class="two">${field('rows', 'Reihen', '2', 'Reihen')}${field('te', 'Plätze je Reihe', '12', 'TE')}</div>${rooms.length ? mount(false) : ''}<p class="hint">Üblich sind 12 Plätze je Reihe. Reihen kommen bei Bedarf von selbst dazu. Die genaue Stelle an der Wand legst du später im Plan fest.</p>`, g => {
       const rows = parseNum(g.elements.rows.value), te = parseNum(g.elements.te.value); const bad = sizeError(rows, te); if (bad) return bad;
       let d; edit(f => { const r = M.byId(f.rooms, g.elements.room?.value), o = { note: g.elements.name.value.trim(), rows, te, w: Math.max(36, Math.round(te * 1.75 + 12)), h: Math.max(40, rows * 15 + 15) };
         if (r) { const a = r.pts[0], b = r.pts[1]; d = M.addDevice(f, 'verteiler', { x: a.x, y: a.y }, { room: r.id, edge: 0, off: M.fitOff(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(b.x - a.x, b.y - a.y) / 2, o.w), ...o }); }
-        else { d = { id: M.uid(), type: 'verteiler', z: DEV.verteiler.z, circuit: '', ...o, room: null, x: 0, y: 0, rot: 0 }; f.devices.push(d); } V.addPart(f, d, 'zuleit'); });
+        else { d = { id: M.uid(), type: 'verteiler', z: DEV.verteiler.z, circuit: '', ...o, room: null, x: 0, y: 0, rot: 0 }; f.devices.push(d); } if (g.elements.flush?.value) V.setFlush(d, true); V.addPart(f, d, 'zuleit'); });
       closeDialog(); open(d.id);
     }, 'Anlegen');
   }
@@ -161,9 +162,9 @@ export function setupPanel(app, ui) {
     g.addEventListener('input', upd); g.addEventListener('change', upd); upd();
   }
   function sizeDialog() {
-    const d = D(); dialog('Verteiler einstellen', (S.draft ? '' : field('name', 'Name', d.note ?? '', '', 'placeholder="z. B. Unterverteilung Wohnung"')) + `<div class="two">${field('rows', 'Reihen', V.rowsOf(d), 'Reihen')}${field('te', 'Plätze je Reihe', V.teOf(d), 'TE')}</div><p class="hint">1 TE ist so breit wie ein einpoliger LS-Schalter (17,5 mm). Belegte Reihen und Plätze bleiben immer erhalten.</p>`, g => {
+    const d = D(); dialog('Verteiler einstellen', (S.draft ? '' : field('name', 'Name', d.note ?? '', '', 'placeholder="z. B. Unterverteilung Wohnung"')) + `<div class="two">${field('rows', 'Reihen', V.rowsOf(d), 'Reihen')}${field('te', 'Plätze je Reihe', V.teOf(d), 'TE')}</div>${S.draft || d.edge == null ? '' : mount(V.isFlush(d))}<p class="hint">1 TE ist so breit wie ein einpoliger LS-Schalter (17,5 mm). Belegte Reihen und Plätze bleiben immer erhalten.</p>`, g => {
       const r = parseNum(g.elements.rows.value), t = parseNum(g.elements.te.value), bad = sizeError(r, t); if (bad) return bad;
-      closeDialog(); change(f => { const q = M.byId(f.devices, S.id); if (g.elements.name) q.note = g.elements.name.value.trim(); V.resize(f, q, r, t); });
+      closeDialog(); change(f => { const q = M.byId(f.devices, S.id); if (g.elements.name) q.note = g.elements.name.value.trim(); V.resize(f, q, r, t); if (g.elements.flush) V.setFlush(q, !!g.elements.flush.value); });
     }, 'Speichern');
   }
   function sample() {

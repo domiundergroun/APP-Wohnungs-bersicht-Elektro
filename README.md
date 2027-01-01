@@ -70,6 +70,8 @@ Der Klemmblock (`zuleit`) nimmt die Zuleitung auf. Seine Felder: `amp` Vorsicher
 
 Gedrückt halten hebt ein Bauteil an, `moveTo` setzt es ab. Nachbarn rücken in der Reihe zur Seite, ist sie voll, bleibt alles wie es war. Eine unveränderte automatische Verdrahtung wird danach neu vorgeschlagen, eigene Adern bleiben. `checkBig` prüft Abgänge für Wallbox und CEE-Steckdosen.
 
+Unterputz hat kein eigenes Feld: Ein Kasten an der Wand mit einer Tiefe `d` bis 2 cm gilt als unterputz (`isFlush`, `setFlush`). Davor steht dann nur der Rahmen, der Plan zeichnet den Kasten in die Wand.
+
 `leitungen.js` prüft die Stromkreise: Länge aus den Leitungen im Plan oder von Hand (steht hinter dem Leitungstyp in `cable`), Querschnitt, Absicherung und Spannungsfall ab dem Zähler. `verteilerplan.js` druckt Beschriftungsstreifen, Stromkreisliste und Stromlaufplan. Schleifenimpedanz und Kurzschluss rechnet die App nicht.
 
 Artikelnummern schlägt die App nur für Hager, Siemens und ABB vor, und nur dort, wo das Nummernschema aus Unterlagen der Hersteller bekannt ist. Die Prüfung findet typische Fehler wie fehlende FI-Schalter oder Kurzschlüsse in der Zeichnung. Eine Prüfung durch eine Elektrofachkraft ersetzt sie nicht.

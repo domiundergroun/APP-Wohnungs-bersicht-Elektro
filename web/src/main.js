@@ -14,7 +14,7 @@ import { setupOnline } from './online.js';
 import { WRAP } from './cloud.js';
 import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import { setupPanel } from './verteilerui.js';
-import { isPanel, copyPanel, partsOf } from './verteiler.js';
+import { isPanel, isFlush, setFlush, copyPanel, partsOf } from './verteiler.js';
 import { setupPhotos, photoFiles, photoBytes, takeFiles, sweep } from './fotos.js'; import { zip, unzip, lockParts, unlockBlob, kindOf } from './paket.js';
 import { setupNorm } from './normui.js'; import { setupWall } from './wandui.js';
 import * as B from './umbau.js'; import { connected, summary } from './verbund.js';
@@ -418,8 +418,8 @@ function props() {
   const t = DEV[o.type], wall_ = o.edge != null, len = wall_ ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall_ && M.hzOf(o.type), std = M.stdOf(app.project), od = wall_ && M.openDist(app.calc, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
   const spots = hz ? M.stdSpots(app.calc, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
   const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
-  const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>` : wall_ && room ? picBtn(room.id, o.edge) : '';
-  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + bauChips(o) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + blindBtn(f, o) + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
+  const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>${wall_ ? `<div class="hz two2" role="group" aria-label="Einbau">${[['', 'Aufputz', 'Kasten vor der Wand'], [1, 'Unterputz', 'Kasten in der Wand']].map(([v, n, s]) => `<button type="button" data-flush="${v}" aria-pressed="${isFlush(o) === !!v}"><b>${n}</b>${s}</button>`).join('')}</div>${isFlush(o) ? '<p class="hint">Die Wand muss für die Nische tief genug sein. Bei tragenden oder dünnen Wänden vorher klären, ob sie ausgestemmt werden darf.</p>' : ''}` : ''}` : wall_ && room ? picBtn(room.id, o.edge) : '';
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + bauChips(o) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + (isFlush(o) ? '' : num('dd', 'Tiefe', o.d ?? t.d)) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + blindBtn(f, o) + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
 }
 /** Ansichtsmodus: was an dem angetippten Teil hängt. */
 function lookSheet(o) {
@@ -498,6 +498,7 @@ function click(e) {
   if (d.hz) { const t = app.tool, o = app.selected(), std = M.stdOf(app.project), top = z => Math.min(z, M.byId(app.floor.rooms, o?.room)?.height ?? 1000);
     if (t) { if (d.hz !== 'eigen') { t.hz = d.hz; return hint(); } return ownHeight(t.z, z => { t.hz = 'eigen'; t.z = z; hint(); }); }
     if (d.hz !== 'eigen') return edit(() => { o.hz = d.hz; o.z = top(std[d.hz]); }); return ownHeight(r1(o.z), z => edit(() => { delete o.hz; o.z = top(z); })); }
+  if ('flush' in d) return edit(() => setFlush(app.selected(), !!d.flush));
   if (d.spot) return edit(f => { const o = app.selected(); M.shiftDevice(f, o, () => { o.off = +d.spot; }); });
   if (d.c) return edit(() => (app.selected().color = d.c));
   if (d.p) { const o = app.selected(), k = app.sel.kind;

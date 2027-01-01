@@ -4,6 +4,7 @@ import { edge, clamp } from './geom.js';
 import { DEV, OPEN, CATS, BAU } from './catalog.js';
 import { wallData, wallSvg, wallKey, wallName, nearText, cm } from './wand.js';
 import { VIEWS, isUmbau } from './umbau.js';
+import { isFlush } from './verteiler.js';
 import { $, esc, m2 } from './util.js';
 
 export function setupWall(app, { dialog, closeDialog, toast, ic, root, travel, props, wire, print, photos, inUse }) {
@@ -54,7 +55,7 @@ export function setupWall(app, { dialog, closeDialog, toast, ic, root, travel, p
   }
   /** Ausgewähltes Teil ins Bild holen. */
   function show(sc) { const g = sc.querySelector(`[data-id="${app.sel.id}"]`); if (!g) return; const a = g.getBoundingClientRect(), b = sc.getBoundingClientRect(); sc.scrollLeft += (a.left + a.right) / 2 - (b.left + b.right) / 2; sc.scrollTop += (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2; }
-  const info = q => [q.t.real ? `Unterkante ${cm(q.z)} cm` : `Höhe ${cm(q.z)} cm`, nearText(q) || `${cm(Math.min(q.m.fromLeft, q.m.fromRight))} von der ${q.m.fromLeft <= q.m.fromRight ? 'linken' : 'rechten'} Ecke`, q.bau && BAU[q.bau].name, q.dark && 'Leitungsverlauf unbekannt'].filter(Boolean).join(', ');
+  const info = q => [q.t.real ? `Unterkante ${cm(q.z)} cm` : `Höhe ${cm(q.z)} cm`, nearText(q) || `${cm(Math.min(q.m.fromLeft, q.m.fromRight))} von der ${q.m.fromLeft <= q.m.fromRight ? 'linken' : 'rechten'} Ecke`, isFlush(q.d) && 'unterputz', q.bau && BAU[q.bau].name, q.dark && 'Leitungsverlauf unbekannt'].filter(Boolean).join(', ');
   function list(D) {
     const own = D.holes.filter(h => h.o.room === D.room.id); if (!D.items.length && !own.length) return `<p class="hint wno">An dieser Wand ist noch nichts eingezeichnet.</p>`;
     return `${D.items.some(q => q.dark) ? '<p class="hint">Bei den Teilen mit „?“ ist nicht bekannt, wo die Leitungen laufen. Suche vor dem Bohren mit einem Leitungssucher.</p>' : ''}<div class="wli">${D.items.map(q => `<button data-k="devices" data-pick="${q.d.id}"><i style="background:${CATS[q.t.cat].color}">${q.no}</i><span><b>${q.t.name}</b><small>${info(q)}</small></span></button>`).join('')}${own.map(h => `<button data-k="openings" data-pick="${h.o.id}"><i class="op"></i><span><b>${OPEN[h.o.type].name}</b><small>${cm(h.o.w)} × ${cm(h.o.h)} cm${h.z0 > 1 ? `, Brüstung ${cm(h.z0)} cm` : ''}, ${cm(h.x0)} von der linken Ecke</small></span></button>`).join('')}</div>`;

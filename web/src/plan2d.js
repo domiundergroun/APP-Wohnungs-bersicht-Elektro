@@ -3,6 +3,7 @@ import { DEV, OPEN, LINES, CATS, BAU } from './catalog.js';
 import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
 import { unknown, isWand, viewOf } from './umbau.js';
 import { GLOW } from './verbund.js';
+import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
 import { allDims, pickedDims } from './masse.js';
 
@@ -13,6 +14,7 @@ export const CSS = `text{font-family:'Barlow Semi Condensed',Barlow,sans-serif;t
 .sy path,.sy circle,.sy rect,.sy ellipse,.op path,.op rect,.w,.ln{vector-effect:non-scaling-stroke}.sy{fill:none;stroke-linecap:round;stroke-linejoin:round}.sy text{font-weight:600}`;
 
 export const devW = d => d.w ?? DEV[d.type].w;
+const NICHE = 9; // gezeichnete Tiefe eines Kastens in der Wand, cm
 export const devD = d => d.d ?? DEV[d.type].d;
 export function symbolSvg(type, color, size = 40) { // für Auswahlkacheln und Legende
   const t = DEV[type], asp = t.real ? Math.min(1, t.d / t.w) : 1, tall = t.real ? Math.min(1, t.w / t.d) : 1;
@@ -36,7 +38,7 @@ export function layout(f, S, layers) {
     const t = DEV[d.type]; if (!visible(layers, t.cat)) continue;
     const p = devPos(f, d), it = { d, t, p, deg: (p.rot * 180) / Math.PI };
     if (t.real) {
-      const w = devW(d), dd = devD(d), k = t.mount === 'wall' ? dd / 2 : 0;
+      const w = devW(d), flush = isFlush(d), dd = flush ? NICHE : devD(d), k = t.mount === 'wall' ? (flush ? -dd / 2 : dd / 2) : 0; // unterputz liegt der Kasten in der Wand
       Object.assign(it, { x: p.x + p.n.x * k, y: p.y + p.n.y * k, w, h: dd });
     } else if (t.mount === 'wall') {
       const l = (byWall[d.room + ':' + d.edge] ??= []); l.push(it);

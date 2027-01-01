@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DEV } from './catalog.js';
+import { isFlush } from './verteiler.js';
 const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .5, ...o });
 export const MAT = {
   white: M('#F7F7F4', { roughness: .35 }), off: M('#E3E4E0'), dark: M('#23282C', { roughness: .4 }), black: M('#0D0F11', { roughness: .15, metalness: .3 }),
@@ -35,7 +36,9 @@ const K = {
   data(g, o) { const n = o.t.n; g.add(frame(), rbox(5.8, 5.8, .5, .3, MAT.white, 0, 0, .9)); for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 2.6; g.add(o.t.round ? cyl(.7, .4, MAT.steel, x, 0, 1.3, 'z') : box(1.5, 1.2, .2, MAT.dark, x, -.5, 1.12)); } },
   floorbox(g) { g.add(rbox(14, .8, 14, .3, MAT.steel, 0, .4, 0), box(9, .1, 9, MAT.dark, 0, .82, 0)); },
   pir(g) { g.add(rbox(8, 8, 3, .8, MAT.white, 0, 0, 1.5), sph(3, MAT.off, 0, -1, 3.5)); },
-  panel(g, o) { g.add(rbox(o.w, o.h, o.d, .8, MAT.off, 0, o.h / 2, o.d / 2), rbox(o.w - 4, o.h - 4, 1, .4, MAT.white, 0, o.h / 2, o.d + .3), box(1, 6, 1, MAT.dark, o.w / 2 - 5, o.h / 2, o.d + 1.2)); },
+  panel(g, o) {
+    if (o.flush) return void g.add(rbox(o.w + 3, o.h + 3, .9, .4, MAT.off, 0, o.h / 2, .45), rbox(o.w - 2, o.h - 2, .8, .35, MAT.white, 0, o.h / 2, 1), box(1, 6, .6, MAT.dark, o.w / 2 - 4, o.h / 2, 1.6)); // nur Rahmen und Tür vor der Wand
+    g.add(rbox(o.w, o.h, o.d, .8, MAT.off, 0, o.h / 2, o.d / 2), rbox(o.w - 4, o.h - 4, 1, .4, MAT.white, 0, o.h / 2, o.d + .3), box(1, 6, 1, MAT.dark, o.w / 2 - 5, o.h / 2, o.d + 1.2)); },
   smoke(g, o) { g.add(cyl(o.w / 2, 2.6, MAT.white, 0, -1.3, 0), cyl(o.w / 2 - 1, 1.2, MAT.white, 0, -3.1, 0, 'y', o.w / 2 - .4), cyl(.35, .2, MAT.led, o.w * .2, -3.75, 0)); },
   thermostat(g) { g.add(rbox(8, 8, 2, .5, MAT.white, 0, 0, 1), box(5, 3, .1, MAT.black, 0, .8, 2.05)); },
   intercom(g) { g.add(rbox(13, 20, 2.5, .8, MAT.white, 0, 0, 1.25), box(10, 7, .1, MAT.black, 0, 4, 2.55), cyl(1, .4, MAT.led, 0, -5, 2.6, 'z')); },
@@ -72,7 +75,7 @@ function cab(g, { w, h, d }, plain) { g.add(box(w - .4, h - 14, d - 3, MAT.front
 
 export function buildDevice(d, lampMat) {
   const t = DEV[d.type], g = new THREE.Group();
-  const o = { t, w: d.w ?? t.w, d: d.d ?? t.d, h: d.h ?? t.h };
+  const o = { t, w: d.w ?? t.w, d: d.d ?? t.d, h: d.h ?? t.h, flush: isFlush(d) };
   (K[t.mesh] || K.plate)(g, o, lampMat);
   if (d.type === 'fbh') g.traverse(m => (m.receiveShadow = false));
   g.scale.setScalar(.01); return g;

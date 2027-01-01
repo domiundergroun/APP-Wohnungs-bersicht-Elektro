@@ -18,7 +18,7 @@ export const hzOf = type => { const t = DEV[type]; return t?.mount === 'wall' &&
 // Bei Mehrfachdosen zählt das Maß bis zur Mitte der ersten Dose
 export const halfGang = type => (hzOf(type) ? (DEV[type].w - 8) / 2 : 0);
 
-export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [] });
+export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [] });
 export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), std: { ...STD }, floors: [newFloor('Erdgeschoss')] });
 
 export const byId = (a, id) => a.find(o => o.id === id);
@@ -340,6 +340,7 @@ export function takeHidden(p) {
     cut('lines', l => Object.hasOwn(LINES, l.type) && l.pts.length > 1);
     f.parts ??= []; f.wires ??= []; cut('parts', p => isPanel(byId(f.devices, p.panel)));
     const end = (e, w) => e.p === '@' || byId(f.parts, e.p)?.panel === w.panel; cut('wires', w => isPanel(byId(f.devices, w.panel)) && end(w.a, w) && end(w.b, w));
+    f.tests ??= []; cut('tests', t => isPanel(byId(f.devices, t.panel)) && (t.part === '@' || byId(f.parts, t.part)?.panel === t.panel));
     for (const r of f.rooms) { r.color ??= '#F6F3EC'; r.floor ??= 'parkett'; } for (const d of f.devices) d.z ??= DEV[d.type].z;
   }
   if (!p.floors.length) p.floors.push({ ...newFloor('Erdgeschoss'), id: 'eg-' + p.id.slice(0, 30) });
@@ -357,7 +358,7 @@ export function parseProject(text) {
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
   const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []);
   const ID = { test: v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) }, seen = new Set(), once = id => (seen.has(id) ? uid() : (seen.add(id), id)); // doppelte Kennungen bekommen eine neue
-  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
+  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires', 'tests']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
   if (size > 40000) throw new Error('Die Datei ist zu groß für die App.');
   if (!ID.test(p.id)) p.id = uid();
   p.name = str(p.name) || 'Import'; p.updated = Number.isFinite(p.updated) ? p.updated : Date.now();

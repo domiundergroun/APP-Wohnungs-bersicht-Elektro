@@ -2,8 +2,8 @@
 import * as A from '../../web/src/abgleich.js';
 import { DEV, OPEN, LINES } from '../../web/src/catalog.js';
 
-const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung' };
-const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader' };
+const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung', test: 'Messwerte im Prüfprotokoll' };
+const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader', ziel: 'Stromkreis', iso: 'Isolationswiderstand', rpe: 'Schutzleiterwiderstand', zs: 'Schleifenimpedanz', ik: 'Kurzschlussstrom', ia: 'Auslösestrom', ta: 'Auslösezeit', ub: 'Berührungsspannung', ra: 'Erdungswiderstand', rpa: 'Potentialausgleich' };
 const MAX_OBJ = 30000;
 
 export const permKey = (perms, lead) => Object.keys(A.AREAS).map(a => perms[a] ?? 0).join('') + (lead ? 'L' : '');
@@ -48,14 +48,14 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   const touch = (o, groups, at) => { for (const g of groups) o.g[g] = { r: R, a: at, s: session, u: user.id }; o.rev = R; dirty.add(o); };
   const foreign = o => Object.values(o.g).some(g => g.r > base && g.s !== session);
   const conflict = (o, g, winner, loser, kept, lost) => db.run('INSERT INTO conflicts(project,at,label,field,winner,loser,kept,lost) VALUES(?,?,?,?,?,?,?,?)', project.id, now, db.enc(label(o)), FIELD[g] ?? g, winner, loser, db.enc(JSON.stringify(kept)), db.enc(JSON.stringify(lost)));
-  // Was ohne dieses Objekt nicht bestehen kann: Bauteile und Verdrahtung im Verteiler, Verdrahtung an einem Bauteil
-  const ends = o => (o.k === 'wire' ? [o.d.a.p, o.d.b.p].filter(p => p !== '@') : []);
-  const partOf = (c, o) => (o.k === 'device' ? (c.k === 'part' || c.k === 'wire') && c.d.panel === o.id : o.k === 'part' && ends(c).includes(o.id));
+  // Was ohne dieses Objekt nicht bestehen kann: Bauteile, Verdrahtung und Messwerte im Verteiler, Verdrahtung und Messwerte an einem Bauteil
+  const INNER = ['part', 'wire', 'test'], ends = o => (o.k === 'wire' ? [o.d.a.p, o.d.b.p] : o.k === 'test' ? [o.d.part] : []).filter(p => p !== '@');
+  const partOf = (c, o) => (o.k === 'device' ? INNER.includes(c.k) && c.d.panel === o.id : o.k === 'part' && ends(c).includes(o.id));
   // Holt auch zurück, was beim Löschen mit verschwunden ist
   function revive(o, at) {
     const gone = o.rev; o.del = 0; live++; touch(o, [], at); if (o.k !== 'device' && o.k !== 'part') return;
     const inner = [...all.values()].filter(c => c.del && c.rev === gone && partOf(c, o));
-    for (const kind of ['part', 'wire']) for (const c of inner) if (c.k === kind && c.del && [c.d.panel, ...ends(c)].every(id => all.get(id) && !all.get(id).del)) { c.del = 0; live++; touch(c, [], at); }
+    for (const kind of INNER) for (const c of inner) if (c.k === kind && c.del && [c.d.panel, ...ends(c)].every(id => all.get(id) && !all.get(id).del)) { c.del = 0; live++; touch(c, [], at); }
   }
 
   // Sorgt dafür, dass Etage, Raum, Verteiler und angeschlossene Bauteile eines Objekts da sind. false = nicht möglich
@@ -110,7 +110,7 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
     const next = { id: op.id, k: op.k, f: o ? o.f : op.k === 'floor' || op.k === 'meta' ? null : typeof op.f === 'string' ? op.f : null, d };
     if (!d) { say(op.id, op.k, 'invalid', 'Eine Änderung enthielt ungültige Werte und wurde verworfen.'); continue; }
     if (o?.del && !op.neu && o.rev <= base) { say(op.id, op.k, 'gone', 'Ein bearbeitetes Objekt gibt es nicht mehr.'); continue; }
-    if (!container(next, at)) { say(op.id, op.k, 'gone', `${label(next)}: ${op.k === 'part' || op.k === 'wire' ? 'Der Verteiler oder ein angeschlossenes Bauteil' : 'Der Raum oder die Etage'} wurde inzwischen gelöscht.`); continue; }
+    if (!container(next, at)) { say(op.id, op.k, 'gone', `${label(next)}: ${INNER.includes(op.k) ? 'Der Verteiler oder ein angeschlossenes Bauteil' : 'Der Raum oder die Etage'} wurde inzwischen gelöscht.`); continue; }
     if (d.edge != null) { const n = roomOf(all, d).pts.length; if (d.edge >= n) d.edge %= n; }
     if (!o) { o = { ...next, seq: ++seq, g: {}, m: [], rev: R, del: 0 }; all.set(o.id, o); live++; touch(o, Object.keys(G), at); }
     else {
@@ -142,7 +142,7 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   // ---- Löschen: Raum, Etage und Verteiler gehen nur, wenn auch der ganze Inhalt gelöscht werden darf. Den Inhalt eines Verteilers löscht der Server mit. ----
   const dels = new Map(); for (const op of ops) { const o = op.del && all.get(op.id); if (o && !o.del && o.k !== 'meta' && o.k === op.k) dels.set(o.id, op); }
   const extra = new Set(), kids = new Map(), inside = id => kids.get(id) ?? [];
-  for (const c of all.values()) if (!c.del && (c.k === 'part' || c.k === 'wire')) for (const id of new Set([c.d.panel, ...ends(c)])) kids.set(id, [...inside(id), c]);
+  for (const c of all.values()) if (!c.del && INNER.includes(c.k)) for (const id of new Set([c.d.panel, ...ends(c)])) kids.set(id, [...inside(id), c]);
   for (const id of dels.keys()) for (const c of inside(id)) if (!dels.has(c.id)) { dels.set(c.id, {}); extra.add(c.id); }
   const deny = new Map(), why = o => !dels.has(o.id) ? 'es liegt noch etwas darin' : !A.canEdit(perms, o.k, o.d) ? 'dir fehlt die Berechtigung' : foreign(o) ? 'jemand anders hat inzwischen daran gearbeitet' : null;
   for (const id of dels.keys()) { const w = why(all.get(id)); if (w) deny.set(id, w); }

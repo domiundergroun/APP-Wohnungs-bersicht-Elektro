@@ -31,7 +31,7 @@ function shape() {
 }
 shape(); addEventListener('resize', shape);
 // Geht die Tastatur auf, bleibt oft nur die halbe Höhe: das Feld, in das man tippt, in die Mitte holen
-const inView = () => { const e = document.activeElement; if (e?.closest?.('#dlg,#sheet,.vsheet') && e.matches('input,select')) e.scrollIntoView({ block: innerHeight <= 520 ? 'center' : 'nearest' }); };
+const inView = () => { const e = document.activeElement; if (e?.closest?.('#dlg,#sheet,.vsheet,.mform') && e.matches('input,select')) e.scrollIntoView({ block: innerHeight <= 520 ? 'center' : 'nearest' }); };
 addEventListener('resize', inView); document.addEventListener('focusin', () => requestAnimationFrame(inView));
 
 // ---------- Speichern ----------

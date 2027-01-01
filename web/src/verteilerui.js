@@ -3,6 +3,7 @@ import * as V from './verteiler.js';
 import * as M from './model.js';
 import * as Br from './bridge.js';
 import { DEV } from './catalog.js';
+import { setupProtocol } from './pruefprotokollui.js';
 import { panelSvg } from './verteilerbild.js';
 import { readPanel } from './verteilerfoto.js';
 import { $, esc, parseNum } from './util.js';
@@ -13,6 +14,7 @@ const TABS = [['bau', 'Aufbau'], ['draht', 'Verdrahtung'], ['kreis', 'Stromkreis
 export function setupPanel(app, ui) {
   const { dialog, closeDialog, field, toast, ic, root, edit, travel, setFloor, inUse } = ui;
   let S = null; // { id, tab, sel, wsel, from, slot, zoom, draft, photo, marks }
+  const proto = setupProtocol(app, ui);
   const el = () => $('#vt'), may = () => S?.draft || !app.rec || app.mayNew('part');
   const F = () => (S.draft ? S.draft.f : app.floor), D = () => M.byId(F().devices, S.id), sel = () => M.byId(F().parts ?? [], S.sel);
   const change = fn => { if (S.draft) { fn(F()); draw(); } else edit(fn); };
@@ -39,7 +41,7 @@ export function setupPanel(app, ui) {
   }
   const sizeError = (r, t) => (!Number.isInteger(r) || r < 1 || r > 20 ? 'Bitte 1 bis 20 Reihen eingeben.' : !Number.isInteger(t) || t < 4 || t > 60 ? 'Bitte 4 bis 60 Plätze je Reihe eingeben.' : null);
   function open(id) { S = { id, tab: 'bau', zoom: 0, brand: V.partsOf(app.floor, id).findLast(p => V.BRANDS.includes(p.brand))?.brand ?? '' }; app.sel = null; app.tray = null; inUse(true); draw(true); }
-  function close() { S = null; el()?.remove(); inUse(false); }
+  function close() { proto.close(); S = null; el()?.remove(); inUse(false); }
 
   // ---------- Zeichnen ----------
   function draw(fresh) {
@@ -78,7 +80,7 @@ export function setupPanel(app, ui) {
   }
   function checks() {
     const l = V.check(app.project, F(), D()); if (!V.partsOf(F(), S.id).length) return '<div class="vempty"><p>Noch nichts zu prüfen.</p></div>';
-    return `<div class="vlist chk">${l.length ? l.map(c => `<${c.id ? `button data-row="${c.id}"` : 'div'} class="${c.lv}">${ic(c.lv === 'warn' ? 'alert' : 'info')}<span class="t">${esc(c.text)}</span></${c.id ? 'button' : 'div'}>`).join('') : `<div class="ok">${ic('okc')}<span class="t">Nichts Auffälliges gefunden.</span></div>`}</div><p class="hint vnote">Die Prüfung ist eine Planungshilfe und ersetzt keine Fachkraft. Arbeiten im Verteiler dürfen nur eingetragene Elektrofachbetriebe ausführen.</p>`;
+    return `<div class="vlist"><button data-v="proto">${ic('list')}<span class="t"><b>Prüfprotokoll</b><small>Messwerte je Stromkreis eintragen und als PDF ausgeben</small></span>${ic('next')}</button></div><div class="vlist chk">${l.length ? l.map(c => `<${c.id ? `button data-row="${c.id}"` : 'div'} class="${c.lv}">${ic(c.lv === 'warn' ? 'alert' : 'info')}<span class="t">${esc(c.text)}</span></${c.id ? 'button' : 'div'}>`).join('') : `<div class="ok">${ic('okc')}<span class="t">Nichts Auffälliges gefunden.</span></div>`}</div><p class="hint vnote">Die Prüfung ist eine Planungshilfe und ersetzt keine Fachkraft. Arbeiten im Verteiler dürfen nur eingetragene Elektrofachbetriebe ausführen.</p>`;
   }
 
   // ---------- Eigenschaften ----------
@@ -193,7 +195,7 @@ export function setupPanel(app, ui) {
     const move = (dx, dr) => { let ok; change(f => { const p = M.byId(f.parts, S.sel), d = M.byId(f.devices, S.id); ok = V.shift(f, d, p, dx, dr); }); if (!ok) toast('Dort ist kein Platz.'); };
     const step = () => (Number.isInteger(sel().x) && Number.isInteger(sel().w) ? 1 : .5);
     switch (v) {
-      case 'back': return back(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'size': return sizeDialog(); case 'cam': case 'more': return camera(); case 'take': return take(); case 'sample': return sample();
+      case 'back': return back(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'size': return sizeDialog(); case 'proto': return proto.open(S.id); case 'cam': case 'more': return camera(); case 'take': return take(); case 'sample': return sample();
       case 'zoom': S.zoom = S.zoom ? 0 : 1; return draw(); case 'add': S.slot = '0:0'; return draw(); case 'unsel': S.sel = S.wsel = S.from = S.slot = null; return draw(); case 'good': S.marks.delete(S.sel); return draw();
       case 'left': return move(-step(), 0); case 'right': return move(step(), 0); case 'up': return move(0, -1); case 'down': return move(0, 1);
       case 'del': return change(f => { const p = M.byId(f.parts, S.sel); S.sel = null; V.removePart(f, p); }); case 'wdel': return change(f => { const id = S.wsel; S.wsel = null; f.wires = f.wires.filter(w => w.id !== id); });
@@ -203,10 +205,10 @@ export function setupPanel(app, ui) {
     }
   }
   function back() {
-    if (!S) return false; if (S.sel || S.wsel || S.from || S.slot) { S.sel = S.wsel = S.from = S.slot = null; draw(); return true; }
+    if (!S) return false; if (proto.back()) return true; if (S.sel || S.wsel || S.from || S.slot) { S.sel = S.wsel = S.from = S.slot = null; draw(); return true; }
     if (S.draft) { dialog('Aufnahme verwerfen?', '<p>Die erkannten Bauteile gehen verloren.</p>', () => { closeDialog(); leave(); draw(true); }, 'Verwerfen', true); return true; }
     close(); return true;
   }
   addEventListener('resize', () => { const s = S && el() && $('.vscroll', el()); if (s) size(s); });
-  return { start, open, close, draw: () => draw(), back, isOpen: () => !!S, all };
+  return { start, open, close, draw: () => { draw(); proto.draw(); }, back, isOpen: () => !!S, all };
 }

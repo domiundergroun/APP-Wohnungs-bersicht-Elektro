@@ -117,8 +117,8 @@ export function addPart(f, d, type, o = {}, row = 0, x = 0) {
   const p = { id: uid(), panel: d.id, type, name: nextName(f, d.id, type), text: '', cable: '', note: '', ...v, w, ...s };
   (f.parts ??= []).push(p); return p;
 }
-export function removePart(f, p) { f.parts = f.parts.filter(q => q !== p); f.wires = (f.wires ?? []).filter(w => w.a.p !== p.id && w.b.p !== p.id); }
-export function removePanel(f, id) { f.parts = (f.parts ?? []).filter(p => p.panel !== id); f.wires = (f.wires ?? []).filter(w => w.panel !== id); }
+export function removePart(f, p) { f.parts = f.parts.filter(q => q !== p); f.tests = (f.tests ?? []).filter(t => t.part !== p.id); f.wires = (f.wires ?? []).filter(w => w.a.p !== p.id && w.b.p !== p.id); }
+export function removePanel(f, id) { f.parts = (f.parts ?? []).filter(p => p.panel !== id); f.tests = (f.tests ?? []).filter(t => t.panel !== id); f.wires = (f.wires ?? []).filter(w => w.panel !== id); }
 /** Inhalt eines Verteilers mit neuen Kennungen in einen anderen übernehmen (Bauteil oder Raum dupliziert). */
 export function copyPanel(from, id, to, nid) {
   const map = new Map(), ps = partsOf(from, id).map(p => { const q = { ...p, id: uid(), panel: nid }; map.set(p.id, q.id); return q; }), e = q => ({ ...q, p: map.get(q.p) ?? q.p });
@@ -255,5 +255,6 @@ export function sane(f, clean, once = x => x) {
   const okId = o => o && typeof o.id === 'string' && /^[\w-]{1,40}$/.test(o.id), part = arr(f.parts).filter(okId).map(p => ({ p, c: clean('part', p) })).filter(({ c }) => c && panels.has(c.panel));
   const map = new Map(), parts = part.map(({ p, c }) => { const id = once(p.id); if (!map.has(p.id)) map.set(p.id, { id, panel: c.panel }); return { id, ...str, ...c }; });
   const end = (e, w) => e.p === '@' || map.get(e.p)?.panel === w.panel, wires = arr(f.wires).filter(okId).map(w => ({ w, c: clean('wire', w) })).filter(({ c }) => c && panels.has(c.panel) && end(c.a, c) && end(c.b, c)).map(({ w, c }) => ({ id: once(w.id), ...c }));
-  return { parts, wires };
+  const tests = arr(f.tests).filter(okId).map(t => ({ t, c: clean('test', t) })).filter(({ c }) => c && panels.has(c.panel) && end({ p: c.part }, c)).map(({ t, c }) => ({ id: once(t.id), ...c, part: c.part === '@' ? '@' : map.get(c.part).id }));
+  return { parts, wires, tests };
 }

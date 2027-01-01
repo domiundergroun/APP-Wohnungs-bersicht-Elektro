@@ -27,6 +27,10 @@ test('Verteiler: Hülsen decken jedes Aderende, Phasenschiene ist kein Draht', (
   for (const re of [/H07V-K .*blau/, /^Aderendhülse/, /^Endkappe/, /^N-Klemmschiene/]) assert.ok(qty(p, re) > 0, re);
   const two = V.addPart(f, d, 'fi'), h = V.partsOf(f, d.id)[0]; V.addWire(f, d.id, { p: h.id, k: 'u1' }, { p: two.id, k: 'o1' }, { ader: 'L1', mm: f.wires.find(x => x.a.p === h.id && x.a.k === 'u1').mm }); assert.equal(sum(panelWiring(f, d).twin), 1);
 });
+test('Berechnete Zuleitung und Klemmblock stehen in der Liste', () => {
+  const { p, f, at } = setup(), d = at('verteiler', 250), z = V.addPart(f, d, 'zuleit'); assert.equal(qty(p, /^Zuleitung/), 0);
+  z.amp = 63; z.cable = V.writeSupply({ m: 12, kva: 14.5, geraet: 'SLS', drop: 1 }, 'NYM-J 5×16'); assert.equal(qty(p, /^Zuleitung NYM-J 5×16$/), 14); assert.equal(qty(p, /^Klemmblock Zuleitung/), 1);
+});
 test('Beispielwohnung: Liste ist vollständig und sauber, auch in CSV und PDF', () => {
   const p = demoProject(), before = JSON.stringify(p), { groups } = materialList(p); assert.equal(JSON.stringify(p), before);
   for (const g of groups) for (const i of g.items) assert.ok(Number.isInteger(i.qty) && i.qty > 0 && i.unit && !/undefined|NaN/.test(i.name + i.hint), JSON.stringify(i));

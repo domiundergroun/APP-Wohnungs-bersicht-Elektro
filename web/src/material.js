@@ -3,8 +3,9 @@
 import { DEV, CATS, LINES, OPEN } from './catalog.js';
 import { materials, linePath3, byId } from './model.js';
 import { fmt } from './util.js';
-import { isPanel, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName } from './verteiler.js';
+import { isPanel, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
 import { needsPower, powered } from './verlegen.js';
+import { cableType } from './leitungen.js';
 
 const DEEP = 'Schalterdose unterputz, 60 mm, tief', FLAT = 'Schalterdose unterputz, 60 mm, flach';
 const SO = 'Steckdoseneinsatz Schutzkontakt mit Abdeckung', ROCK = 'Wippe 1-fach';
@@ -108,7 +109,9 @@ export function materialList(p) {
   const el = new Map([...group.l, ...(rest.get('strom') ?? [])]); rest.delete('strom');
   put('Weitere Elektrobauteile', pcs(el)); for (const c of ['licht', 'daten']) { if (rest.has(c)) put(c === 'daten' ? 'Netzwerkgeräte' : CATS[c].name, pcs(rest.get(c))); rest.delete(c); }
   const line = cats => Object.entries(m.line).filter(([t]) => cats.includes(LINES[t].cat)).map(([t, n]) => ({ name: LINES[t].name, qty: spare(n), unit: 'm', hint: `gezeichnet ${fmt(n, 1)} m, plus 10 %` }));
-  put('Leitungen', line(['strom', 'daten']));
+  // Die berechnete Zuleitung ist nicht gezeichnet, ihre Länge steht am Klemmblock
+  const sup = new Map(); for (const f of p.floors) for (const d of f.devices) { const z = d.type === 'verteiler' && blockOf(f, d.id), len = z && readSupply(z).m; if (len > 0) add(sup, cableType(z.cable), len); }
+  put('Leitungen', [...line(['strom', 'daten']), ...[...sup].map(([name, n]) => ({ name: `Zuleitung ${name}`, qty: spare(n), unit: 'm', hint: `berechnet für ${fmt(n, 1)} m, plus 10 %` }))]);
   put('Befestigung und Verbindung', [...[...clip].map(([t, n]) => ({ name: `Nagelschelle für ${LINES[t].name.replace(/^(Strom|Netzwerk|Telefon) /, '')}`, qty: ten(n), unit: 'Stück', hint: 'alle 30 cm, senkrecht alle 40 cm, plus 10 %' })),
     ...[...klem].sort((a, b) => a[0] - b[0]).map(([k, n]) => ({ name: `Verbindungsklemme, ${k} Leiter`, qty: ten(n), unit: 'Stück', hint: 'Schätzung, plus 10 %' }))]);
 

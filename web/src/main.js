@@ -5,7 +5,7 @@ import { DEV, CATS, OPEN, LINES, FLOORS, WALLS, ROOMS } from './catalog.js';
 import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
-import { report, csv, planPng, fileName } from './export.js';
+import { report, csv, planPng, fileName, materialHtml } from './export.js';
 import { demoProject } from './demo.js'; import { layPower, needsPower, powered, isPower, sourceOf } from './verlegen.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
@@ -163,7 +163,7 @@ function backupDialog() {
 function exportDialog(p) {
   const fl = app.project === p ? app.floor : p.floors.find(f => f.rooms.length) || p.floors[0];
   const it = (k, i, t, s) => `<div class="ex"><span>${ic(i)}</span><div><b>${t}</b><small>${s}</small></div><button type="button" class="ib" data-e="${k}" data-w="save" aria-label="${t} speichern">${ic('save')}</button><button type="button" class="ib" data-e="${k}" data-w="share" aria-label="${t} teilen">${ic('share')}</button></div>`;
-  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
+  const f = dialog('Exportieren', it('json', 'file', 'Projektdatei', 'Zum Sichern, Weitergeben und Importieren') + secretFields() + it('png', 'image', 'Plan als Bild', 'PNG, ' + esc(fl.name)) + it('csv', 'list', 'Materialliste', 'CSV für Excel') + `<button type="button" class="btn wide" data-e="mat">${ic('list')}Materialliste ansehen</button><button type="button" class="btn wide" data-e="pdf">${ic('print')}PDF mit Plan, Legende und Raumliste</button>`);
   wireSecret(f);
   f.onclick = async e => { const b = e.target.closest('[data-e]'); if (!b) return; const n = fileName(p.name), w = b.dataset.w;
     if (b.dataset.e !== 'json' && !fl.rooms.length) return toast('Lege zuerst einen Raum an.');
@@ -171,6 +171,7 @@ function exportDialog(p) {
       if (b.dataset.e === 'json') { const t = await sealed(f, JSON.stringify(online.has(p.id) ? { ...p, id: M.uid() } : p)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
       if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
+      if (b.dataset.e === 'mat') dialog('Material', `<div class="matl">${materialHtml(p)}</div>`, () => {}, 'Schließen').querySelector('[data-x]').remove();
       if (b.dataset.e === 'pdf') Br.printHtml(p.name, report(p));
     } catch (x) { toast('Export fehlgeschlagen: ' + x.message); }
   };

@@ -82,28 +82,31 @@ let broken = 0, takingIn = 0, tidyOn = false; const tidy = () => { if (tidyOn &&
 // ---------- Startseite ----------
 const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
 const card = (id, p, name, sub) => { const f = p?.floors.find(f => f.rooms.length), n = p ? p.floors.reduce((s, f) => s + f.rooms.length, 0) : 0, A = p ? p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0) : 0; return `<article><button class="open" data-open="${esc(id)}"><div class="th">${f ? floorSvg(f, { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic(p ? 'plan' : 'cloud')}</div><b>${esc(name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : p ? 'Noch leer' : 'Antippen zum Laden'}<br>${sub}</small></button><button class="ib more" data-more="${esc(id)}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; };
-function lists() {
-  const ps = [...app.projects.values()].sort((a, b) => b.updated - a.updated), oc = online.cards(), t = online.title();
-  return `${t}${oc.length ? `<div class="cards">${oc.map(c => card(c.id, c.project, c.name, `<span class="on${c.warn ? ' w' : ''}">${ic(c.icon)}${esc(c.info)}</span>`)).join('')}</div>` : online.empty()}
-  ${ps.length ? `<h2>${t ? 'Nur auf diesem Handy' : 'Deine Projekte'}</h2><div class="cards">${ps.map(p => card(p.id, p, p.name, online.waits(p.id) ? `<span class="on w">${ic('cloudoff')}Geht online, sobald Verbindung da ist</span>` : `Geändert am ${new Date(p.updated).toLocaleDateString('de-DE')}`)).join('')}</div>` : oc.length || t ? '' : `<div class="empty"><p>Noch kein Projekt. Lege deine Wohnung an oder sieh dir zuerst das Beispiel an.</p></div>`}`;
-}
+const lists = () => { const l = online.cards(); return l.length ? `<div class="cards">${l.map(c => card(c.id, c.project, c.name, `<span class="on${c.warn ? ' w' : ''}">${ic(c.icon)}${esc(c.info)}</span>`)).join('')}</div>` : online.empty(); };
+/** Kopfzeile: links die Projektauswahl mit dem Konto, rechts Plus und Zahnrad. Auf der Anmeldeseite nur das Zeichen der App. */
+const top = gate => { const m = gate ? '' : online.mark(); return `${gate ? MARK : `<div><h1>Projekt auswählen</h1>${online.title()}</div><button class="ib add" data-a="plus" aria-label="Neues Projekt oder importieren">${ic('plus')}</button>`}<button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}${m ? `<em>${m}</em>` : ''}</button>`; };
 let shown = null, held = null; // shown: wofür die Startseite gerade steht; held: Datei aus einer anderen App, die auf die Anmeldung wartet
-function refreshHome() { if (app.project) return; if (shown !== null && shown !== online.gate()) return home(); const l = $('#lists'); if (l) l.innerHTML = lists(); }
+function refreshHome() { if (app.project) return; if (shown !== null && shown !== online.gate()) return home(); const l = $('#lists'); if (l) { l.innerHTML = lists(); $('.hero').innerHTML = top(''); } }
 function home() {
   online.admin.left(); panel.close(); fotos.close(); wall.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
   const gate = (shown = online.gate()); root.className = gate ? 'home gate' : 'home'; setTimeout(tidy);
-  root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
-  <main>${updBanner()}${gate ? online.gatePage(gate) : `<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
-  <div id="lists">${lists()}</div>
+  root.innerHTML = `<header class="hero">${top(gate)}</header>
+  <main>${updBanner()}${gate ? online.gatePage(gate) : `<div id="lists">${lists()}</div>
   <button class="btn ghost" data-a="demo">${ic('cube')}Beispielwohnung öffnen</button>`}</main><div id="toast" role="status"></div>`;
   root.onclick = e => {
     const b = e.target.closest('button'); if (!b) return; const { a, open: o, more } = b.dataset;
     if (o) online.has(o) ? online.open(o) : open(app.projects.get(o)); if (more) online.has(more) ? online.menu(more) : projectMenu(app.projects.get(more));
-    if (a === 'imp') importProject(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
-    if (a === 'set') settingsDialog(); if (a === 'neu') online.request(); if (a === 'raus') online.leaveAccount(); if (a === 'bak') backupDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'adm') online.admin.open(); if (a === 'upd') installUpdate(U.known());
-    if (a === 'new') dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>' + online.newField(), f => { const p = M.newProject(f.elements.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); online.created(p, f); roomDialog(); }, 'Anlegen').name.focus();
+    if (a === 'plus') addMenu(); if (a === 'rest') online.rest(); if (a === 'demo') { const p = demoProject(); app.projects.set(p.id, p); open(p); persist(); }
+    if (a === 'set') settingsDialog(); if (a === 'neu') online.request(); if (a === 'raus') online.leaveAccount(); if (a === 'bak') backupDialog(); if (a === 'acc' || a === 'login') online.account(); if (a === 'upd') installUpdate(U.known());
   };
   if (!gate && held) { const b = held; held = null; setTimeout(() => takeBlob(b, true)); }
+}
+function addMenu() {
+  const f = dialog('Projekt hinzufügen', `<div class="menu"><button type="button" data-a="new">${ic('plus')}Neues Projekt</button><button type="button" data-a="imp">${ic('import')}Importieren<small>Datei vom Handy</small></button></div>`);
+  f.onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'new') newProject(); if (a === 'imp') { closeDialog(); importProject(); } };
+}
+function newProject() {
+  dialog('Neues Projekt', field('name', 'Name', '', '', 'placeholder="z. B. Wohnung Lindenstraße" autofocus') + '<p class="hint">Weitere Etagen kannst du im Projekt anlegen.</p>' + online.newField(), f => { const p = M.newProject(f.elements.name.value.trim() || 'Meine Wohnung'); app.projects.set(p.id, p); open(p); persist(); online.created(p, f); roomDialog(); }, 'Anlegen').name.focus();
 }
 // ---------- Einstellungen und Updates ----------
 const updBanner = () => { const u = U.known(); return u ? `<div class="upd"><div><b>Version ${esc(u.version)} ist da</b><small>Deine Projekte bleiben erhalten.</small></div><button class="btn pri" data-a="upd">Installieren</button></div>` : ''; };
@@ -113,7 +116,8 @@ function settingsDialog() {
   const f = dialog('Einstellungen', `${online.settings()}<h3>App-Version ${esc(U.VERSION)}</h3><p class="hint" id="ust"></p><label class="tg"><span>Automatisch nach Updates suchen</span><input type="checkbox" name="auto" ${U.settings().auto ? 'checked' : ''}></label><button type="button" class="btn wide" data-u></button><h3>Sicherheit und Datenschutz</h3><p class="hint">${SAFE[Br.encrypts()] ?? 'Projekte liegen im Speicher dieses Browsers.'}</p><p class="hint">Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Google bereitgestellt werden und der <button type="button" class="lnk" data-g>Datenschutzerklärung von Google</button> unterliegen. Bilder vom Scan und vom Verteiler werden nur ausgewertet und nicht gespeichert. Fotos der Wände liegen verschlüsselt auf diesem Handy und gehen nur an deinen Server, wenn das Projekt online ist.</p><button type="button" class="btn wide" data-bak>${ic('save')}Alle Projekte sichern</button><button type="button" class="btn ghost wide" data-l>Lizenzen anzeigen</button>`);
   $('[data-x]', f).textContent = 'Fertig'; const s = $('#ust', f), b = $('[data-u]', f);
   const draw = t => { const u = U.known(); s.textContent = t || (u ? `Version ${u.version} steht bereit.` : U.settings().at ? `Zuletzt geprüft am ${new Date(U.settings().at).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr. Du hast die neueste Version.` : 'Noch nicht nach Updates gesucht.'); b.textContent = u ? `Version ${u.version} installieren` : 'Jetzt nach Updates suchen'; };
-  $('[data-acc]', f).onclick = online.account; if (f.elements.keep) f.elements.keep.onchange = e => online.setKeep(e.target.checked);
+  $('[data-acc]', f).onclick = online.account; if (f.elements.keep) f.elements.keep.onchange = e => online.setKeep(e.target.checked); if ($('[data-rest]', f)) $('[data-rest]', f).onclick = online.rest;
+  f.onclick = e => { const t = e.target.closest('[data-adm]')?.dataset.adm; if (t) { closeDialog(); online.admin.open(t, settingsDialog); } };
   draw(); f.elements.auto.onchange = e => U.store({ auto: e.target.checked }); $('[data-l]', f).onclick = licences; $('[data-bak]', f).onclick = backupDialog; $('[data-g]', f).onclick = () => Br.browse('https://policies.google.com/privacy?hl=de');
   b.onclick = async () => { const u = U.known(); if (u) return installUpdate(u); b.disabled = true; s.textContent = 'Suche läuft …'; try { await U.check(); draw(); } catch (e) { draw(e.message); } b.disabled = false; };
 }
@@ -184,8 +188,8 @@ function pwOk(f) {
   if (p1.value.length < MINPW) return (er.textContent = `Das Passwort braucht mindestens ${MINPW} Zeichen.`), false; if (p1.value !== p2.value) return (er.textContent = 'Die beiden Passwörter sind verschieden.'), false; return true;
 }
 function backupDialog() {
-  const list = [...app.projects.values()]; if (!list.length) return toast('Auf diesem Handy liegen noch keine eigenen Projekte.');
-  const f = dialog('Alle Projekte sichern', `<p>${list.length === 1 ? 'Ein Projekt kommt' : `${list.length} Projekte kommen`} ${photoBytes({ floors: list.flatMap(p => p.floors) }) ? 'mit allen Fotos ' : ''}in eine Datei. Auf einem neuen Handy liest du sie über „Importieren“ wieder ein.${online.loggedIn() ? ' Online-Projekte sind nicht dabei, die liegen auf dem Server.' : ''}</p>${secretFields()}`, g => { save(g, 'save'); return $('.err', g).textContent || 'Einen Moment …'; }, 'Speichern');
+  const list = online.loggedIn() ? online.locals() : [...app.projects.values()]; if (!list.length) return toast('Auf diesem Handy liegen noch keine eigenen Projekte.');
+  const f = dialog('Alle Projekte sichern', `<p>${list.length === 1 ? 'Ein Projekt kommt' : `${list.length} Projekte kommen`} ${photoBytes({ floors: list.flatMap(p => p.floors) }) ? 'mit allen Fotos ' : ''}in eine Datei. Auf einem neuen Handy liest du sie über das Plus und „Importieren“ wieder ein.${online.loggedIn() ? ' Online-Projekte sind nicht dabei, die liegen auf dem Server.' : ''}</p>${secretFields()}`, g => { save(g, 'save'); return $('.err', g).textContent || 'Einen Moment …'; }, 'Speichern');
   const save = async g => { try { await write(g); } catch (e) { const er = $('.err', g); er.isConnected ? (er.textContent = e.message) : toast(e.message); } }, write = async g => { const d = new Date(), n = `Raumader-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (photoBytes({ floors: list.flatMap(p => p.floors) })) { if (await packed(g, list, 'sicherung.json', M.backup(list), n, 'save')) closeDialog(); return; } const t = await sealed(g, M.backup(list)); if (t == null) return; closeDialog(); await Br.shareFile(n + '.json', 'application/json', t, 'save'); };
   wireSecret(f);
 }

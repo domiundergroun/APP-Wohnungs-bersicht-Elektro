@@ -1,5 +1,5 @@
 // Verwaltung des Servers für Admins: Benutzer, Projekte und Rechte, Backup, Updates, Protokoll, Einstellungen.
-// Handy: Übersicht mit Liste, jeder Punkt öffnet eine Seite. Aufgeklappt und Tablet: Liste links (einklappbar), Seite rechts.
+// Die Liste der Seiten steht in den Einstellungen der App. Aufgeklappt und Tablet: dieselbe Liste auch links (einklappbar), Seite rechts.
 import * as Br from './bridge.js';
 import { fileName } from './export.js';
 import { codeOf, inviteOf, startPassword } from './vertrauen.js';
@@ -17,12 +17,12 @@ const LV = [['eyeoff', 'ausgeblendet'], ['eye', 'nur ansehen'], ['pen', 'bearbei
 const PRESETS = { all: ['Alles bearbeiten', () => 2], view: ['Nur ansehen', () => 1], el: ['Elektriker', a => (['strom', 'licht', 'daten'].includes(a) ? 2 : 1)], sa: ['Sanitär und Heizung', a => (['wasser', 'heizung'].includes(a) ? 2 : 1)], bau: ['Räume aufnehmen', a => (['raeume', 'oeffnungen'].includes(a) ? 2 : 1)] };
 const TYPES = { smb: ['NAS', 'NAS im Netzwerk (SMB)', 'drive'], sftp: ['Zweiter Server', 'Anderer Server (SFTP)', 'server'], webdav: ['WebDAV', 'WebDAV, z. B. Nextcloud', 'cloud'] };
 const LOAD = { users: ['/admin/users', '/admin/projects'], projects: ['/admin/projects', '/admin/users'], backup: ['/admin/backup'], update: ['/admin/update'], log: ['/admin/log'], settings: ['/admin/settings'] };
-const TITLE = { start: 'Übersicht', users: 'Benutzer', projects: 'Projekte', backup: 'Backup', update: 'Server-Updates', log: 'Protokoll', settings: 'Einstellungen' };
-const ICON = { start: 'board', users: 'users', projects: 'folder', backup: 'archive', update: 'refresh', log: 'scroll', settings: 'gear' };
+const TITLE = { start: 'Hinweise', users: 'Benutzer', projects: 'Projekte', backup: 'Backup', update: 'Server-Updates', log: 'Protokoll', settings: 'Zugang für andere' };
+const ICON = { start: 'board', users: 'users', projects: 'folder', backup: 'archive', update: 'refresh', log: 'scroll', settings: 'share' };
 
 /** ui: Helfer aus main.js, konto: { passwort(), otp(), menu() } aus online.js */
 export function setupAdmin(cloud, ui, konto) {
-  const { ic, field, toast } = ui, S = { on: false, tab: 'start', data: [], o: null, open: new Set(), logTab: 'conflicts', busy: '' };
+  const { ic, field, toast } = ui, S = { on: false, tab: 'start', root: 'start', then: null, data: [], o: null, open: new Set(), logTab: 'conflicts', busy: '' };
   const api = (m, p, b, ms) => cloud.api(m, p, b, ms ? { ms } : {}), root = $('#app'), wide = () => document.documentElement.classList.contains('wide'), me = () => cloud.account.user;
   const host = () => cloud.account.server.replace(/^https:\/\//, '');
 
@@ -50,19 +50,22 @@ export function setupAdmin(cloud, ui, konto) {
   const pick = (title, items, empty, cb) => { const f = win(title, items.length ? `<div class="menu">${items.map((i, k) => `<button type="button" data-i="${k}">${i.icon ? ic(i.icon) : `<span class="av">${init(i.name)}</span>`}${esc(i.name)}</button>`).join('')}</div>` : `<p class="hint">${empty}</p>`); f.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { ui.closeDialog(); cb(items[+b.dataset.i]); } }; };
 
   // ---- Rahmen ----
-  function open(tab = 'start') { Object.assign(S, { on: true, tab, data: [], o: cloud.overview }); frame(); load(); }
+  /** then: wohin es nach dem Schließen geht, etwa zurück in die Einstellungen. */
+  function open(tab = 'start', then = null) { Object.assign(S, { on: true, tab, root: tab, then, data: [], o: cloud.overview }); frame(); load(); }
   function frame() {
     let mini = false; try { mini = localStorage[MINI] === '1'; } catch { /* egal */ }
     root.className = 'adm'; root.onclick = click;
     root.innerHTML = `<header class="bar"><button class="ib" data-d="back" aria-label="Zurück">${ic('back')}</button><div class="ttl"><b></b><small>${esc(host())}</small></div><button class="ib" data-d="reload" aria-label="Neu laden">${ic('refresh')}</button></header><div class="ad ${mini ? 'mini' : ''}"><nav class="an"></nav><main class="ap"><div class="pg"></div></main></div><div id="toast" role="status"></div>`;
     root.onchange = change; root.ontoggle = null; $('.ap').addEventListener('toggle', e => { const k = e.target.dataset?.k; if (k) S.open[e.target.open ? 'add' : 'delete'](k); }, true); draw();
   }
-  const close = () => { S.on = false; root.onchange = null; ui.home(); };
+  const close = (then = null) => { S.on = false; root.onchange = null; ui.home(); then?.(); };
+  const warn = o => (o ? { start: todo(o).length, users: o.pending, backup: !o.backup.on || (o.backup.last && !o.backup.last.ok) || !o.backup.saved ? '!' : 0, update: o.update.status?.failed ? '!' : 0 } : {});
+  const entries = () => { const w = warn(cloud.overview); return `<div class="menu adml">${Object.entries(TITLE).filter(([k]) => k !== 'start' || w.start).map(([k, t]) => `<button type="button" data-adm="${k}">${ic(ICON[k])}${t}${w[k] ? `<em>${w[k]}</em>` : ''}${ic('next')}</button>`).join('')}</div>`; };
   function draw() {
-    if (!S.on) return; const o = S.o, b = o?.backup, u = o?.update, ad = $('.ad'); ad.dataset.tab = S.tab; $('.adm .ttl b').textContent = wide() || S.tab === 'start' ? 'Verwaltung' : TITLE[S.tab];
-    const sub = o ? { start: todo().length ? n(todo().length, 'Hinweis', 'Hinweise') : 'Alles in Ordnung', users: o.pending ? `${o.pending} ${o.pending === 1 ? 'wartet' : 'warten'} auf Freischaltung` : o.online.length ? `Gerade aktiv: ${o.online.join(', ')}` : `${o.users} angelegt, gerade niemand aktiv`, projects: `${n(o.projects, 'Projekt', 'Projekte')} online`, backup: !b.on ? 'Automatik ist ausgeschaltet' : b.last && !b.last.ok ? 'Letztes Backup unvollständig' : b.lastGood ? `Zuletzt ${ago(b.lastGood)}` : 'Noch kein Backup', update: `Version ${u.version}${u.auto ? ', automatisch' : ''}`, log: o.conflicts ? `${n(o.conflicts, 'Überschneidung', 'Überschneidungen')} in 7 Tagen` : 'Wer hat was geändert', settings: 'Einladung, Anmeldung, mein Konto' } : {};
-    const warn = o ? { users: o.pending, backup: !b.on || (b.last && !b.last.ok) || !b.saved ? '!' : 0, update: u.status?.failed ? '!' : 0 } : {};
-    $('.an').innerHTML = Object.entries(TITLE).map(([k, t]) => `<button data-tab="${k}" ${k === S.tab ? 'aria-current="page"' : ''} aria-label="${t}">${ic(ICON[k])}<span class="t"><b>${t}</b><small>${esc(sub[k] || '')}</small></span>${warn[k] ? `<em>${warn[k]}</em>` : ''}${ic('next')}</button>`).join('') + `<button class="fold" data-d="mini" aria-label="Menü ein- oder ausklappen">${ic('panel')}<span class="t"><b>Menü einklappen</b></span></button>`;
+    if (!S.on) return; const o = S.o, b = o?.backup, u = o?.update, ad = $('.ad'); ad.dataset.tab = S.tab; $('.adm .ttl b').textContent = wide() ? 'Verwaltung' : TITLE[S.tab];
+    const sub = o ? { start: todo(o).length ? `${todo(o).length} offen` : 'Alles in Ordnung', users: o.pending ? `${o.pending} ${o.pending === 1 ? 'wartet' : 'warten'} auf Freischaltung` : o.online.length ? `Gerade aktiv: ${o.online.join(', ')}` : `${o.users} angelegt, gerade niemand aktiv`, projects: `${n(o.projects, 'Projekt', 'Projekte')} online`, backup: !b.on ? 'Automatik ist ausgeschaltet' : b.last && !b.last.ok ? 'Letztes Backup unvollständig' : b.lastGood ? `Zuletzt ${ago(b.lastGood)}` : 'Noch kein Backup', update: `Version ${u.version}${u.auto ? ', automatisch' : ''}`, log: o.conflicts ? `${n(o.conflicts, 'Überschneidung', 'Überschneidungen')} in 7 Tagen` : 'Wer hat was geändert', settings: 'Einladung und Prüfcode' } : {};
+    const w = { ...warn(o), start: 0 };
+    $('.an').innerHTML = Object.entries(TITLE).map(([k, t]) => `<button data-tab="${k}" ${k === S.tab ? 'aria-current="page"' : ''} aria-label="${t}">${ic(ICON[k])}<span class="t"><b>${t}</b><small>${esc(sub[k] || '')}</small></span>${w[k] ? `<em>${w[k]}</em>` : ''}${ic('next')}</button>`).join('') + `<button class="fold" data-d="mini" aria-label="Menü ein- oder ausklappen">${ic('panel')}<span class="t"><b>Menü einklappen</b></span></button>`;
   }
   const body = html => { if (S.on) $('.pg').innerHTML = html; };
   async function load() {
@@ -76,13 +79,13 @@ export function setupAdmin(cloud, ui, konto) {
     }
   }
   function go(tab) { S.tab = tab; S.data = []; draw(); body(tab === 'start' && S.o ? PAGES.start() : '<p class="hint">Wird geladen …</p>'); $('.ap').scrollTop = $('.ad').scrollTop = 0; load(); }
-  const back = () => { if (!wide() && S.tab !== 'start') go('start'); else close(); };
+  const back = () => { if (!wide() && S.tab !== S.root) go(S.root); else close(S.then); };
 
   const PAGES = {};
   // ---- Übersicht: nur, was zu tun ist. Antippen führt direkt hin. ----
-  PAGES.start = () => { const l = todo(); return l.length ? `<div class="td">${l.join('')}</div>` : note('grn', 'okc', 'Alles in Ordnung', 'Es gibt gerade nichts zu tun.'); };
-  function todo() {
-    const o = S.o, b = o.backup, u = o.update, L = [], N = (c, icon, t, s, x) => L.push(`<button class="${c}" ${x || ''}>${ic(icon)}<span class="t"><b>${t}</b><small>${s}</small></span>${x ? ic('next') : ''}</button>`), tab = k => `data-tab="${k}"`;
+  PAGES.start = () => { const l = todo(S.o); return l.length ? `<div class="td">${l.join('')}</div>` : note('grn', 'okc', 'Alles in Ordnung', 'Es gibt gerade nichts zu tun.'); };
+  function todo(o) {
+    const b = o.backup, u = o.update, L = [], N = (c, icon, t, s, x) => L.push(`<button class="${c}" ${x || ''}>${ic(icon)}<span class="t"><b>${t}</b><small>${s}</small></span>${x ? ic('next') : ''}</button>`), tab = k => `data-tab="${k}"`;
     if (o.pending) N('', 'userplus', o.pending === 1 ? 'Eine Person wartet auf Freischaltung' : `${o.pending} Personen warten auf Freischaltung`, 'Erst danach ist eine Anmeldung möglich.', tab('users'));
     if (!b.saved) N('red', 'key', 'Sichere den Wiederherstellungs&shy;schlüssel', 'Alle Backups sind verschlüsselt. Geht der Server kaputt, brauchst du diesen Schlüssel.', 'data-d="bkey"');
     if (b.last && !b.last.ok) N('red', 'alert', 'Das letzte Backup ist nicht vollständig', b.last.results.filter(r => !r.ok).map(r => `${esc(r.name)}: ${esc(r.error)}`).join('<br>'), tab('backup'));
@@ -97,12 +100,14 @@ export function setupAdmin(cloud, ui, konto) {
   const areas = () => S.data.find(d => d.areas)?.areas || {}, user = id => S.data.flatMap(d => d.users || []).find(u => u.id === id), project = id => S.data.flatMap(d => d.projects || []).find(p => p.id === id);
   const summary = m => { if (m.lead) return 'Projektleitung, darf alles'; const A = areas(), l = v => Object.keys(A).filter(a => m.areas[a] === v), e = l(2), h = l(0), t = x => x.map(a => A[a]).join(', '); return e.length === Object.keys(A).length ? 'Darf alles bearbeiten' : [e.length ? 'Bearbeitet ' + t(e) : 'Nur ansehen', h.length ? 'ausgeblendet: ' + t(h) : ''].filter(Boolean).join('; '); };
   function rights(p, u, m) {
+    const self = u.id === me().id, url = `/admin/projects/${p.id}/members/${u.id}`, done = () => { load(); if (self) cloud.refresh().catch(() => {}); };
+    if (u.role === 'admin') return m ? ask('Zuteilung entfernen?', `„${esc(p.name)}“ steht danach nicht mehr auf der Startseite von ${esc(u.name)}. Öffnen dürfen Admins das Projekt weiterhin, über die Verwaltung.`, 'Entfernen', async () => { await api('DELETE', url); done(); }) : act(() => api('PUT', url, { lead: true, areas: {} }), self ? 'Steht jetzt auf deiner Startseite' : `${u.name} sieht das Projekt jetzt auf der Startseite`).then(r => r && done());
     const A = areas(), st = { lead: !!m?.lead, areas: { ...Object.fromEntries(Object.keys(A).map(a => [a, 1])), ...m?.areas } };
-    const f = win(u.name, `<p class="hint">Rechte in „${esc(p.name)}“</p><div class="r"></div>${m ? `<button type="button" class="btn ghost wide red" data-rm>Zugriff entfernen</button>` : ''}`, async () => { await api('PUT', `/admin/projects/${p.id}/members/${u.id}`, st); toast('Rechte gespeichert'); load(); }, m ? 'Speichern' : 'Zuteilen'), r = $('.r', f);
+    const f = win(u.name, `<p class="hint">Rechte in „${esc(p.name)}“</p><div class="r"></div>${m ? `<button type="button" class="btn ghost wide red" data-rm>Zugriff entfernen</button>` : ''}`, async () => { await api('PUT', url, st); toast('Rechte gespeichert'); load(); }, m ? 'Speichern' : 'Zuteilen'), r = $('.r', f);
     const paint = () => { r.innerHTML = toggle('lead', 'Projektleitung', st.lead, 'Darf alles bearbeiten und das Projekt löschen') + (st.lead ? '' : `<div class="chips" role="group" aria-label="Vorlagen">${Object.entries(PRESETS).map(([k, [t, fn]]) => `<button type="button" data-p="${k}" aria-pressed="${Object.keys(A).every(a => st.areas[a] === fn(a))}">${t}</button>`).join('')}</div>${Object.entries(A).map(([a, t]) => `<div class="rg"><span><b>${esc(t)}</b><small>${LV[st.areas[a]][1]}</small></span><div class="seg" role="group" aria-label="${esc(t)}">${LV.map(([i, l], v) => `<button type="button" data-ar="${a}" data-v="${v}" aria-pressed="${st.areas[a] === v}" aria-label="${l}" ${a === 'raeume' && !v ? 'disabled' : ''}>${ic(i)}</button>`).join('')}</div></div>`).join('')}<p class="hint">Räume und Wände bleiben immer sichtbar, weil alles andere daran hängt.</p>`); };
     paint(); r.onclick = e => { const b = e.target.closest('button'); if (b?.dataset.p) for (const a in A) st.areas[a] = PRESETS[b.dataset.p][1](a); else if (b?.dataset.ar) st.areas[b.dataset.ar] = +b.dataset.v; else return; paint(); };
     r.onchange = e => { if (e.target.name === 'lead') { st.lead = e.target.checked; paint(); } };
-    if (m) $('[data-rm]', f).onclick = () => ask('Zugriff entfernen?', `${esc(u.name)} sieht „${esc(p.name)}“ danach nicht mehr. Eine Offline-Kopie auf dem Gerät kann der Server nicht löschen.`, 'Entfernen', async () => { await api('DELETE', `/admin/projects/${p.id}/members/${u.id}`); load(); });
+    if (m) $('[data-rm]', f).onclick = () => ask('Zugriff entfernen?', `${esc(u.name)} sieht „${esc(p.name)}“ danach nicht mehr. Eine Offline-Kopie auf dem Gerät kann der Server nicht löschen.`, 'Entfernen', async () => { await api('DELETE', url); load(); });
   }
   const member = (pid, uid, name, m) => `<button class="ro2" data-d="rights" data-p="${pid}" data-u="${uid}"><span class="t"><b>${esc(name)}</b><small>${esc(summary(m))}</small></span>${ic('pen')}</button>`;
 
@@ -111,8 +116,8 @@ export function setupAdmin(cloud, ui, konto) {
     const wait = users.filter(u => u.status === 'pending'), rest = users.filter(u => u.status !== 'pending');
     return `<button class="btn pri top" data-d="newuser">${ic('userplus')}Benutzer anlegen</button>${wait.map(u => `<div class="nt"><span class="av">${init(u.name)}</span><div><b>${esc(u.name)}</b><p>${esc(u.user)} hat ${ago(u.created)} Zugang beantragt.</p>${btn('activate', 'Freischalten', 'check', 'pri', `data-u="${u.id}"`)}${btn('deluser', 'Ablehnen', '', '', `data-u="${u.id}"`)}</div></div>`).join('')}` +
       rest.map(u => { const self = u.id === me().id, x = `data-u="${u.id}"`; return fold('u' + u.id, init(u.name), esc(u.name) + (self ? ' (du)' : ''), `${esc(u.user)}, ${u.seen ? `zuletzt aktiv ${ago(u.seen)}` : 'noch nie angemeldet'}`,
-        (u.role === 'admin' ? '<p class="hint">Admins haben Zugriff auf alle Projekte.</p>' : `<h3>Projekte</h3>${u.projects.map(p => member(p.project, u.id, p.name, p)).join('') || '<p class="hint">Noch keinem Projekt zugeteilt.</p>'}${toggle('canCreate', 'Darf eigene Projekte online stellen', u.canCreate, '', x)}`) +
-        `<div class="bs">${u.role === 'admin' ? '' : btn('addproject', 'Projekt zuteilen', 'plus', 'pri', x)}${self ? btn('konto', 'Mein Konto', 'user') : btn('user', 'Konto verwalten', 'gear', '', x)}</div>`,
+        `<h3>Projekte</h3>${u.role === 'admin' ? '<p class="hint">Admins dürfen alle Projekte öffnen. Auf der Startseite stehen nur eigene und zugeteilte.</p>' : ''}${u.projects.map(p => member(p.project, u.id, p.name, p)).join('') || (u.role === 'admin' ? '' : '<p class="hint">Noch keinem Projekt zugeteilt.</p>')}${u.role === 'admin' ? '' : toggle('canCreate', 'Darf eigene Projekte online stellen', u.canCreate, '', x)}` +
+        `<div class="bs">${btn('addproject', 'Projekt zuteilen', 'plus', 'pri', x)}${self ? btn('konto', 'Mein Konto', 'user') : btn('user', 'Konto verwalten', 'gear', '', x)}</div>`,
         u.status === 'blocked' ? tag('red', 'Gesperrt') : u.role === 'admin' ? tag('', 'Admin') : ''); }).join('');
   };
   function userMenu(u) {
@@ -138,7 +143,7 @@ export function setupAdmin(cloud, ui, konto) {
   PAGES.projects = ({ projects }) => {
     const live = projects.filter(p => !p.deleted), gone = projects.filter(p => p.deleted);
     return (live.map(p => fold('p' + p.id, 'folder', esc(p.name), `${n(p.members.length, 'Person', 'Personen')}, geändert ${ago(p.updated)}${p.online.length ? `, gerade aktiv: ${esc(p.online.join(', '))}` : ''}`,
-      `${p.members.map(m => member(p.id, m.id, m.name, m)).join('') || '<p class="hint">Noch niemand zugeteilt. Admins haben immer Zugriff.</p>'}<div class="bs">${btn('addmember', 'Person zuteilen', 'userplus', 'pri', `data-p="${p.id}"`)}${btn('export', 'Datei speichern', 'save', '', `data-p="${p.id}"`)}${btn('trash', 'Löschen', 'trash', 'red', `data-p="${p.id}"`)}</div>`)).join('') || '<div class="empty">Noch keine Online-Projekte. Auf der Startseite im Menü eines Projekts „Online stellen“ wählen, dann erscheint es hier.</div>') +
+      `${p.members.map(m => member(p.id, m.id, m.name, m)).join('') || '<p class="hint">Noch niemand zugeteilt. Admins haben immer Zugriff.</p>'}<div class="bs">${btn('openp', 'Öffnen', 'folder', 'pri', `data-p="${p.id}"`)}${btn('addmember', 'Person zuteilen', 'userplus', '', `data-p="${p.id}"`)}${p.members.some(m => m.id === me().id) ? '' : btn('mine', 'Auf meine Startseite', 'board', '', `data-p="${p.id}"`)}${btn('export', 'Datei speichern', 'save', '', `data-p="${p.id}"`)}${btn('trash', 'Löschen', 'trash', 'red', `data-p="${p.id}"`)}</div>`)).join('') || '<div class="empty">Noch keine Online-Projekte. Wähle auf der Startseite im Menü eines Projekts „Online stellen“, dann erscheint es hier.</div>') +
       (gone.length ? fold('trash', 'trash', 'Papierkorb', `${n(gone.length, 'Projekt', 'Projekte')}, wird nach 30 Tagen geleert`, gone.map(p => row(esc(p.name), `gelöscht ${ago(p.deleted)}`, `${btn('untrash', 'Zurückholen', '', '', `data-p="${p.id}"`)}<button class="ib red" data-d="final" data-p="${p.id}" aria-label="Endgültig löschen">${ic('trash')}</button>`)).join('')) : '');
   };
 
@@ -179,19 +184,19 @@ export function setupAdmin(cloud, ui, konto) {
   const val = o => esc(Object.entries(o ?? {}).map(([k, v]) => (typeof v === 'object' ? (k === 'pts' ? 'andere Form oder Lage' : 'andere Werte') : k === 'room' ? '' : `${NAMES[k] ?? ''} ${v}`.trim())).filter(Boolean).join(', ') || 'leer');
   PAGES.log = ({ log, conflicts }) => `<div class="seg wide" role="group"><button data-lt="conflicts" aria-pressed="${S.logTab !== 'log'}">Überschneidungen</button><button data-lt="log" aria-pressed="${S.logTab === 'log'}">Verwaltung</button></div>` + (S.logTab === 'log' ? (log.length ? `<div class="cd">${log.map(l => row(esc(l.text), `${esc(l.who)}, ${date(l.at)}`)).join('')}</div>` : '<div class="empty">Noch nichts passiert.</div>')
     : `<p class="hint">Haben zwei Personen dieselbe Angabe geändert, gilt die spätere Änderung. Der andere Wert steht hier.</p>${conflicts.map(c => fold('c' + c.id, 'scroll', `${esc(c.label)}: ${esc(c.field)}`, `${esc(c.pname)}, ${date(c.at)}`, row('Gilt: ' + val(c.kept), 'von ' + esc(c.winner)) + row('Verworfen: ' + val(c.lost), 'von ' + esc(c.loser)))).join('') || '<div class="empty">Bisher keine Überschneidungen.</div>'}`);
-  PAGES.settings = s => { const a = cloud.account; return `<div class="cd"><h3>Zugang für andere</h3>${row(esc(host()), a.pin ? `Prüfcode ${codeOf(a.pin)}` : 'Anerkanntes Zertifikat, kein Prüfcode nötig')}<div class="bs">${btn('invite', 'Einladung teilen', 'share', 'pri')}</div>${toggle('registration', 'Zugang in der App beantragen', s.registration, 'Neue Konten schaltet trotzdem erst ein Admin frei')}${toggle('defaultCreate', 'Neue Benutzer dürfen Projekte online stellen', s.defaultCreate, 'Lässt sich je Benutzer ändern')}</div>
-    <div class="cd"><h3>Mein Konto</h3>${row(esc(me().name), esc(me().user))}<div class="bs">${btn('passwort', 'Passwort ändern', 'key')}${btn('otp', me().otp ? 'Zwei Schritte: an' : 'Zwei Schritte einrichten', 'lock')}</div></div>`; };
+  PAGES.settings = s => { const a = cloud.account; return `<div class="cd">${row(esc(host()), a.pin ? `Prüfcode ${codeOf(a.pin)}` : 'Anerkanntes Zertifikat, kein Prüfcode nötig')}<div class="bs">${btn('invite', 'Einladung teilen', 'share', 'pri')}</div>${toggle('registration', 'Zugang in der App beantragen', s.registration, 'Neue Konten schaltet trotzdem erst ein Admin frei')}${toggle('defaultCreate', 'Neue Benutzer dürfen Projekte online stellen', s.defaultCreate, 'Lässt sich je Benutzer ändern')}</div>`; };
 
   // ---- Aktionen ----
   const A = {
     back, reload: () => load(), mini: () => { const on = $('.ad').classList.toggle('mini'); try { localStorage[MINI] = on ? '1' : '0'; } catch { /* egal */ } },
-    otp: () => konto.otp(load), passwort: () => konto.passwort(), konto: () => konto.menu(), invite: () => invite(),
+    otp: () => konto.otp(load), konto: () => konto.menu(), invite: () => invite(),
     newuser: () => { const f = win('Benutzer anlegen', field('name', 'Name', '', '', 'placeholder="z. B. Anna Beispiel"') + field('user', 'Benutzername', '', '', 'autocapitalize="off" spellcheck="false"') + toggle('admin', 'Ist Admin', false, 'Darf alles, auch Benutzer und Backup') + '<p class="hint">Danach bekommst du eine Einladung mit Startpasswort zum Verschicken.</p>', async g => { const u = { name: g.name.value.trim(), user: g.user.value.trim() }, p = startPassword(), r = await api('POST', '/admin/users', { ...u, password: p, role: g.admin.checked ? 'admin' : 'user' }); S.open.add('u' + r.id); load(); invite(u, p); }, 'Anlegen'), g = f.elements; g.name.focus(); let own = false; g.user.oninput = () => (own = true); g.name.oninput = () => { if (!own) g.user.value = g.name.value.trim().split(/\s+/)[0].toLowerCase().replace(/[^\p{L}\p{N}._-]/gu, ''); }; },
     user: d => userMenu(user(d.u)), rights: d => { const p = project(d.p); rights(p, user(d.u), p.members.find(m => m.id === d.u)); },
     activate: async d => { const u = user(d.u); if (!(await act(() => api('PATCH', '/admin/users/' + d.u, { status: 'active' }), `${u.name} ist freigeschaltet`))) return; S.open.add('u' + d.u); await load(); if (S.data[1]?.projects.some(p => !p.deleted)) A.addproject(d); },
     deluser: d => { const u = user(d.u), w = u.status === 'pending'; ask(w ? 'Anfrage ablehnen?' : 'Benutzer löschen?', w ? `Das beantragte Konto von ${esc(u.name)} wird entfernt.` : `${esc(u.name)} kann sich danach nicht mehr anmelden. Die Arbeit in den Projekten bleibt erhalten.`, w ? 'Ablehnen' : 'Löschen', async () => { await api('DELETE', '/admin/users/' + d.u); load(); }); },
     addproject: d => { const u = user(d.u); pick(`Welches Projekt für ${u.name}?`, S.data[1].projects.filter(p => !p.deleted && !p.members.some(m => m.id === u.id)).map(p => ({ ...p, icon: 'folder' })), 'Es gibt kein weiteres Online-Projekt.', p => rights(p, u)); },
-    addmember: d => { const p = project(d.p); pick(`Wen zu „${p.name}“?`, S.data[1].users.filter(u => u.status === 'active' && u.role !== 'admin' && !p.members.some(m => m.id === u.id)), 'Alle freigeschalteten Benutzer sind schon zugeteilt. Admins haben immer Zugriff.', u => rights(p, u)); },
+    addmember: d => { const p = project(d.p); pick(`Wen zu „${p.name}“?`, S.data[1].users.filter(u => u.status === 'active' && !p.members.some(m => m.id === u.id)), 'Alle freigeschalteten Benutzer sind schon zugeteilt.', u => rights(p, u)); },
+    openp: d => konto.project(d.p), mine: d => rights(project(d.p), me()),
     export: d => { const p = project(d.p); act(async () => { if (await cloud.file(`/admin/projects/${p.id}/export`, { name: fileName(p.name) + '.raumader.json', mime: 'application/json' })) toast('Gespeichert'); }); },
     trash: d => { const p = project(d.p); ask('Projekt löschen?', `„${esc(p.name)}“ kommt für 30 Tage in den Papierkorb und ist für alle nicht mehr sichtbar.`, 'Löschen', async () => { await api('DELETE', '/projects/' + p.id); load(); cloud.refresh().catch(() => {}); }); },
     untrash: async d => { if (await act(() => api('POST', `/admin/projects/${d.p}/restore`, {}), 'Projekt zurückgeholt')) { load(); cloud.refresh().catch(() => {}); } },
@@ -221,7 +226,9 @@ export function setupAdmin(cloud, ui, konto) {
   addEventListener('resize', () => S.on && draw());
 
   return {
-    open, get on() { return S.on; }, load, left() { S.on = false; root.onchange = null; },
+    open, entries, get on() { return S.on; }, load,
+    /** Zahl der Wartenden oder ein Ausrufezeichen, wenn Backup oder Update fehlgeschlagen sind. */
+    mark: () => { const o = cloud.overview; return o ? o.pending || ((o.backup.last && !o.backup.last.ok) || o.update.status?.failed ? '!' : '') : ''; }, left() { S.on = false; root.onchange = null; },
     /** Zurück-Taste; true, wenn die Verwaltung sie verbraucht hat. */
     back() { if (!S.on) return false; back(); return true; }
   };

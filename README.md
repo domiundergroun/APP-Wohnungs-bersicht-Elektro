@@ -12,7 +12,10 @@ Voraussetzung ist Android 8. Der Kamera-Scan braucht ein Gerät mit Google ARCor
 ## Anmelden und zusammenarbeiten
 - Den Server aufsetzen: siehe [Anleitung](server/README.md).
 - Ohne Anmeldung zeigt die App nur die Anmeldeseite. Dort auf „Anmelden“ tippen, mit `admin` und dem Startpasswort anmelden und gleich ein eigenes Passwort festlegen. Eine Webseite gibt es nicht. Die Adresse des Servers ist voreingestellt, wenn sie beim Bauen hinterlegt wurde. Über „Ändern“ lässt sich jeder andere Server eintragen.
-- Admins finden auf der Startseite die **Verwaltung**: Benutzer freischalten und anlegen, Projekte und Rechte je Bereich zuteilen, Backup, Papierkorb, Server-Updates, Protokoll, Einstellungen.
+- Die Startseite zeigt die Projekte zum Auswählen: selbst angelegte und solche, für die man freigeschaltet ist. Über das Plus oben rechts kommt ein neues Projekt dazu, oder eine Datei wird importiert.
+- Admins finden in den Einstellungen (Zahnrad) die **Verwaltung**: Benutzer freischalten und anlegen, Projekte und Rechte je Bereich zuteilen, Backup, Papierkorb, Server-Updates, Protokoll, Zugang für andere. Wartet jemand auf Freischaltung, steht die Zahl am Zahnrad.
+- Auch bei Admins stehen auf der Startseite nur eigene und zugeteilte Projekte. Alle übrigen öffnen sie in der Verwaltung unter „Projekte“ und holen sie dort bei Bedarf auf ihre Startseite.
+- Teilen sich mehrere ein Gerät, sieht jedes Konto nur seine Projekte. Ein Admin kann Projekte übernehmen, deren Konto es nicht mehr gibt (Einstellungen, „Projekte, die nicht auf der Startseite stehen“).
 - Weitere Personen bekommen von dort eine Einladung zum Verschicken. Sie wird als Ganzes in das Feld „Benutzername“ eingefügt.
 - Die Anmeldung bleibt gespeichert und gilt auch ohne Verbindung. Erst wenn der Server sie ablehnt, etwa nach einem neuen Passwort, einem entfernten Gerät oder 180 Tagen ohne Kontakt, ist eine neue nötig. Projekte und offene Änderungen bleiben dabei auf dem Handy. Eigene Projekte lassen sich auch von der Anmeldeseite aus in eine Datei sichern.
 - Neue Projekte gehen gleich online, wenn der Schalter im Fenster „Neues Projekt“ an ist. Fehlt gerade die Verbindung, holt die App das nach.

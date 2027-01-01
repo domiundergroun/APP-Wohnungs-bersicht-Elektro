@@ -38,7 +38,8 @@ export class Cloud {
   get isAdmin() { return this.loggedIn && !this.locked && this.account.user.role === 'admin'; }
   saveAccount() { this.env.saveAccount(this.account ? { ...this.account, list: this.list } : null); }
   /** Gehört die Kopie zum angemeldeten Konto? Nur dann wird abgeglichen. */
-  mine(rec) { return this.loggedIn && !this.locked && !rec.dead && rec.server === this.account.server && rec.user === this.account.user.id; }
+  mine(rec) { return this.loggedIn && !this.locked && !rec.dead && this.ours(rec); }
+  ours(rec) { return rec.server === this.account?.server && rec.user === this.account.user.id; }
   full(rec) { return withHidden(rec.project, rec.hidden); }
   /** Was noch nicht auf dem Server ist: Änderungen und Fotos (up), deren Bild noch fehlt. */
   count(rec) { const ids = rec.up?.length ? new Set(allPhotos(rec.project).map(o => o.id)) : null; return stamp(rec.state, withHidden(rec.project, rec.hidden || [])) + (ids ? rec.up.filter(i => ids.has(i)).length : 0); }
@@ -115,20 +116,33 @@ export class Cloud {
     return (this.refreshing = (async () => {
       try {
         const me = await this.api('GET', '/me'); this.account.user = me.user; if (this.locked) { this.saveAccount(); return this.setNet('change'); }
-        const [l, o] = await Promise.all([this.api('GET', '/projects'), this.isAdmin ? this.api('GET', '/admin/overview').catch(() => null) : null]); this.list = l.projects; this.overview = o; this.saveAccount(); this.on.change();
+        const [l, o] = await Promise.all([this.api('GET', '/projects'), this.isAdmin ? this.api('GET', '/admin/overview').catch(() => null) : null]); this.list = await this.marked(l.projects); this.overview = o; this.saveAccount();
+        for (const rec of [...this.recs.values()]) if (rec !== this.current && this.entry(rec.project.id)) { // wieder freigegeben, oder auch ein anderes Konto auf diesem Handy arbeitet daran: Dessen Kopie weicht der eigenen, sobald alles übertragen ist
+          if (this.ours(rec)) rec.dead = undefined; else if (!rec.pending && !rec.sending) { this.recs.delete(rec.project.id); this.env.remove(rec.project.id); }
+        }
+        this.on.change();
         for (const rec of [...this.recs.values()]) if (rec !== this.current && this.mine(rec)) {
           if (this.net === 'offline') return; // gleich wieder abgerissen, beim nächsten Mal weiter
           const e = this.list.find(x => x.id === rec.project.id); if (e) rec.lead = e.lead;
           if (rec.pending || !e || e.rev !== rec.state.since || e.epoch !== rec.state.epoch) await this.sync(rec).catch(() => {}); else if (rec.keep && this.env.pics && !this.env.pics.metered()) this.fetchPhotos(rec).catch(() => {});
         }
+        for (const rec of [...this.recs.values()]) if (rec !== this.current && this.mine(rec) && this.entry(rec.project.id)?.mine === false && !rec.pending && !rec.sending) { rec.keep = false; this.store(rec); this.recs.delete(rec.project.id); this.on.change(); } // Kopien fremder Projekte, die ein Admin früher von selbst bekam
         this.fill();
       } finally { this.refreshing = null; }
     })());
   }
+  /** Admins bekommen vom Server alle Projekte. mine sagt, welche davon sie selbst angelegt haben oder ihnen zugeteilt sind. Server vor 2.3 liefern das nicht mit, dann steht es bei den Mitgliedern. */
+  async marked(all) {
+    if (!this.isAdmin || all.every(p => typeof p.mine === 'boolean')) return all;
+    const id = this.account.user.id, m = await this.api('GET', '/admin/projects').then(r => new Map(r.projects.map(p => [p.id, p.members.some(x => x.id === id)])), () => new Map());
+    return all.map(p => ({ ...p, mine: m.get(p.id) ?? this.entry(p.id)?.mine }));
+  }
+  /** Gehört die Kopie auf die Startseite? Nur eigene und zugeteilte Projekte des angemeldeten Kontos. Was noch nicht übertragen ist, bleibt sichtbar, auch wenn der Zugriff inzwischen entzogen wurde. */
+  shows(rec) { const e = this.entry(rec.project.id); return this.ours(rec) ? !!rec.pending || (!rec.dead && e?.mine !== false) : !!e && e.mine !== false; }
 
   /** Zugeteilte Projekte von selbst aufs Handy holen, damit sie sich später auch ohne Verbindung öffnen. */
   async fill() {
-    if (this.filling || !this.env.wants) return; this.filling = true; const open = e => this.net === 'online' && this.loggedIn && !this.recs.has(e.id) && !this.creating.has(e.id) && this.env.wants(e.id);
+    if (this.filling || !this.env.wants) return; this.filling = true; const open = e => this.net === 'online' && this.loggedIn && !this.recs.has(e.id) && e.mine !== false && !this.creating.has(e.id) && this.env.wants(e.id);
     try { for (const e of [...this.list].sort((a, b) => b.updated - a.updated).slice(0, 40)) if (open(e)) { await this.fetchProject(e.id, true); this.on.change(); } } catch { /* beim nächsten Mal weiter */ } finally { this.filling = false; }
   }
 

@@ -127,7 +127,16 @@ export function change(f, d, more) {
 /** Neue Treppe an der angetippten Stelle: reicht bis zum Boden der nächsten Etage, längs zum Raum gedreht und an die nächste Wand geschoben. */
 export function place(f, p, art, opts = {}) {
   const r = roomAt(f, p), b = bbox(r.pts), d = addDevice(f, 'treppe', p, { ...opts, ...fresh(ARTEN[art] ? art : 'gerade', floorHeight(f) + SLAB) }); if (d.d > b.h && b.w > b.h) d.rot = 90;
-  keepIn(f, d); snap(f, d, 60); return d;
+  keepIn(f, d); snap(f, d, 60); if (fits(f, d)) return d;
+  // Passt so nicht: die nächste Stelle im Raum suchen, auch gedreht. Gibt es keine, bleibt die Treppe hier, und das Eigenschaftenfeld sagt es.
+  const old = { x: d.x, y: d.y, rot: d.rot }, L = []; for (let x = b.x0 + 10; x < b.x1; x += 20) for (let y = b.y0 + 10; y < b.y1; y += 20) L.push({ x, y }); L.sort((m, n) => dist(m, p) - dist(n, p));
+  for (const q of L) for (const rot of [old.rot, (old.rot + 90) % 360, (old.rot + 180) % 360, (old.rot + 270) % 360]) { Object.assign(d, q, { rot, room: r.id }); snap(f, d, 25); if (d.room === r.id && fits(f, d)) return d; }
+  return Object.assign(d, old, { room: r.id });
+}
+/** Liegt die Treppe ganz in ihrem Raum? 1,5 cm Überstand zählen nicht. */
+export function fits(f, d) {
+  const r = byId(f.rooms, d.room); if (!r) return false; const q = shape(d), small = q.steps.map(t => t.pts.map(p => { const l = Math.hypot(p.x, p.y), k = l > 1.5 ? 1 - 1.5 / l : 1; return P(p.x * k, p.y * k); })), at = small.map(L => toPlan(f, d, L));
+  return at.every(L => L.every(p => inside(p, r.pts))) && !r.pts.some(c => at.some(L => inside(c, L)));
 }
 /** Treppe an nahe Wände ihres Raums schieben. */
 export function snap(f, d, reach) {

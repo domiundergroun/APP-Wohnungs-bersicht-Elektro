@@ -1,17 +1,18 @@
 // Eigenschaftenfeld der Treppe: Art, Maße, Geländer, Prüfung. Einheit ist cm, wie bei allen Bauteilen.
-import { ARTEN, MATERIAL, RAILS, RANGE, spec, shape, rate, change, comfy, roundTurn, snap } from './treppe.js';
+import { ARTEN, MATERIAL, RAILS, RANGE, spec, shape, rate, change, comfy, roundTurn, snap, fits } from './treppe.js';
 import { r1 } from './geom.js';
 
 const de = v => String(r1(v)).replace('.', ',');
 /** h: Bausteine aus main.js (num, ic). Felder heißen data-f="tr-…", Knöpfe data-tr="…". */
-export function stairSheet(d, { num, ic }) {
+export function stairSheet(d, { num, ic, f: floor }) {
   const q = shape(d), s = q.s, t = ARTEN[s.art], R = rate(d), sel = (k, l, L, on, wide = '') => `<label class="f${wide}"><span>${l}</span><span class="in"><select data-f="tr-${k}">${Object.entries(L).map(([i, n]) => `<option value="${i}"${i === String(on) ? ' selected' : ''}>${n.name ?? n}`).join('')}</select></span></label>`;
   const turn = t.dir ? `<div class="hz two2" role="group" aria-label="Drehrichtung">${[['l', 'Linksherum'], ['r', 'Rechtsherum']].map(([k, n]) => `<button type="button" data-tr="dir-${k}" aria-pressed="${s.dir === k}"><b>${n}</b>beim Hinaufgehen</button>`).join('')}</div>` : '';
   const f = (k, l, v, u) => num('tr-' + k, l, v, u);
   const size = t.rund ? f('dm', 'Durchmesser', s.dm) + f('sp', 'Säule in der Mitte', s.sp) + f('w', 'Drehung insgesamt', s.w, 'Grad') : f('b', 'Stufenlänge (Laufbreite)', s.b) + f('a', 'Stufentiefe (Auftritt)', q.a);
   const more = (t.k ? f('k', t.podest || s.art === 'lpodest' ? 'Stufen vor dem Podest' : 'Stufen vor der Ecke', s.k, 'Stk.') : '') + (t.podest ? f('p', 'Podesttiefe', s.p) : '') + (t.e ? f('e', 'Abstand der beiden Läufe', s.e) : '');
   const note = R.ok ? `<p class="trok">${ic('check')}Passt zur DIN 18065 für Wohnungen</p>` : `<div class="trwarn">${R.list.map(x => `<p>${x}</p>`).join('')}</div>`;
-  return turn + `<div class="grid">${sel('art', 'Treppenart', ARTEN, s.art, ' wide')}${f('h', 'Höhe bis zum oberen Boden', s.h)}${f('n', 'Anzahl Stufen (Steigungen)', s.n, 'Stk.')}${f('s', 'Stufenhöhe (Steigung)', q.rise)}${size}${more}</div>${note}`
+  const out = floor && d.room && !fits(floor, d) ? '<div class="trwarn trout"><p>Die Treppe ragt über den Raum hinaus. Verschiebe oder drehe sie, oder wähle eine kürzere Art.</p></div>' : '';
+  return out + turn + `<div class="grid">${sel('art', 'Treppenart', ARTEN, s.art, ' wide')}${f('h', 'Höhe bis zum oberen Boden', s.h)}${f('n', 'Anzahl Stufen (Steigungen)', s.n, 'Stk.')}${f('s', 'Stufenhöhe (Steigung)', q.rise)}${size}${more}</div>${note}`
     + `<button type="button" class="btn wide" data-tr="comfy">${ic('ruler')}Bequeme Maße berechnen</button>`
     + `<p class="hint">Grundfläche ${de(q.w)} × ${de(q.d)} cm, Neigung ${Math.round(R.angle)}°, Schrittmaß ${de(R.step)} cm${t.rund ? `, Stufenlänge ${de(q.rund.R - q.rund.r)} cm, Stufentiefe in der Mitte ${de(q.a)} cm` : ''}. Die letzte Steigung endet auf dem Boden der oberen Etage.</p>`
     + `<div class="grid">${sel('rail', 'Geländer', RAILS, s.rail)}${sel('mat', 'Material', MATERIAL, s.mat)}${sel('offen', 'Zwischen den Stufen', { 0: 'Geschlossen', 1: 'Offen' }, s.offen)}</div>`;

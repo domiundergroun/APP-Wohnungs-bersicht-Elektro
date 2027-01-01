@@ -93,3 +93,4 @@ html:not(.wide) .bar [data-b=undo],html:not(.wide) .bar [data-b=redo]{display:no
 
 /* Treppe */
 .trok{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:#1F7A4D;font-weight:600}.trwarn{margin-top:12px;padding:10px 12px;border-radius:12px;background:#FFF3D6;color:#6B4A00}.trwarn p{margin:0}.trwarn p+p{margin-top:6px}
+.trwarn.trout{margin:0 0 12px}

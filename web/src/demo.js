@@ -1,5 +1,5 @@
 import { layPower, layBetween, needsPower } from './verlegen.js';
-import { newProject, addRoom, rect, lshape, addDevice, addOpening, byId, devPos } from './model.js';
+import { newProject, addRoom, rect, lshape, addDevice, addOpening, byId, devPos, hzOf, stdPlace, STD } from './model.js';
 export function demoProject() {
   const p = newProject('Beispielwohnung'), f = p.floors[0];
   const R = (name, pts) => addRoom(f, { name, pts, height: 255 });
@@ -10,10 +10,10 @@ export function demoProject() {
   R('Bad', rect(411.5, 593, 240, 260));
   f.rooms[2].pts = [{ x: 0, y: 431.5 }, { x: 491.5, y: 431.5 }, { x: 491.5, y: 281.5 }, { x: 791.5, y: 281.5 }, { x: 791.5, y: 581.5 }, { x: 0, y: 581.5 }];
   const O = (t, x, y, m = {}) => Object.assign(addOpening(f, t, { x, y }), m);
-  O('tuer2', 240, 419); O('tuer', 640, 269); O('tuer', 200, 594); O('tuer', 540, 594, { hinge: 1 }); O('haustuer', 790, 430);
+  O('tuer2', 240, 419); O('tuer', 640, 269, { hinge: 1 }); O('tuer', 200, 594); O('tuer', 540, 594, { hinge: 1 }); O('haustuer', 790, 430);
   O('terrasse', 240, 1); O('fenster2', 1, 210); O('fenster', 640, 1, { w: 120 }); O('fenster2', 200, 952); O('fenster', 540, 852, { w: 70, h: 80, sill: 130 });
   const V = (t, x, y, m) => addDevice(f, t, { x, y }, m);
-  V('verteiler', 789, 340);
+  V('verteiler', 400, 433);
   [V('pendel', 240, 210), V('lampe', 640, 135), V('lampe', 200, 510), V('lampe', 640, 430), V('lampe', 200, 770), V('spot', 480, 660), V('spot', 580, 660), V('spot', 480, 780), V('spot', 580, 780)];
   V('serie', 340, 419); V('aus', 710, 269); V('wechsel', 275, 594); V('aus', 470, 594);
   V('wechsel', 60, 433); V('wechsel', 789, 510); V('dimmer', 2, 640);
@@ -28,6 +28,8 @@ export function demoProject() {
   const kw = V('kalt', 550, 1), ww = V('warm', 570, 1); V('abfluss', 560, 1);
   const line = (type, pts, extra = {}) => f.lines.push({ id: 'l' + f.lines.length + p.id.slice(0, 8), type, note: '', pts: pts.map(q => (q.id ? { ...xy(q), dev: q.id } : { x: q[0], y: q[1] })), ...extra });
   const xy = d => { const q = devPos(f, d); return { x: q.x, y: q.y }; };
+  // Schalter auf den üblichen Platz neben der Tür (DIN 18015-3)
+  for (const d of f.devices) if (hzOf(d.type) === 'schalter') { const r = byId(f.rooms, d.room), q = stdPlace(f, r, d.edge, d.off, d.type, d.z, STD, 60); if (q) d.off = q.off; }
   // Stromkreise Raum für Raum, passend zur Vorlage im Verteiler
   const kreis = { Küche: 'F2', Wohnzimmer: 'F4', Bad: 'F7', Schlafzimmer: 'F9', Flur: 'F11' };
   for (const d of f.devices) if (needsPower(d)) d.circuit = d.type === 'herd400' ? 'F1' : kreis[byId(f.rooms, d.room)?.name] ?? '';

@@ -2,9 +2,9 @@
 import * as A from '../../web/src/abgleich.js';
 import { DEV, OPEN, LINES } from '../../web/src/catalog.js';
 
-const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung' };
-const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader' };
-const MAX_OBJ = 30000;
+const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung', photo: 'Foto' };
+const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader', bild: 'Bild' };
+const MAX_OBJ = 30000, UNSEEN = 'darin liegt etwas, das deine App-Version noch nicht anzeigt. Bitte die App aktualisieren';
 
 export const permKey = (perms, lead) => Object.keys(A.AREAS).map(a => perms[a] ?? 0).join('') + (lead ? 'L' : '');
 // Arten, die über den Grundbestand hinaus bekannt sind, stehen hinter dem +. Nach einem App-Update passt der Wert nicht mehr und die App bekommt alles neu.
@@ -127,10 +127,11 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
     if (m) room.m = [...room.m, { r: R, s: session, ...m }].slice(-200);
     for (const o of all.values()) {
       if (o.del || covered.has(o.id)) continue; const gn = o.k === 'line' ? 'pts' : 'pos';
-      if (A.canEdit(perms, o.k, o.d) && !(o.g[gn]?.r > base && o.g[gn].s !== session)) continue;
+      if (kinds.includes(o.k) && A.canEdit(perms, o.k, o.d) && !(o.g[gn]?.r > base && o.g[gn].s !== session)) continue;
       if (o.k === 'line') { if (!m) continue; let hit = false;
         const pts = o.d.pts.map(q => { if (q.dev || !A.inside(q, a) || others.some(r => A.inside(q, r.d.pts))) return q; hit = true; return A.moved(q, m); });
         if (hit) { o.d = { ...o.d, pts }; touch(o, ['pts'], now); }
+      } else if (o.k === 'photo' && o.d.room === room.id) { if (o.d.edge >= b.length) { o.d = { ...o.d, edge: o.d.edge % b.length }; touch(o, ['pos'], now); }
       } else if ((o.k === 'device' || o.k === 'opening') && o.d.room === room.id) {
         if (o.d.edge == null) { if (m) { o.d = { ...A.moved(o.d, m), rot: (((o.d.rot || 0) + A.turned(m)) % 360 + 360) % 360 }; touch(o, ['pos'], now); } continue; }
         const e = o.d.edge % b.length, len = A.wallLen(b, e), w = o.d.w ?? DEV[o.d.type]?.w ?? 8, off = w >= len ? len / 2 : Math.max(w / 2, Math.min(len - w / 2, o.d.off));
@@ -144,12 +145,12 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
   const extra = new Set(), kids = new Map(), inside = id => kids.get(id) ?? [];
   for (const c of all.values()) if (!c.del && (c.k === 'part' || c.k === 'wire')) for (const id of new Set([c.d.panel, ...ends(c)])) kids.set(id, [...inside(id), c]);
   for (const id of dels.keys()) for (const c of inside(id)) if (!dels.has(c.id)) { dels.set(c.id, {}); extra.add(c.id); }
-  const deny = new Map(), why = o => !dels.has(o.id) ? 'es liegt noch etwas darin' : !A.canEdit(perms, o.k, o.d) ? 'dir fehlt die Berechtigung' : foreign(o) ? 'jemand anders hat inzwischen daran gearbeitet' : null;
+  const deny = new Map(), why = o => !dels.has(o.id) ? !kinds.includes(o.k) ? UNSEEN : 'es liegt noch etwas darin' : !A.canEdit(perms, o.k, o.d) ? 'dir fehlt die Berechtigung' : foreign(o) ? 'jemand anders hat inzwischen daran gearbeitet' : null;
   for (const id of dels.keys()) { const w = why(all.get(id)); if (w) deny.set(id, w); }
   for (const kind of ['part', 'device', 'room', 'floor']) for (const id of dels.keys()) { const o = all.get(id); if (o.k !== kind) continue;
-    let inner = kind === 'part' || kind === 'device' ? inside(id) : [...all.values()].filter(c => !c.del && (kind === 'room' ? c.d.room === id && (c.k === 'device' || c.k === 'opening') : c.f === id));
+    let inner = kind === 'part' || kind === 'device' ? inside(id) : [...all.values()].filter(c => !c.del && (kind === 'room' ? c.d.room === id && (c.k === 'device' || c.k === 'opening' || c.k === 'photo') : c.f === id));
     if (kind === 'room') inner = inner.flatMap(c => [c, ...inside(c.id)]);
-    let w = deny.get(id); if (!w) for (const c of inner) { const cw = deny.get(c.id) ?? why(c); if (cw) { w = cw === 'dir fehlt die Berechtigung' ? 'darin liegen Bauteile, die du nicht bearbeiten darfst' : 'darin wurde inzwischen gearbeitet'; break; } }
+    let w = deny.get(id); if (!w) for (const c of inner) { const cw = deny.get(c.id) ?? why(c); if (cw) { w = cw === 'dir fehlt die Berechtigung' ? 'darin liegen Bauteile, die du nicht bearbeiten darfst' : cw === UNSEEN ? cw : 'darin wurde inzwischen gearbeitet'; break; } }
     if (w) { deny.set(id, w); for (const c of inner) if (dels.has(c.id) && !deny.has(c.id)) deny.set(c.id, ''); }
   }
   for (const [id] of dels) { const o = all.get(id);

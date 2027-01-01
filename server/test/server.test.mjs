@@ -5,7 +5,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createApp } from '../src/app.js';
 import { dueSlot, DEFAULT } from '../src/backup.js';
-import { fullPerms } from '../../web/src/abgleich.js';
+import { createPhotos } from '../src/fotos.js';
+import { fullPerms, KINDS } from '../../web/src/abgleich.js';
 
 async function boot(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-')), version = '1') {
   const app = createApp({ data: dir + '/d', backups: dir + '/b', control: dir + '/c', version, admin: { user: 'chef', password: START }, log() {} });
@@ -60,6 +61,29 @@ test('Backup: verschlüsseln, einspielen, Abholschlüssel, Update-Sicherung', as
   const n = (await w.call('POST', '/projects/projekt-eins/sync', { epoch: old.epoch, since: old.rev, pv: old.pv }, a)).j; assert.equal(n.full, true); assert.notEqual(n.epoch, old.epoch);
   assert.ok((await w.call('GET', '/admin/backup', undefined, a)).j.files.some(x => /vorher/.test(x.name)));
   await w.app.close(); const w2 = await boot(w.dir, '2'); assert.ok((await w2.call('GET', '/admin/backup', undefined, a)).j.files.some(x => /-update/.test(x.name))); await w2.app.close();
+});
+test('Fotos: hochladen, Rechte, Backup mit Fotos auf einem neuen Server, Aufräumen', async () => {
+  const w = await boot(), a = await ready(w), P = '/projects/projekt-eins', pic = n => { const b = Buffer.alloc(3e5, n); b.writeUIntBE(0xffd8ff, 0, 3); return b; }, get = (x, id, t = a) => x.call('GET', `${P}/photos/${id}`, undefined, t), put = (id, b, t = a) => w.call('PUT', `${P}/photos/${id}`, b, t, { 'content-type': 'image/jpeg' });
+  const ph = id => ({ id, room: 'bad', edge: 0, note: '', at: 1, w: 800, h: 600 }); await w.call('POST', '/projects', { project: { ...project, floors: [{ ...project.floors[0], photos: [ph('f1'), ph('f2')] }] } }, a);
+  await w.call('POST', '/admin/users', { user: 'eva', password: PW }, a); const id = (await w.call('GET', '/admin/users', undefined, a)).j.users.find(u => u.user === 'eva').id; let e = (await w.call('POST', '/login', { user: 'eva', password: PW })).j.token; await w.call('POST', '/password', { old: PW, password: PW + 'x' }, e);
+  assert.equal((await get(w, 'f1', e)).s, 403); await w.call('PUT', `/admin${P}/members/${id}`, { areas: fullPerms(1) }, a);
+  assert.equal((await get(w, 'f1', e)).j.error, 'pending'); assert.equal((await get(w, 'nix')).j.error, 'gone'); assert.equal((await put('nix', pic(1))).j.error, 'gone'); assert.equal((await put('f1', pic(1), e)).j.error, 'access'); assert.equal((await put('f1', Buffer.alloc(500))).s, 400); assert.equal((await put('f1', Buffer.alloc(8e6 + 1))).s, 413);
+  const s = (await w.call('POST', P + '/sync', { kinds: KINDS }, e)).j, wait = w.call('GET', `${P}/wait?epoch=${s.epoch}&since=${s.rev}&pv=${encodeURIComponent(s.pv)}`, undefined, e); await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual((await put('f1', pic(1))).j, { ok: true }); assert.equal((await wait).j.changed, true); assert.deepEqual((await w.call('POST', P + '/sync', { kinds: KINDS, epoch: s.epoch, since: s.rev, pv: s.pv }, e)).j.changes.map(c => c.id), ['f1']);
+  assert.equal((await put('f1', pic(2))).s, 200); const r = await get(w, 'f1', e); assert.equal(r.h.get('content-type'), 'image/jpeg'); assert.ok(r.j.equals(pic(1))); assert.deepEqual((await w.call('GET', P + '/photos', undefined, e)).j, { ids: ['f1'] });
+  for (const f of fs.readdirSync(w.dir + '/d/fotos')) assert.ok(!fs.readFileSync(`${w.dir}/d/fotos/${f}`).includes(Buffer.alloc(64, 1)));
+  // Zwei Backups: das Foto liegt nur einmal daneben, die heruntergeladene Datei enthält es
+  await w.call('PUT', '/admin/backup/password', { password: PW }, a); await w.call('POST', '/admin/backup/run', {}, a); await new Promise(r => setTimeout(r, 1100)); await w.call('POST', '/admin/backup/run', {}, a);
+  const b = (await w.call('GET', '/admin/backup', undefined, a)).j; assert.equal(b.files.length, 2); assert.ok(b.files[0].size < 1e5); assert.equal(b.photos.count, 1);
+  const full = (await w.call('GET', '/admin/backup/files/' + b.files[0].name, undefined, a)).j; assert.ok(full.length > 3e5); assert.ok(!full.includes(Buffer.alloc(64, 1)));
+  const n = await boot(), na = await ready(n), up = x => n.call('POST', '/admin/backup/upload', new Uint8Array(x), na, { 'x-backup-password': PW }); assert.match((await up(full.subarray(0, -9))).j.message, /unvollständig/);
+  assert.equal((await up(full)).s, 200); assert.ok((await get(n, 'f1')).j.equals(pic(1))); assert.ok(!fs.readdirSync(n.dir + '/d').some(f => /^(upload|restore|snap)/.test(f))); await n.app.close();
+  // Gelöscht: Daten bleiben erst noch, danach verschwinden sie, und ein altes Backup bringt sie zurück
+  await w.call('POST', P + '/sync', { kinds: KINDS, epoch: s.epoch, since: 99, ops: [{ id: 'f1', k: 'photo', f: 'eg', del: 1 }] }, a); assert.equal((await get(w, 'f1')).j.error, 'gone');
+  const live = w.dir + '/d/fotos', store = w.dir + '/b/fotos', F = createPhotos({ db: () => w.app.db, data: w.dir + '/d', backups: w.dir + '/b' }), day = 864e5, now = Date.now();
+  F.clean(now); assert.equal(fs.readdirSync(live).length, 1); F.clean(now + 59 * day); assert.equal(fs.readdirSync(live).length, 1); F.clean(now + 61 * day); assert.equal(fs.readdirSync(live).length, 0); assert.equal(fs.readdirSync(store).length, 1);
+  await w.call('POST', '/admin/backup/restore', { name: b.files[0].name }, a); assert.ok((await get(w, 'f1')).j.equals(pic(1)));
+  assert.equal(F.sweep(now - day).length, 0); assert.equal(F.sweep(now + day).length, 1); await w.app.close();
 });
 test('Zeitplan: Wochentage, Zeitzone und nachgeholte Termine', () => {
   const c = { ...DEFAULT, days: [1, 4], time: '02:30' }; // Montag und Donnerstag

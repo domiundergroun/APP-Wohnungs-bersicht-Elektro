@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { deriveKey, seal, unseal, rid, sha, niceKey } from './crypto.js';
 import { SCHEMA } from './db.js';
+import { openPacked } from './fotos.js';
 
 const MAGIC = Buffer.from('RMB2');
 export const NAME = /^raumader-\d{4}-\d\d-\d\d_\d{6}-(zeitplan|manuell|update|vorher)\.rmb$/;
@@ -14,6 +15,9 @@ export const TYPES = { smb: 'NAS (Windows-Freigabe / SMB)', sftp: 'Server (SFTP 
 export const DEFAULT = { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '02:30', tz: 'Europe/Berlin', keep: 14, targets: [], pass: '', saved: false, own: false, pull: '' };
 class Hint extends Error {}
 export const hint = m => new Hint(m);
+
+// Zeitpunkt aus dem Dateinamen, der gilt auch nach dem Kopieren noch
+export const madeAt = n => { const [, d, h, m, s] = /^raumader-([\d-]{10})_(\d\d)(\d\d)(\d\d)/.exec(n); return Date.parse(`${d}T${h}:${m}:${s}Z`); };
 
 // Letzter fälliger Termin als Text, z. B. 2027-01-04 02:30. So wird ein verpasster Lauf nach einem Ausfall nachgeholt.
 export function dueSlot(cfg, now = Date.now()) {
@@ -33,7 +37,7 @@ export function decode(buf, passes) {
   throw hint('Der Wiederherstellungsschlüssel stimmt nicht oder die Datei ist beschädigt.');
 }
 
-export function createBackup(ctx) { // ctx: { db(), dir, data, reopen(datei, datenschlüssel) }
+export function createBackup(ctx) { // ctx: { db(), photos, dir, data, reopen(datei, datenschlüssel) }
   const cfg = () => ({ ...DEFAULT, ...ctx.db().setting('backup', {}) });
   const secret = s => { if (!s) return ''; try { return ctx.db().dec(s); } catch { return null; } };
   const hide = s => (s ? ctx.db().enc(s) : '');
@@ -86,22 +90,23 @@ export function createBackup(ctx) { // ctx: { db(), dir, data, reopen(datei, dat
       ctx.db().raw.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
       const buf = encode(fs.readFileSync(tmp), ctx.db().dek(), pass);
       const n = `raumader-${new Date().toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '')}-${kind}.rmb`, dst = path.join(ctx.dir, n);
-      fs.writeFileSync(dst + '.part', buf, { mode: 0o600 }); fs.renameSync(dst + '.part', dst);
+      fs.writeFileSync(dst + '.part', buf, { mode: 0o600 }); fs.renameSync(dst + '.part', dst); ctx.photos.keep(madeAt(n));
       return { file: n, size: buf.length };
     } finally { fs.rmSync(tmp, { force: true }); }
   }
   async function make(kind) {
     if (running) throw hint('Es läuft bereits ein Backup.');
     running = (async () => {
-      const c = cfg(), results = []; let s = null;
-      try { state = 'Datenbank wird gesichert'; s = snapshot(kind); results.push({ name: 'Dieser Server', ok: true }); for (const f of surplus(fs.readdirSync(ctx.dir), c.keep)) fs.rmSync(path.join(ctx.dir, f), { force: true }); }
+      const c = cfg(), results = []; let s = null, unused = [];
+      try { state = 'Datenbank wird gesichert'; s = snapshot(kind); results.push({ name: 'Dieser Server', ok: true }); for (const f of surplus(fs.readdirSync(ctx.dir), c.keep)) fs.rmSync(path.join(ctx.dir, f), { force: true }); unused = ctx.photos.sweep(Math.min(...files().map(f => madeAt(f.name)))); }
       catch (e) { results.push({ name: 'Dieser Server', ok: false, error: e instanceof Hint ? e.message : 'Speichern nicht möglich: ' + e.message }); }
       if (s) for (const t of c.targets.filter(t => t.on !== false)) {
         state = `Wird nach „${t.name}“ kopiert`;
         try {
-          const o = await open(t); await rclone(['copyto', path.join(ctx.dir, s.file), join(t, s.file)], o);
+          const o = await open(t); if (ctx.photos.total().count) await rclone(['copy', '--size-only', '--include', '*.rmf', ctx.photos.store, join(t, 'fotos')], o); await rclone(['copyto', path.join(ctx.dir, s.file), join(t, s.file)], o);
           const list = JSON.parse(await rclone(['lsjson', '--files-only', remote(t)], o)); const there = list.find(f => f.Name === s.file); if (there?.Size !== s.size) throw hint('Die Kopie ist unvollständig angekommen.');
           for (const f of surplus(list.map(f => f.Name), c.keep)) await rclone(['deletefile', join(t, f)], o).catch(() => {});
+          for (const f of unused) await rclone(['deletefile', join(t, 'fotos/' + f)], o).catch(() => {});
           results.push({ name: t.name, ok: true });
         } catch (e) { results.push({ name: t.name, ok: false, error: e instanceof Hint ? e.message : 'Übertragung fehlgeschlagen.' }); }
       }
@@ -112,7 +117,15 @@ export function createBackup(ctx) { // ctx: { db(), dir, data, reopen(datei, dat
     })();
     try { return await running; } finally { running = null; state = ''; }
   }
-  function restore(buf, pass) {
+  // Fehlen nach dem Einspielen noch Fotos, liegen sie vielleicht auf einem der Ziele
+  async function fetchPhotos() {
+    for (const t of cfg().targets.filter(t => t.on !== false)) { try { await rclone(['copy', '--size-only', '--include', '*.rmf', join(t, 'fotos'), ctx.photos.store], await open(t)); } catch { continue; } if (!ctx.photos.fill()) return; }
+  }
+  function restore(file, pass) {
+    let packed; try { packed = openPacked(file); } catch (e) { if (e instanceof RangeError) throw hint('Die Backupdatei ist unvollständig.'); throw e; }
+    try { load(packed.main, pass); if (ctx.photos.fill(packed)) fetchPhotos().catch(() => {}); } finally { packed.close(); }
+  }
+  function load(buf, pass) {
     if (running) throw hint('Es läuft gerade ein Backup. Bitte kurz warten.');
     const p = String(pass ?? '').trim(), { dek, sqlite } = decode(buf, p ? [...new Set([p, p.toUpperCase()])] : [key()]), tmp = path.join(ctx.data, `restore-${rid(4)}.sqlite`);
     fs.writeFileSync(tmp, sqlite, { mode: 0o600 });
@@ -156,6 +169,7 @@ export function createBackup(ctx) { // ctx: { db(), dir, data, reopen(datei, dat
       const c = { ...cfg(), on: !!b.on, days, time: b.time, tz: b.tz, keep }; save(c); ctx.db().set('backupSlot', dueSlot(c) ?? ''); // der nächste Termin zählt, nicht ein schon vergangener
     },
     newPullKey() { const k = rid(24); save({ pull: sha(k) }); return k; },
-    file(name) { if (!NAME.test(name)) return null; const f = path.join(ctx.dir, name); return fs.existsSync(f) ? f : null; }
+    file(name) { if (!NAME.test(name)) return null; const f = path.join(ctx.dir, name); return fs.existsSync(f) ? f : null; },
+    bundle: file => ctx.photos.bundle(file, madeAt(path.basename(file)))
   };
 }

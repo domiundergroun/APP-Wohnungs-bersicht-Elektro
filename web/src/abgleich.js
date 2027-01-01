@@ -90,14 +90,22 @@ export function setGroups(d, k, g, set) { const n = { ...d }; for (const x of g)
 
 // ---- App-Seite ------------------------------------------------------------------
 // state gehört zur Offline-Kopie und wird zusammen mit dem Projekt gespeichert (reines JSON).
-export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), can: [], shadow: [], seen: {} });
+// sig: welche Arten die App beim letzten Abgleich kannte. hid: Objekte, die erst diese App-Version zeigen kann.
+const SIG = [KINDS, ...[DEV, LINES, OPEN].map(Object.keys)].map(l => l.length).join();
+export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), can: [], sig: SIG, hid: [], shadow: [], seen: {} });
 // Bauarten, die diese App-Version noch nicht kennt, bleiben unsichtbar und werden nicht angetastet
 const known = o => !KINDS.includes(o.k) ? false : o.k === 'device' ? Object.hasOwn(DEV, o.d.type) : o.k === 'line' ? Object.hasOwn(LINES, o.d.type) : o.k === 'opening' ? Object.hasOwn(OPEN, o.d.type) : true;
-const shadowMap = (s, all) => new Map(s.shadow.filter(o => all || known(o)).map(o => [o.id, o]));
+const shadowMap = (s, all) => new Map(s.shadow.filter(o => all || (known(o) && !s.hid?.includes(o.id))).map(o => [o.id, o]));
+// Nach einem App-Update: Was die App bisher nicht zeigen konnte, fehlt im Projekt, ist aber nicht gelöscht. Ohne diesen Schritt ginge es als Löschung an den Server.
+function settle(state, project) {
+  if (state.sig === SIG) return;
+  const have = toFlat(project); state.hid = state.shadow.filter(o => known(o) && o.k !== 'meta' && !have.has(o.id) && !(state.seen[o.id] && JSON.parse(state.seen[o.id].j)[2])).map(o => o.id); state.sig = SIG;
+}
 
 // Nach jeder Bearbeitung (beim Speichern) aufrufen: merkt sich, wann welches Objekt zuletzt geändert wurde.
 // Rückgabe: Anzahl noch nicht übertragener Änderungen.
 export function stamp(state, project, now = Date.now()) {
+  settle(state, project);
   const ops = diff(shadowMap(state), toFlat(project)), seen = {};
   for (const o of ops) { const j = JSON.stringify([o.g, o.set, o.del]), old = state.seen[o.id]; seen[o.id] = old?.j === j ? old : { j, at: now }; }
   state.seen = seen;
@@ -132,14 +140,14 @@ export function finish(state, sent, project, res) {
       const old = was.get(o.id)?.d ?? {}, t = next.get(o.id); if (isWall(o.k, o.d)) { if (!same(o.d, old) && next.has(o.d.room)) next.set(o.id, structuredClone(o)); continue; }
       if (t) for (const g of LATE) if (GROUPS[o.k][g] && !same(pick(o.d, [g]), pick(old, [g]))) t.d = setGroups(t.d, o.k, [g], o.d);
     }
-    for (const o of was.values()) if (isWall(o.k, o.d) && !cur.has(o.id)) next.delete(o.id);
+    for (const o of was.values()) if (isWall(o.k, o.d) && known(o) && !cur.has(o.id) && !state.hid?.includes(o.id)) next.delete(o.id);
   }
   for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
     if (o.del) { next.delete(o.id); continue; }
     const t = next.get(o.id);
     if (t) t.d = setGroups(t.d, t.k, o.g, o.set); else if (o.neu) next.set(o.id, structuredClone(cur.get(o.id)));
   }
-  Object.assign(state, { epoch: res.epoch, since: res.rev, pv: res.pv, perms: res.perms, can: res.can ?? [], shadow: [...shadow.values()] });
+  Object.assign(state, { epoch: res.epoch, since: res.rev, pv: res.pv, perms: res.perms, can: res.can ?? [], sig: SIG, hid: [], shadow: [...shadow.values()] });
   const { floors, ...head } = project, p = fromFlat(next, head);
   stamp(state, p);
   return p;

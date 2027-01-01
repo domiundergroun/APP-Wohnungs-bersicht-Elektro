@@ -277,3 +277,10 @@ test('Umbau: ältere App ändert und löscht, ohne die neuen Angaben zu verliere
   o.edit(f => { rm(f, 'rooms', 'bad'); rm(f, 'openings', 'o1'); f.devices = f.devices.filter(d => d.room !== 'bad'); }).sync(); assert.equal(o.last.results[0].r, 'kept'); a.sync(); assert.ok(a.f.rooms.some(r => r.id === 'bad')); assert.ok(a.f.openings.some(q => q.id === 'wa')); assert.ok(o.f.rooms.some(r => r.id === 'bad'));
   o.edit(f => rm(f, 'openings', 'o1')).sync(); a.sync(); assert.deepEqual(a.f.openings.map(q => q.id), ['wa']);
 });
+test('App-Update: bisher unbekannte Bauarten erscheinen, statt als gelöscht zu gelten', () => {
+  const w = world(), a = phone(w, 'anna').sync(), o = phone(w, 'otto').sync(); a.edit(mark).edit(f => f.devices.push({ id: 'c1', type: 'cee16', room: 'bad', edge: 0, off: 50, z: 100, circuit: '', note: '' })).sync(); o.sync();
+  // Stand einer älteren App: kennt Wandstück und CEE-Dose nicht, hat w1 offline gelöscht
+  rm(o.f, 'devices', 'w1'); A.stamp(o.state, o.p, w.tick(1)); for (const k of ['sig', 'hid', 'can']) delete o.state[k]; rm(o.f, 'openings', 'wa'); rm(o.f, 'devices', 'c1');
+  o.edit(f => (f.devices[0].off = 77)); o.sync().sync(); a.sync(); for (const c of [a, o]) { assert.ok(c.f.openings.some(q => q.id === 'wa')); assert.ok(c.f.devices.some(q => q.id === 'c1')); assert.ok(!c.f.devices.some(q => q.id === 'w1')); assert.equal(c.f.devices[0].off, 77); }
+  o.edit(f => rm(f, 'openings', 'wa')).sync(); a.sync(); assert.ok(!a.f.openings.some(q => q.id === 'wa'));
+});

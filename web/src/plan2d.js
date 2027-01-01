@@ -5,7 +5,7 @@ import { unknown, isWand, viewOf } from './umbau.js';
 import { GLOW } from './verbund.js';
 import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
-import { allDims, pickedDims } from './masse.js';
+import { allDims, pickedDims } from './masse.js'; import { planSym, planFarbe } from './moebel.js';
 
 const INK = '#1E2F38', PAPER = '#FBFCFA';
 const TINT = { parkett: '#F6EBDA', dielen: '#FAF3E6', fliesen: '#E9F0F2', fliesen2: '#DDE3E6', teppich: '#EEEAF0', beton: '#ECECEA' };
@@ -18,14 +18,14 @@ const NICHE = 9; // gezeichnete Tiefe eines Kastens in der Wand, cm
 export const devD = d => d.d ?? DEV[d.type].d;
 export function symbolSvg(type, color, size = 40) { // für Auswahlkacheln und Legende
   const t = DEV[type], asp = t.real ? Math.min(1, t.d / t.w) : 1, tall = t.real ? Math.min(1, t.w / t.d) : 1;
-  return `<svg class="sy" viewBox="-58 -58 116 116" width="${size}" height="${size}" stroke="${color}" color="${color}" stroke-width="1.6">${sym(t, 0, [Math.max(tall, .45), Math.max(asp, .34)])}</svg>`;
+  return `<svg class="sy" viewBox="-58 -58 116 116" width="${size}" height="${size}" stroke="${color}" color="${color}" stroke-width="1.6">${sym(t.satz ? { ...t, sym: planSym({ type }) } : t, 0, [Math.max(tall, .45), Math.max(asp, .34)], t.farbe && planFarbe({ type }))}</svg>`;
 }
-function sym(t, deg, [sx, sy]) {
+function sym(t, deg, [sx, sy], fill = '#fff') {
   const k = Math.min(sx, sy) * (t.real ? 1.15 : 1);
   const texts = [];
   const body = t.sym.replace(/<text x="(-?[\d.]+)" y="(-?[\d.]+)" font-size="(\d+)"[^>]*>(.*?)<\/text>/g, (_, x, y, s, c) => {
     texts.push(`<text x="${x * sx}" y="${y * sy}" font-size="${s * k}" fill="currentColor" transform="rotate(${-deg} ${x * sx} ${y * sy})">${c}</text>`); return '';
-  }).replaceAll('class="f"', 'fill="currentColor"');
+  }).replaceAll('class="f"', 'fill="currentColor"').replaceAll('class="m"', `fill="${fill}"`);
   return `<g transform="scale(${sx} ${sy})">${body}</g>${texts.join('')}`;
 }
 
@@ -55,7 +55,7 @@ export function layout(f, S, layers) {
       Object.assign(it, { x: it.p.x + it.p.n.x * k, y: it.p.y + it.p.n.y * k, w: S, h: S });
     }
   }
-  return out;
+  const rank = t => (t.over ? 1 : t.under ? -1 : 0); return out.sort((a, b) => rank(a.t) - rank(b.t)); // Teppich unten, Hängeschrank oben
 }
 
 function freeLabel(r, items, segs, hw, hh) {
@@ -64,7 +64,7 @@ function freeLabel(r, items, segs, hw, hh) {
   for (const c of cs) {
     const pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh], [0, -hh], [0, hh], [-hw, 0], [hw, 0], [0, 0]].map(([x, y]) => ({ x: c.x + x, y: c.y + y }));
     let v = -Math.hypot(c.x - c0.x, c.y - c0.y) / Math.max(b.w, b.h) * 1.5; v -= pts.filter(p => !inside(p, r.pts)).length * 3;
-    for (const it of items) { const rad = Math.min(it.w, it.h) / 2, dx = Math.max(Math.abs(it.x - c.x) - hw, 0), dy = Math.max(Math.abs(it.y - c.y) - hh, 0); if (it.t.id !== 'fbh' && Math.hypot(dx, dy) < rad) v -= 4; }
+    for (const it of items) { const rad = Math.min(it.w, it.h) / 2, dx = Math.max(Math.abs(it.x - c.x) - hw, 0), dy = Math.max(Math.abs(it.y - c.y) - hh, 0); if (!it.t.under && Math.hypot(dx, dy) < rad) v -= 4; }
     for (const [p, q] of segs) if (pts.some((a, i) => i < 4 && cross(a, pts[(i + 1) % 4], p, q)) || pts.some(a => segDist(a, p, q) < 3)) v -= 1.2;
     if (v > bs) { bs = v; best = c; }
   }
@@ -117,11 +117,12 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
   const draw = it => {
     const { d, t } = it, col = mark && d.bau ? BAU[d.bau].color : CATS[t.cat].color, on = sel === d.id, k = S * .42;
     const tag = (glow?.has(d.id) ? '' : mark && d.bau === 'weg' ? `<path d="M${-k} ${-k}L${k} ${k}M${-k} ${k}L${k} ${-k}" stroke="${BAU.weg.color}" stroke-width="2.4"/>` : '') + (dark.has(d.id) ? question(k * .95, k * .75, S * .2, -it.deg) : '');
+    const S2 = t.satz ? { ...t, sym: planSym(d) } : t, fill = on ? '#FDE9DC' : planFarbe(d);
     const sc = t.real ? [it.w / 100, it.h / 100] : [S / 100, S / 100];
-    const bg = t.real ? (t.id === 'fbh' ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
+    const bg = t.real ? (t.id === 'fbh' || t.moebel ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
       : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>`;
-    if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${sym(t, it.deg, sc)}${tag}</g>`; }
-    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(t, it.deg, sc)}${tag}</g>`;
+    if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${sym(S2, it.deg, sc, fill)}${tag}</g>`; }
+    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(S2, it.deg, sc, fill)}${tag}</g>`;
   };
   o.push(...items.filter(i => i.t.real).map(draw));
   if (visible(layers, 'lines')) for (const l of glow ? [...f.lines].sort((a, b) => glow.has(a.id) - glow.has(b.id)) : f.lines) {

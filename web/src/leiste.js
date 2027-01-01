@@ -13,6 +13,11 @@ export const DOCK = [
     { id: 'wasser', name: 'Anschlüsse', dev: ['kalt', 'warm', 'abfluss', 'bodenablauf', 'wmanschluss', 'aussenhahn', 'haupthahn', 'boiler'] },
     { id: 'heizung', name: 'Heizung', dev: dev('heizung') }, { id: 'wline', name: 'Leitungen', line: line('wasser', 'heizung') }] },
   { id: 'ein', icon: 'sofa', name: 'Einrichtung', tabs: [
-    { id: 'kueche', name: 'Küche', dev: ['herd', 'spuele', 'spuelm', 'kuehl'] }, { id: 'bad', name: 'Bad', dev: ['waschbecken', 'wc', 'dusche', 'wanne', 'waschm', 'trockner'] },
-    { id: 'mehr', name: 'Weiteres', dev: ['tv', 'treppe', 'sonstiges'] }] }
+    { id: 'kueche', name: 'Küche', dev: ['kzeile', 'kunter', 'khaenge', 'khoch', 'kinsel', 'herd', 'spuele', 'spuelm', 'kuehl', 'kuehl2', 'haube', 'mikrowelle'] },
+    { id: 'wohnen', name: 'Wohnen', dev: ['sofa', 'sofa3', 'ecksofa_l', 'ecksofa_r', 'sessel', 'couchtisch', 'tvbank', 'tv', 'sideboard', 'regal', 'kamin', 'stehlampe', 'teppich', 'pflanze', 'klavier'] },
+    { id: 'schlafen', name: 'Schlafen', dev: ['bett90', 'bett140', 'bett180', 'babybett', 'nachttisch', 'kleiderschrank', 'kommode'] },
+    { id: 'essen', name: 'Essen', dev: ['esstisch', 'rundtisch', 'essgruppe', 'stuhl', 'barhocker', 'bank'] },
+    { id: 'bad', name: 'Bad', dev: ['waschbecken', 'waschtisch', 'wc', 'bidet', 'dusche', 'wanne', 'waschm', 'trockner', 'badschrank', 'spiegelschrank'] },
+    { id: 'buero', name: 'Büro', dev: ['schreibtisch', 'buerostuhl', 'aktenschrank'] },
+    { id: 'mehr', name: 'Weiteres', dev: ['garderobe', 'schuhschrank', 'spiegel', 'treppe', 'auto', 'sonstiges'] }] }
 ];

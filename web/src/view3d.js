@@ -7,7 +7,7 @@ import { DEV, OPEN, LINES } from './catalog.js';
 import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER } from './model.js';
 import { viewOf } from './umbau.js';
 import { GLOW } from './verbund.js';
-import { buildDevice, box, MAT } from './meshes3d.js';
+import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js';
 import { floorMat } from './textures.js';
 
 const SLAB = 30, V = (x, y, z) => new THREE.Vector3(x / 100, y / 100, z / 100);

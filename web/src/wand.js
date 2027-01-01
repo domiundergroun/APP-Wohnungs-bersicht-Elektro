@@ -6,7 +6,7 @@ import { wallHoles, halfGang, measure, devZ, linePath3 } from './model.js';
 import { NORM, bands, workRoom } from './norm.js';
 import { unknown } from './umbau.js';
 import { GLOW } from './verbund.js';
-import { isFlush } from './verteiler.js';
+import { isFlush } from './verteiler.js'; import { frontSvg } from './moebel.js';
 import { esc, fmt } from './util.js';
 
 /** Farben der Zeichnung; opts.colors überschreibt einzelne davon (dunkles Thema). */
@@ -63,6 +63,7 @@ function opening(h, H, u, C) {
 }
 function device(q, H, u, C) {
   const { t } = q, c = q.lit ? GLOW : q.bau ? BAU[q.bau].color : CATS[t.cat].color, y = H - q.z1, n = Math.max(1, Math.round((q.w - 1) / 7)), g = [`<rect x="${q.x0}" y="${y}" width="${q.w}" height="${q.h}" rx="${Math.min(q.w, q.h) * (t.real ? .04 : .12)}" fill="${C.dev}" fill-opacity="${t.real ? .8 : 1}"/>`];
+  if (t.satz) g.push(`<g stroke-width="${.14 * u}">${frontSvg(q.d, q.x0, y, c)}</g>`);
   if (!t.real) for (let k = 0; k < (halfGang(t.id) ? n : 1); k++) {
     const x = q.at[0] + k * 7, z = y + q.h / 2;
     if (/^steckdose/.test(t.id)) g.push(`<circle cx="${x}" cy="${z}" r="2.7"/><circle cx="${x - 1}" cy="${z}" r=".45" fill="${c}"/><circle cx="${x + 1}" cy="${z}" r=".45" fill="${c}"/>`);
@@ -77,7 +78,7 @@ function device(q, H, u, C) {
   if (isFlush(q.d)) g.push(`<rect x="${q.x0 + .6 * u}" y="${y + .6 * u}" width="${Math.max(1, q.w - 1.2 * u)}" height="${Math.max(1, q.h - 1.2 * u)}" stroke-dasharray="${.9 * u} ${.6 * u}"/>`); // Kasten in der Wand
   if (q.bau === 'weg') g.push(`<path d="M${q.x0} ${y}l${q.w} ${q.h}m0 ${-q.h}l${-q.w} ${q.h}" stroke-width="${.4 * u}"/>`);
   const r = 1.3 * u, ask = q.dark ? `<circle cx="${q.x1}" cy="${H - q.z0}" r="${r}" fill="#17424D"/><text x="${q.x1}" y="${H - q.z0}" font-size="${r * 1.6}" font-weight="600" fill="#fff">?</text>` : '';
-  const fs = 2.1 * u, fit = t.real && t.name.length * .52 * fs < q.w * .94 && q.h > fs * 1.6;
+  const fs = 2.1 * u, fit = t.real && !t.satz && t.name.length * .52 * fs < q.w * .94 && q.h > fs * 1.6;
   return `<g fill="none" stroke="${c}" stroke-width="${.22 * u}">${g.join('')}</g>${fit ? `<text x="${(q.x0 + q.x1) / 2}" y="${y + q.h / 2}" font-size="${fs}" fill="${c}">${t.name}</text>` : ''}${ask}`;
 }
 /** Nummern neben die Bauteile setzen, möglichst ohne etwas zu verdecken. */

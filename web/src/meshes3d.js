@@ -14,16 +14,16 @@ export const MAT = {
 const geo = {}, G = (k, f) => (geo[k] ??= f());
 const mesh = (g, m, x, y, z) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; return o; };
 export const box = (w, h, d, m, x = 0, y = 0, z = 0) => mesh(G(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d)), m, x, y, z);
-const rbox = (w, h, d, r, m, x = 0, y = 0, z = 0) => mesh(G(`r${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 3, r)), m, x, y, z);
-const cyl = (r, h, m, x = 0, y = 0, z = 0, ax = 'y', r2 = r) => { const o = mesh(G(`c${r},${r2},${h}`, () => new THREE.CylinderGeometry(r2, r, h, 28)), m, x, y, z); if (ax === 'z') o.rotation.x = Math.PI / 2; if (ax === 'x') o.rotation.z = Math.PI / 2; return o; };
-const sph = (r, m, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => { const o = mesh(G('s' + r, () => new THREE.SphereGeometry(r, 28, 18)), m, x, y, z); o.scale.set(sx, sy, sz); return o; };
-const ringZ = (r, t, m, x, y, z) => mesh(G(`t${r},${t}`, () => new THREE.TorusGeometry(r, t, 10, 32)), m, x, y, z);
-const frame = (n = 1) => { const w = 8 + (n - 1) * 7.1; return rbox(w, 8, .9, .4, MAT.white, 0, 0, .45); };
+export const rbox = (w, h, d, r, m, x = 0, y = 0, z = 0) => mesh(G(`r${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 3, r)), m, x, y, z);
+export const cyl = (r, h, m, x = 0, y = 0, z = 0, ax = 'y', r2 = r) => { const o = mesh(G(`c${r},${r2},${h}`, () => new THREE.CylinderGeometry(r2, r, h, 28)), m, x, y, z); if (ax === 'z') o.rotation.x = Math.PI / 2; if (ax === 'x') o.rotation.z = Math.PI / 2; return o; };
+export const sph = (r, m, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => { const o = mesh(G('s' + r, () => new THREE.SphereGeometry(r, 28, 18)), m, x, y, z); o.scale.set(sx, sy, sz); return o; };
+export const ringZ = (r, t, m, x, y, z) => mesh(G(`t${r},${t}`, () => new THREE.TorusGeometry(r, t, 10, 32)), m, x, y, z);
+export const frame = (n = 1) => { const w = 8 + (n - 1) * 7.1; return rbox(w, 8, .9, .4, MAT.white, 0, 0, .45); };
 const tinted = {}; const tint = c => (tinted[c] ??= M(c, { roughness: .3, metalness: .2 }));
 
 // Ursprung: Wandpunkt, x entlang Wand, y hoch, z in den Raum; Einheit cm. y=0 ist Montagehöhe (Dosen: Mitte, Objekte: Unterkante).
 // w,h,d = tatsächliche Größe. lampMat wird für Leuchtmittel verwendet.
-const K = {
+export const K = {
   socket(g, o) { const n = o.t.n; g.add(frame(n)); for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 7.1; g.add(rbox(5.8, 5.8, .5, .3, MAT.white, x, 0, .9), cyl(2.1, .12, MAT.off, x, 0, 1.13, 'z')); for (const s of [-1, 1]) g.add(cyl(.28, .1, MAT.dark, x + s * .95, 0, 1.18, 'z'), box(.35, .5, .1, MAT.steel, x, s * 1.85, 1.2)); } },
   socketfr(g) { g.add(rbox(8, 8, 5, .8, MAT.off, 0, 0, 2.5), rbox(6.4, 5.6, .8, .3, MAT.white, 0, -.3, 5.2), box(5, .5, .5, MAT.dark, 0, 2.9, 5.2)); },
   switch(g, o) { const n = o.t.n; g.add(frame()); const w = 5.9 / n; for (let i = 0; i < n; i++) { const r = rbox(w - .15, 5.9, .7, .25, MAT.white, (i - (n - 1) / 2) * w, 0, 1.05); r.rotation.x = .06; g.add(r); } },
@@ -75,7 +75,7 @@ function cab(g, { w, h, d }, plain) { g.add(box(w - .4, h - 14, d - 3, MAT.front
 
 export function buildDevice(d, lampMat) {
   const t = DEV[d.type], g = new THREE.Group();
-  const o = { t, w: d.w ?? t.w, d: d.d ?? t.d, h: d.h ?? t.h, flush: isFlush(d) };
+  const o = { t, w: d.w ?? t.w, d: d.d ?? t.d, h: d.h ?? t.h, flush: isFlush(d), dev: d };
   (K[t.mesh] || K.plate)(g, o, lampMat);
   if (d.type === 'fbh') g.traverse(m => (m.receiveShadow = false));
   g.scale.setScalar(.01); return g;

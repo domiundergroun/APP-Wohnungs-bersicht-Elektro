@@ -6,7 +6,7 @@ export const CATS = {
   daten:   { name: 'Netzwerk',      color: '#1F7A4D' },
   wasser:  { name: 'Wasser',     color: '#1769B5' },
   heizung: { name: 'Heizung',    color: '#B3263A' },
-  geraet:  { name: 'Geräte',     color: '#4A5568' }
+  geraet:  { name: 'Geräte und Möbel', color: '#4A5568' }
 };
 const D = {};
 const add = (id, cat, name, mount, w, d, h, z, sym, mesh, extra = {}) =>
@@ -64,7 +64,12 @@ add('lan2', 'daten', 'Netzwerkdose 2-fach', 'wall', 8, 1, 8, 30, box('2×LAN', 1
 add('tae', 'daten', 'Telefondose (TAE)', 'wall', 8, 1, 8, 30, box('TAE', 23), 'data', { n: 1 });
 add('sat', 'daten', 'Antennendose TV/SAT', 'wall', 8, 1, 8, 30, box('TV', 26), 'data', { n: 2, round: 1 });
 add('glasfaser', 'daten', 'Glasfaser-Anschluss', 'wall', 12, 3, 12, 60, box('GF', 26), 'plate');
-add('wlan', 'daten', 'WLAN-Access-Point', 'ceiling', 20, 20, 4, 0, '<path d="M-28 -6a40 40 0 0 1 56 0M-17 7a24 24 0 0 1 34 0"/><circle cx="0" cy="19" r="5" class="f"/>', 'smoke');
+// Accesspoints: über PoE kommt der Strom durchs Netzwerkkabel (poe, kein Stromkreis), der für die Steckdose hängt am Stromkreis der Dose
+const waves = '<path d="M-28 -6a40 40 0 0 1 56 0M-17 7a24 24 0 0 1 34 0"/><circle cx="0" cy="19" r="5" class="f"/>';
+add('wlan', 'daten', 'Accesspoint Decke (PoE)', 'ceiling', 20, 20, 4, 0, waves, 'smoke', { poe: 1, ohneStrom: 1 });
+add('ap_wand', 'daten', 'Accesspoint Wand (PoE)', 'wall', 20, 5, 20, 220, waves + '<path d="M0 -24V-50"/>', 'apwall', { poe: 1, ohneStrom: 1 });
+add('ap_up', 'daten', 'Accesspoint Unterputz (PoE)', 'wall', 8, 1, 8, 30, box('') + '<path d="M-20 -8a28 28 0 0 1 40 0M-11 2a16 16 0 0 1 22 0"/><circle cx="0" cy="13" r="4" class="f"/>', 'apflush', { poe: 1, ohneStrom: 1 });
+add('ap_stecker', 'daten', 'Accesspoint in Steckdose', 'wall', 7, 6, 12, 30, schuko + '<path d="M-20 14a28 28 0 0 1 40 0M-11 23a16 16 0 0 1 22 0"/><circle cx="0" cy="34" r="4" class="f"/>', 'applug');
 add('router', 'daten', 'Router', 'wall', 25, 5, 18, 120, box('WLAN', 19), 'router');
 add('netzschrank', 'daten', 'Netzwerkschrank', 'wall', 60, 45, 50, 150, '<rect x="-46" y="-46" width="92" height="80"/><text x="0" y="-4" font-size="26">RACK</text>', 'rack', { real: 1 });
 add('lautsprecher', 'daten', 'Lautsprecherdose', 'wall', 8, 1, 8, 30, box('LS', 26), 'data', { n: 2, round: 1 });
@@ -88,7 +93,7 @@ add('heizkoerper', 'heizung', 'Heizkörper', 'wall', 100, 10, 60, 12, '<rect x="
 add('handtuch', 'heizung', 'Handtuchheizkörper', 'wall', 50, 8, 120, 60, '<rect x="-50" y="-44" width="100" height="88"/><path d="M-50 0H50"/>', 'towel', { real: 1 });
 add('therme', 'heizung', 'Heiztherme', 'wall', 45, 35, 75, 120, '<rect x="-48" y="-50" width="96" height="96"/><path d="M0 24c-24 -10 -10 -28 0 -46c10 18 24 36 0 46Z"/>', 'boiler', { real: 1 });
 add('hkv', 'heizung', 'Heizkreisverteiler', 'wall', 70, 12, 60, 30, '<rect x="-48" y="-50" width="96" height="96"/><text x="0" y="0" font-size="26">HKV</text>', 'panel', { real: 1 });
-add('fbh', 'heizung', 'Fußbodenheizung (Feld)', 'floor', 200, 200, 1, 0, '<rect x="-50" y="-50" width="100" height="100" stroke-dasharray="4 3"/><path d="M-44 -40H40V-24H-40V-8H40V8H-40V24H40V40H-44"/>', 'fbh', { real: 1 });
+add('fbh', 'heizung', 'Fußbodenheizung (Feld)', 'floor', 200, 200, 1, 0, '<rect x="-50" y="-50" width="100" height="100" stroke-dasharray="4 3"/><path d="M-44 -40H40V-24H-40V-8H40V8H-40V24H40V40H-44"/>', 'fbh', { real: 1, under: 1 });
 add('waermepumpe', 'heizung', 'Wärmepumpe', 'floor', 110, 45, 90, 0, '<rect x="-50" y="-50" width="100" height="100"/><circle cx="-14" cy="0" r="28"/><text x="32" y="2" font-size="20">WP</text>', 'ac', { real: 1 });
 add('klima', 'heizung', 'Klimagerät', 'wall', 85, 22, 29, 210, '<rect x="-50" y="-50" width="100" height="90"/><path d="M-40 20H40"/>', 'ac', { real: 1 });
 
@@ -100,6 +105,68 @@ add('kuehl', 'geraet', 'Kühlschrank', 'wall', 60, 65, 180, 0, '<rect x="-50" y=
 add('tv', 'geraet', 'Fernseher', 'wall', 123, 6, 71, 90, '<rect x="-50" y="-50" width="100" height="100"/>', 'tv', { real: 1 });
 add('treppe', 'geraet', 'Treppe', 'floor', 100, 300, 280, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M-50 -37H50M-50 -25H50M-50 -12H50M-50 0H50M-50 12H50M-50 25H50M-50 37H50M0 44V-44M-10 -36L0 -46L10 -36"/>', 'stairs', { real: 1 });
 add('sonstiges', 'geraet', 'Sonstiger Anschluss', 'wall', 8, 2, 8, 105, box('?', 32), 'plate');
+// ---- Küche und Möbel: nur zur Einrichtung, ohne Stromkreis und nie in der Materialliste (Bereich „geraet“, „ohneStrom“) ----
+// satz: lässt sich aus einzelnen Schränken zusammenstellen, teile = Vorgabe [Art, Breite], Arten stehen in moebel.js. farbe, platte, griff: Vorgaben zum Ändern.
+// class="m" wird im Plan in der Farbe des Möbels gefüllt. dock: dreht sich beim Setzen mit dem Rücken zur Wand. over: hängt über anderem, under: liegt darunter.
+const M = (id, name, mount, w, d, h, z, sym, mesh, extra = {}) => add(id, 'geraet', name, mount, w, d, h, z, sym, mesh, { real: 1, moebel: 1, ohneStrom: 1, ...extra });
+const satz = (id, name, art, teile, d, h, z, extra = {}) => M(id, name, extra.mount ?? 'wall', teile.reduce((s, t) => s + t[1], 0), d, h, z, '', 'satz', { satz: art, teile, farbe: '#F4F4F1', griff: 'stange', ...extra });
+const rc = (x, y, w, h, r = 0, c = 'class="m"') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" ${c}/>`, el = (x, y, a, b, c = 'class="m"') => `<ellipse cx="${x}" cy="${y}" rx="${a}" ry="${b}" ${c}/>`, full = rc(-50, -50, 100, 100), ln = p => `<path d="${p}"/>`;
+satz('kzeile', 'Küchenzeile', 'unter', [['spuelm', 60], ['spuele', 60], ['schub', 60], ['herd', 60], ['tuer', 40]], 60, 91, 0, { platte: 'eiche' });
+satz('kunter', 'Unterschrank', 'unter', [['tuer', 60]], 60, 91, 0, { platte: 'eiche' });
+satz('khaenge', 'Hängeschränke', 'haenge', [['tuer', 60], ['tuer', 60], ['tuer', 60], ['haube', 60], ['tuer', 40]], 35, 72, 145, { over: 1 });
+satz('khoch', 'Hochschrank', 'hoch', [['kuehl', 60], ['ofen', 60]], 60, 217, 0);
+satz('kinsel', 'Kochinsel', 'unter', [['auszug', 60], ['kochfeld', 80], ['auszug', 60]], 95, 91, 0, { mount: 'floor', platte: 'eiche' });
+M('haube', 'Dunstabzugshaube', 'wall', 60, 45, 70, 155, rc(-50, -50, 100, 100, 0, 'stroke-dasharray="4 3"') + ln('M-18 -50V-10H18V-50M-50 50L-18 -10M50 50L18 -10'), 'hood', { over: 1, ohneStrom: 0 });
+M('mikrowelle', 'Mikrowelle', 'wall', 50, 35, 29, 95, full + '<text x="0" y="0" font-size="40">MW</text>', 'micro', { over: 1, ohneStrom: 0 });
+M('kuehl2', 'Kühlschrank 2-türig', 'wall', 91, 70, 178, 0, full + ln('M0 50V38M0 -26V26M-22 -13L22 13M22 -13L-22 13'), 'fridge2', { ohneStrom: 0 });
+
+const seat = (n, back = 22) => { const w = 76 / n; return rc(-50, -50, 100, 100, 8) + ln(`M-38 50V${-50 + back}H38V50`) + Array.from({ length: n - 1 }, (_, i) => ln(`M${-38 + (i + 1) * w} ${-50 + back}V50`)).join(''); };
+M('sofa', 'Sofa 2-Sitzer', 'floor', 165, 90, 82, 0, seat(2), 'sofa', { dock: 1, farbe: '#8A9AA0', n: 2 });
+M('sofa3', 'Sofa 3-Sitzer', 'floor', 220, 92, 82, 0, seat(3), 'sofa', { dock: 1, farbe: '#8A9AA0', n: 3 });
+M('ecksofa_l', 'Ecksofa, Ecke links', 'floor', 270, 180, 82, 0, '<path class="m" d="M-50 -50H50V2H-14V50H-50Z"/>' + ln('M-41 50V-38H42V2M-14 2V-38M14 2V-38'), 'corner', { dock: 1, farbe: '#8A9AA0', n: -1 });
+M('ecksofa_r', 'Ecksofa, Ecke rechts', 'floor', 270, 180, 82, 0, '<path class="m" d="M50 -50H-50V2H14V50H50Z"/>' + ln('M41 50V-38H-42V2M14 2V-38M-14 2V-38'), 'corner', { dock: 1, farbe: '#8A9AA0', n: 1 });
+M('sessel', 'Sessel', 'floor', 85, 85, 85, 0, seat(1), 'sofa', { dock: 1, farbe: '#B9794E', n: 1 });
+M('couchtisch', 'Couchtisch', 'floor', 110, 60, 42, 0, rc(-50, -50, 100, 100, 4), 'table', { farbe: '#C79F6B' });
+satz('tvbank', 'TV-Lowboard', 'schrank', [['klappe', 60], ['offen', 60], ['klappe', 60]], 42, 45, 0, { griff: 'ohne' });
+satz('sideboard', 'Sideboard', 'schrank', [['tuer', 50], ['schub', 60], ['tuer', 50]], 42, 80, 0);
+satz('regal', 'Regal', 'schrank', [['offen', 80]], 30, 200, 0, { farbe: '#C79F6B' });
+M('kamin', 'Kaminofen', 'floor', 55, 50, 120, 0, full + ln('M0 30c-22 -10 -9 -26 0 -44c9 17 22 34 0 44Z'), 'oven', { dock: 1 });
+M('stehlampe', 'Stehlampe', 'floor', 40, 40, 160, 0, el(0, 0, 50, 50) + el(0, 0, 8, 8, 'class="f"'), 'floorlamp', { farbe: '#E9E1D1' });
+M('teppich', 'Teppich', 'floor', 240, 170, 1, 0, full + rc(-44, -42, 88, 84, 0, 'opacity=".5"'), 'rug', { under: 1, farbe: '#D8CDBB' });
+M('pflanze', 'Pflanze', 'floor', 50, 50, 120, 0, el(0, 0, 50, 50) + ln('M0 0L0 -42M0 0L37 -20M0 0L37 22M0 0L0 42M0 0L-37 22M0 0L-37 -20'), 'plant', { farbe: '#6F9A5B' });
+
+const bed = n => full + ln('M-50 -41H50M-50 -12H50') + (n > 1 ? rc(-44, -37, 40, 20, 4, '') + rc(4, -37, 40, 20, 4, '') : rc(-34, -37, 68, 20, 4, ''));
+M('bett90', 'Einzelbett 90 × 200', 'floor', 98, 210, 90, 0, bed(1), 'bed', { dock: 1, farbe: '#C79F6B', n: 1 });
+M('bett140', 'Bett 140 × 200', 'floor', 148, 210, 90, 0, bed(2), 'bed', { dock: 1, farbe: '#C79F6B', n: 2 });
+M('bett180', 'Doppelbett 180 × 200', 'floor', 188, 210, 90, 0, bed(2), 'bed', { dock: 1, farbe: '#C79F6B', n: 2 });
+M('babybett', 'Babybett 70 × 140', 'floor', 77, 144, 85, 0, full + rc(-36, -42, 72, 84, 6, ''), 'crib', { dock: 1, farbe: '#F4F4F1' });
+M('nachttisch', 'Nachttisch', 'floor', 45, 40, 50, 0, full + ln('M-50 40H50M-12 45H12'), 'night', { dock: 1, farbe: '#C79F6B' });
+satz('kleiderschrank', 'Kleiderschrank', 'schrank', [['tuer2', 100], ['spiegel', 50], ['tuer2', 100]], 60, 220, 0);
+satz('kommode', 'Kommode', 'schrank', [['schub', 100]], 48, 95, 0);
+
+const chair = rc(-50, -50, 100, 100, 14) + ln('M-50 -30H50');
+M('esstisch', 'Esstisch', 'floor', 160, 90, 75, 0, rc(-50, -50, 100, 100, 3), 'table', { farbe: '#C79F6B' });
+M('rundtisch', 'Esstisch rund', 'floor', 120, 120, 75, 0, el(0, 0, 50, 50), 'roundtable', { farbe: '#C79F6B' });
+M('essgruppe', 'Tisch mit 4 Stühlen', 'floor', 160, 180, 75, 0, [[-32, -50], [8, -50], [-32, 26], [8, 26]].map(([x, y]) => rc(x, y, 24, 24, 4)).join('') + rc(-50, -26, 100, 52, 2), 'group', { farbe: '#C79F6B' });
+M('stuhl', 'Stuhl', 'floor', 45, 50, 88, 0, chair, 'chair', { farbe: '#C79F6B' });
+M('barhocker', 'Barhocker', 'floor', 38, 38, 68, 0, el(0, 0, 50, 50) + el(0, 0, 34, 34, ''), 'stool', { farbe: '#C79F6B' });
+M('bank', 'Sitzbank', 'floor', 140, 38, 46, 0, full + ln('M-50 0H50'), 'table', { dock: 1, farbe: '#C79F6B' });
+
+M('schreibtisch', 'Schreibtisch', 'floor', 160, 80, 74, 0, full + rc(-22, -40, 44, 8, 0, 'class="f"') + rc(-20, 8, 40, 20, 2, ''), 'desk', { dock: 1, farbe: '#C79F6B' });
+M('buerostuhl', 'Bürostuhl', 'floor', 62, 62, 110, 0, el(0, 4, 42, 42) + ln('M-34 -34Q0 -58 34 -34'), 'office', { farbe: '#3C4347' });
+satz('aktenschrank', 'Aktenschrank', 'schrank', [['tuer2', 80]], 42, 195, 0, { farbe: '#C9CDCD' });
+
+satz('schuhschrank', 'Schuhschrank', 'schrank', [['klappe', 75]], 20, 115, 0);
+M('garderobe', 'Garderobe', 'wall', 100, 30, 190, 0, full + ln('M-36 -50V-8M-12 -50V-8M12 -50V-8M36 -50V-8'), 'coat', { farbe: '#C79F6B' });
+M('spiegel', 'Wandspiegel', 'wall', 60, 3, 130, 55, full, 'mirror', { over: 1, farbe: '#3C4347' });
+
+add('waschtisch', 'wasser', 'Waschtisch mit Schrank', 'wall', 80, 48, 86, 0, full + el(0, 6, 32, 26, '') + '<circle cx="0" cy="-34" r="5"/>', 'vanity', { real: 1, moebel: 1, farbe: '#F4F4F1' });
+add('bidet', 'wasser', 'Bidet', 'wall', 37, 54, 40, 0, rc(-50, -50, 100, 100, 26) + el(0, 8, 32, 28, '') + '<circle cx="0" cy="-32" r="5"/>', 'bidet', { real: 1, moebel: 1 });
+satz('badschrank', 'Badschrank hoch', 'schrank', [['tuer', 40]], 35, 175, 0);
+satz('spiegelschrank', 'Spiegelschrank', 'haenge', [['spiegel', 40], ['spiegel', 40]], 15, 70, 120, { over: 1, griff: 'ohne' });
+
+M('klavier', 'Klavier', 'floor', 150, 60, 125, 0, full + ln('M-46 10H46V44H-46Z') + ln('M-30 10V30M-15 10V30M0 10V30M15 10V30M30 10V30'), 'piano', { dock: 1, farbe: '#1F2326' });
+M('auto', 'Auto', 'floor', 185, 450, 150, 0, rc(-50, -50, 100, 100, 18) + ln('M-40 -22Q0 -34 40 -22L34 -8H-34ZM-34 26H34L38 38Q0 44 -38 38ZM-34 -8V26M34 -8V26'), 'car', { farbe: '#5C7C94' });
 export const DEV = D;
 
 export const OPEN = {

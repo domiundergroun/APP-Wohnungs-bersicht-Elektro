@@ -19,6 +19,7 @@ import { setupPhotos, photoFiles, photoBytes, takeFiles, sweep } from './fotos.j
 import { setupNorm } from './normui.js'; import { setupWall } from './wandui.js';
 import * as B from './umbau.js'; import { connected, summary } from './verbund.js';
 import I from './icons.js';
+import * as Mb from './moebel.js'; import { setupMoebel } from './moebelui.js';
 
 globalThis.RS = {};
 const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, sub: {}, view: '2d', undo: [], redo: [], stand: 'alles', get floor() { return this.project?.floors[this.fi]; },
@@ -82,6 +83,7 @@ const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field,
 const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
 const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: (f, r, i) => ({ name: 'Fotos dieser Wand', count: M.wallPhotos(f, r.id, i).length, open: () => app.openPhotos(r.id, i) }), inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
 
+const moebel = setupMoebel(app, { edit: fn => edit(fn), toast, ic, redraw: () => { drawSheet(); wall.draw(); } });
 const fotos = setupPhotos(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, edit: fn => edit(fn), setFloor: i => setFloor(i), save(p, rec) { if (rec) { app.cloud.store(rec); app.cloud.sync(rec).catch(() => {}); } else Br.save(p.id, JSON.stringify(p)); } });
 app.openPhotos = (room, i) => fotos.open(room, i);
 /** Bilder ohne Projekt löschen. Nicht gleich beim Start: Ein Foto, bei dem Android die App beendet hat, kommt erst kurz danach an. Nie, wenn ein Projekt nicht lesbar war. */
@@ -335,7 +337,9 @@ app.tap = (p, hit) => {
   if (!t) return app.select(hit);
   if (t.mode === 'device') { if (!f.rooms.length) return toast('Lege zuerst einen Raum an.'); const w = DEV[t.type].mount === 'wall' && M.nearestWall(f, p); if (w && w.dd > Math.max(80, 50 / s)) return toast('Bitte näher an eine Wand tippen.'); if (!w && DEV[t.type].mount !== 'wall' && !M.roomAt(f, p)) return toast('Bitte in einen Raum tippen.'); const r = w ? w.room : M.roomAt(f, p), k = { circuit: app.lastCircuit?.[DEV[t.type].cat] || '' }, std = M.stdOf(app.project);
     if (M.hzOf(t.type)) { k.hz = t.hz === 'eigen' ? null : t.hz ?? stdHz(t.type, r); k.z = Math.min(k.hz ? std[k.hz] : t.z, r.height); const q = M.stdPlace(app.calc, r, w.i, w.off, t.type, k.z, std); if (q) { k.off = q.off; toast(`${r1(k.z)} cm hoch, ${q.moved ? 'neben dem Nachbarn' : `${std[q.by === 'ecke' ? 'ecke' : 'tuer']} cm ${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[q.by]}`}`); } }
-    edit(q => M.addDevice(q, t.type, p, k)); navigator.vibrate?.(8); }
+    const T = DEV[t.type]; if (w && T.id === 'ap_stecker') { const s = Mb.steckplatz(app.calc, r, w.i, w.off); if (s) Object.assign(k, { off: s.off, z: s.z, circuit: s.circuit }); else toast('Hier ist keine Steckdose in der Nähe. Setze noch eine dazu.'); } else if (w && Mb.rastetAn(T.id)) { const q = { type: T.id }, hs = M.wallHoles(app.calc)[`${r.id}:${w.i}`] ?? []; k.off = Mb.rasten(app.calc, r, w.i, w.off, q, 25, null, hs); const o = Mb.davor(q, k.off, hs)?.o; if (o) toast(`Steht vor einer Öffnung: ${OPEN[o.type].name}. Mach das Möbel schmaler oder zieh es an eine andere Wand.`); }
+    const n = edit(q => { const d = M.addDevice(q, t.type, p, k); if (d && !w && T.moebel) { const c = M.byId(q.rooms, d.room); T.dock ? Mb.anlehnen(c, d) : Mb.anWand(c, d, 15); } return d; }); navigator.vibrate?.(8);
+    if (n && T.satz) { app.tool = null; app.select({ kind: 'devices', id: n.id }); } }
   else if (t.mode === 'weg' || t.mode === 'split') { const w = f.rooms.length && M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); return t.mode === 'weg' ? dropWall(w) : splitDialog(w); }
   else if (t.mode === 'opening') { const w = M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); edit(q => M.addOpening(q, t.type, p)); navigator.vibrate?.(8); }
   else {
@@ -361,7 +365,7 @@ app.dragMove = (d, a, b, thr) => {
   } else if (k === 'rooms') { M.moveRoom(f, o, b.x - a.x, b.y - a.y); const s = M.snapRoom(f, o, thr); M.moveRoom(f, o, s.x, s.y); }
   else if (k === 'lines') { const pr = o.pts[d.point - 1] || o.pts[d.point + 1]; const q = M.snapPoint(f, b, { prev: pr && !pr.dev ? pr : null, devR: thr * 1.4, wallR: thr }); o.pts[d.point] = q; }
   else if (k === 'openings') { const w = M.nearestWall(f, b); if (w) { const nw = Math.min(o.w, w.e.len); Object.assign(o, { room: w.room.id, edge: w.i, w: nw, off: r1(M.fitOff(w.e.len, Math.round(w.off), nw)) }); } }
-  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(app.calc, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); M.shiftDevice(f, o, () => Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) })); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
+  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const snug = Mb.rastetAn(o.type) && Mb.rasten(app.calc, w.room, w.i, Math.round(w.off), o, Math.min(12, thr), M.byId(app.calc.devices, o.id)), q = M.hzOf(o.type) && M.stdPlace(app.calc, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); M.shiftDevice(f, o, () => Object.assign(o, { room: w.room.id, edge: w.i, off: snug ? snug : q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) })); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); if (t.moebel && !t.under) Mb.anWand(r, o, Math.min(14, thr)); } }
   app.plan.render();
 };
 app.editEdge = i => { if (!app.may(app.sel)) return; const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
@@ -379,8 +383,9 @@ function setView(v) {
 const tile = (k, v, ico, name) => `<button class="tile" data-${k}="${v}">${ico}<span>${name}</span></button>`;
 const lineIco = t => `<svg width="44" height="44" viewBox="0 0 44 44"><path d="M4 34V14H26V30H40" fill="none" stroke="${t.color}" stroke-width="${t.r > 1 ? 4 : 2.6}" stroke-dasharray="${t.dash || ''}"/></svg>`;
 function openIco(id) { const f = M.newFloor(''), r = M.addRoom(f, { name: '', pts: M.rect(0, 0, 220, 130) }); r.name = ''; M.addOpening(f, id, { x: 110, y: 1 }); return floorSvg(f, { w: 84, h: 46, pad: 26, print: false, bg: 'none' }).replace(/<text[^]*?<\/text>/g, ''); }
+let drawn = null;
 function drawSheet() {
-  const s = $('#sheet'), k = app.tray; let h = '';
+  const s = $('#sheet'), k = app.tray, top = !k && app.sel && drawn === app.sel.id ? s.scrollTop : 0; let h = ''; drawn = k ? null : app.sel?.id;
   if (k) {
     const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
     h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs${tabs.length > 6 ? ' many' : ''}" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
@@ -388,12 +393,12 @@ function drawSheet() {
       : quick(k) + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
   }
   else if (app.sel) h = props();
-  s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
+  s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = top;
   if (h && app.sel && !k) wire(s);
 }
 /** Felder des Eigenschaftenfelds anschließen, ohne Recht zum Bearbeiten sperren. */
 function wire(s) {
-  s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
+  s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i))); moebel.wire(s);
   if (!app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen],[data-b=pics],[data-b=wall])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
 }
 /** Schnellzugriffe über den Kacheln. */
@@ -419,7 +424,8 @@ function props() {
   const spots = hz ? M.stdSpots(app.calc, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
   const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
   const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>${wall_ ? `<div class="hz two2" role="group" aria-label="Einbau">${[['', 'Aufputz', 'Kasten vor der Wand'], [1, 'Unterputz', 'Kasten in der Wand']].map(([v, n, s]) => `<button type="button" data-flush="${v}" aria-pressed="${isFlush(o) === !!v}"><b>${n}</b>${s}</button>`).join('')}</div>${isFlush(o) ? '<p class="hint">Die Wand muss für die Nische tief genug sein. Bei tragenden oder dünnen Wänden vorher klären, ob sie ausgestemmt werden darf.</p>' : ''}` : ''}` : wall_ && room ? picBtn(room.id, o.edge) : '';
-  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + bauChips(o) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + (isFlush(o) ? '' : num('dd', 'Tiefe', o.d ?? t.d)) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + blindBtn(f, o) + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
+  const poe = t.poe ? `<p class="hint">Der Strom kommt über das Netzwerkkabel (PoE), ein Stromkreis ist nicht nötig.${Mb.hatNetz(f, o) ? '' : ' Es ist noch kein Kabel eingezeichnet: unter „Elektro“, „Leitungen“ die Leitung „Netzwerk Cat 7“ vom Router oder Netzwerkschrank hierher ziehen.'}</p>` : '';
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + bauChips(o) + poe + moebel.html(o) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : t.moebel ? num('rot', 'Drehung', o.rot || 0, '°') : ''}${t.real ? num('dw', t.satz ? 'Gesamtbreite' : 'Breite', W) + (isFlush(o) ? '' : num('dd', 'Tiefe', o.d ?? t.d)) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + blindBtn(f, o) + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
 }
 /** Ansichtsmodus: was an dem angetippten Teil hängt. */
 function lookSheet(o) {
@@ -478,6 +484,7 @@ function apply(i) {
     const len = room && o.edge != null ? edge(room.pts, o.edge).len : 0, W = o.w ?? DEV[o.type]?.w;
     const fit = off => { const go = () => { o.off = r1(M.fitOff(len, off, W)); }; app.sel.kind === 'devices' ? M.shiftDevice(f, o, go) : go(); };
     if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v + M.halfGang(o.type)); else if (k === 'dr') fit(len - v - M.halfGang(o.type)); else if (k === 'do') { const q = M.openDist(app.calc, o); if (q) fit(q.ref + q.dir * (v + M.halfGang(o.type))); }
+    else if (k === 'dw' && Mb.istSatz(o)) { Object.assign(o, Mb.setBreite(o, len ? Math.min(v, r1(len)) : v)); if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'rot') o.rot = v % 360;
     else if (k === 'w' || k === 'dw') { o.w = len ? Math.min(v, r1(len)) : v; if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'dd') o.d = v; else if (k === 'dh') o.h = v;
     else if (k === 'h') o.h = Math.min(v, room.height - o.sill); else if (k === 'sill') { o.sill = Math.min(v, room.height - 20); o.h = Math.min(o.h, room.height - o.sill); }
     else if (k === 'name') o.name = v.trim() || o.name; else if (k === 'type') { if (app.sel.kind === 'openings') M.setOpening(o, v); else { o.type = v; delete o.z; } }
@@ -488,7 +495,7 @@ function apply(i) {
 
 function click(e) {
   const b = e.target.closest('button'); if (!b || b.closest('#dlg')) return; const d = b.dataset;
-  if (d.v) return setView(d.v); if (d.st) return app.setStand(d.st);
+  if (d.mb) return moebel.click(d); if (d.v) return setView(d.v); if (d.st) return app.setStand(d.st);
   if (d.bau) { edit(() => B.setBau(app.selected(), d.bau)); if (!seen()) app.setStand('alles'); return; } if ('blind' in d) return edit(f => { const o = app.selected(); if (o.blind) delete o.blind; else o.blind = 1; });
   if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter und Türen lassen sich antippen.'); } } return bar(); }
   if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
@@ -503,7 +510,7 @@ function click(e) {
   if (d.c) return edit(() => (app.selected().color = d.c));
   if (d.p) { const o = app.selected(), k = app.sel.kind;
     if (d.p === 'del') { if (app.rec && k === 'rooms' && ['openings', 'devices'].some(q => app.floor[q].some(x => x.room === o.id && !app.may({ kind: q, id: x.id })))) return toast('In diesem Raum liegen Bauteile, die du nicht bearbeiten darfst. Er bleibt deshalb stehen.'); edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : o.bau === 'alt' ? 'Gelöscht. Soll es im Bestand stehen bleiben, nimm Rückgängig und dann „Kommt weg“.' : 'Gelöscht'); }
-    if (d.p === 'rot') return edit(f => (k === 'rooms' ? M.rotateRoom(f, o) : (o.rot = ((o.rot || 0) + 90) % 360)));
+    if (d.p === 'rot') return edit(f => (k === 'rooms' ? M.rotateRoom(f, o) : ((o.rot = ((o.rot || 0) + 90) % 360), DEV[o.type].moebel && !DEV[o.type].under && Mb.anWand(M.byId(f.rooms, o.room), o, 0))));
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {

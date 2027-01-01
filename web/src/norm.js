@@ -15,4 +15,4 @@ export function bands(len, holes = []) {
 }
 export const risers = (len, holes) => bands(len, holes).map(z => z.at);
 /** Räume mit Arbeitsflächen vor den Wänden haben zusätzlich die mittlere Zone. */
-export const workRoom = (r, devices) => /küche|kueche|koch|hauswirt|werk|hobby/i.test(r?.name ?? '') || devices.some(d => d.room === r?.id && (d.type === 'herd' || d.type === 'spuele'));
+export const workRoom = (r, devices) => /küche|kueche|koch|hauswirt|werk|hobby/i.test(r?.name ?? '') || devices.some(d => d.room === r?.id && ['herd', 'spuele', 'kzeile', 'kunter', 'kinsel'].includes(d.type));

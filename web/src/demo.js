@@ -25,6 +25,7 @@ export function demoProject() {
   const h1 = V('heizkoerper', 2, 210, { w: 140 }), h2 = V('heizkoerper', 200, 951, { w: 120 }); V('handtuch', 650, 640);
   const bk = V('waschbecken', 413, 740); V('wc', 460, 851); V('dusche', 605, 851); 
   V('spuele', 560, 1); V('herd', 789, 120); V('spuelm', 493, 60, {}); V('kuehl', 789, 225); V('herd400', 789, 120);
+  V('teppich', 250, 210, { rot: 90 }); V('sofa3', 135, 210, { rot: 270 }); V('couchtisch', 260, 210, { rot: 90 }); V('bett180', 295, 800, { rot: 90 });
   const kw = V('kalt', 550, 1), ww = V('warm', 570, 1); V('abfluss', 560, 1);
   const line = (type, pts, extra = {}) => f.lines.push({ id: 'l' + f.lines.length + p.id.slice(0, 8), type, note: '', pts: pts.map(q => (q.id ? { ...xy(q), dev: q.id } : { x: q[0], y: q[1] })), ...extra });
   const xy = d => { const q = devPos(f, d); return { x: q.x, y: q.y }; };

@@ -23,13 +23,13 @@ const USE = {
   jalousie: sw('Schaltereinsatz Rollladen', 'Wippe Rollladen, 2-fach'), schluessel: sw('Schlüsselschalter mit Abdeckung'),
   thermostat: sw('Raumthermostat unterputz mit Abdeckung'), sprech: { gangs: 0, box: DEEP, parts: { 'Türsprechanlage Innenstation': 1 } },
   dose: { gangs: 0, parts: { 'Abzweigdose unterputz mit Deckel': 1 } }, wandauslass: { gangs: 0, parts: { 'Wandauslassdose mit Deckel': 1 } },
-  lan: sw('Netzwerkdose 1-fach, Einsatz', 'Abdeckung Netzwerkdose 1-fach'), lan2: sw('Netzwerkdose 2-fach, Einsatz', 'Abdeckung Netzwerkdose 2-fach'),
+  ap_up: sw('WLAN-Accesspoint unterputz (PoE) mit Abdeckung'), lan: sw('Netzwerkdose 1-fach, Einsatz', 'Abdeckung Netzwerkdose 1-fach'), lan2: sw('Netzwerkdose 2-fach, Einsatz', 'Abdeckung Netzwerkdose 2-fach'),
   tae: sw('TAE-Dose, Einsatz', 'Abdeckung TAE-Dose'), sat: sw('Antennendose TV/SAT, Einsatz', 'Abdeckung Antennendose'), lautsprecher: sw('Lautsprecherdose, Einsatz', 'Abdeckung Lautsprecherdose')
 };
 const SOCKETS = ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_usb', 'steckdose_fr', 'bodendose', 'herd400', 'festanschluss'];
 const SWITCHES = ['aus', 'wechsel', 'serie', 'kreuz', 'taster', 'dimmer', 'jalousie', 'schluessel', 'thermostat'];
 // Nur Installationsmaterial: keine Geräte, Lampen, Wallboxen, Möbel, Sanitärobjekte, Heizkörper, Türen und Fenster. Fest angeschlossene Teile aus diesen Bereichen stehen hier als Ausnahme.
-const KEEP = ['sonstiges', 'netzschrank', 'hkv', 'lampenauslass'], DROP = ['router', 'wallbox'], isCee = t => /^cee/.test(t);
+const KEEP = ['sonstiges', 'netzschrank', 'hkv', 'lampenauslass'], DROP = ['router', 'wallbox', 'ap_stecker'], isCee = t => /^cee/.test(t);
 export const isMaterial = t => KEEP.includes(t) || (!DEV[t].real && !['geraet', 'licht'].includes(DEV[t].cat) && !DROP.includes(t));
 const RASTER = 7.1, MAX = 5; // Abstand der Dosen unter einem gemeinsamen Rahmen in cm (71 mm), größter üblicher Rahmen
 

@@ -2,6 +2,7 @@ import { area, clockwise, edge, onEdge, project, dist, bbox, centroid, clamp, in
 import { DEV, OPEN, LINES, floorFor } from './catalog.js';
 import { clean } from './abgleich.js';
 import { NORM, risers, workRoom, lockDir } from './norm.js';
+import { saubereFelder } from './moebel.js';
 import { sane, isPanel, removePanel, copyPanel } from './verteiler.js';
 
 export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
@@ -434,7 +435,7 @@ export function parseProject(text) {
     g.devices = arr(f.devices).filter(d => ID.test(d?.id) && Object.hasOwn(DEV, d.type) && (d.edge != null ? okWall(d) : num(d.x) && num(d.y))).map(d => {
       const o = { id: once(d.id), type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note), ...bau(d), ...(d.blind ? { blind: 1 } : {}) };
       if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
-      for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
+      for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k]; Object.assign(o, saubereFelder(d));
       if (isPanel(d)) for (const [k, a, b] of [['rows', 1, 20], ['te', 4, 60]]) if (Number.isInteger(d[k])) o[k] = clamp(d[k], a, b);
       // Dateien aus Version 1.0 kennen die Höhenart noch nicht
       const hz = p.std ? d.hz : Object.keys(HZ).find(k => STD[k] === o.z); if (o.edge != null && hzOf(o.type) && typeof hz === 'string' && Object.hasOwn(HZ, hz)) o.hz = hz;

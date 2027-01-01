@@ -20,3 +20,4 @@
 @media(max-height:520px){html:not(.side) .vsheet{max-height:62%}html:not(.side) .vpic svg{height:18vh}}
 .vres{background:#E6F0EE;border-radius:12px;padding:12px 14px;margin:6px 0 10px;line-height:1.35}.vres b{display:block;font-size:19px;font-weight:600}.vres p{margin:6px 0 0;font-size:15px}.vempty .vsv{padding:0;width:auto}
 .vprint{padding:12px 12px 0;max-width:760px;margin:0 auto}.vprint .btn{background:#fff;width:100%}
+.vsvg{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.vsvg.drag [data-part]:not(.up){transition:transform .12s}.vsvg .up{filter:drop-shadow(0 6px 8px rgba(30,47,56,.4))}

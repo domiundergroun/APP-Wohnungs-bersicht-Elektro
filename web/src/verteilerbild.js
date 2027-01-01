@@ -11,15 +11,19 @@ const DEFS = `<defs><linearGradient id="vg" x2="0" y2="1"><stop offset="0" stop-
 const screw = (x, y, r = 5) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#C7D0D1" stroke="#8E9C9E"/><path d="M${x - r * .6} ${y}h${r * 1.2}" stroke="#66777A" stroke-width="1.4"/>`;
 const col = a => ADER[a]?.[1] ?? '#555';
 
-/** Klemmblock: je Leiter eine farbige Klemme. */
-function block(p, x, y, on, wires) {
-  const l = pins(p), w = p.w * U / l.length, o = [];
-  l.forEach((i, n) => { const k = typeof i.ph === 'number' ? 'L' + i.ph : i.ph, X = x + n * w, c = X + w / 2;
-    o.push(`<rect x="${X + 1}" y="${y + 4}" width="${w - 2}" height="${H - 8}" rx="3" fill="${col(k)}"/>${k === 'PE' ? `<path d="M${c} ${y + 5}V${y + H - 5}" stroke="#F2D22E" stroke-width="${w * .3}"/>` : ''}<rect x="${c - w * .36}" y="${y + 58}" width="${w * .72}" height="26" rx="3" fill="#fff"/>${T(c, y + 71.5, 12, k, 'font-weight="600"')}${screw(c, y + 24, 6)}${wires ? '' : screw(c, y + H - 24, 6)}`); });
-  return o.join('') + `<rect x="${x + 1}" y="${y + 1}" width="${p.w * U - 2}" height="${H - 2}" rx="5" fill="none" stroke="${on ? '#E2661F' : '#8E9C9E'}" stroke-width="${on ? 3.5 : 1.2}"/>`;
+/** Klemmblock: helles Gehäuse, je Leiter eine Kammer mit Messingklemme oben und unten und farbigem Feld dazwischen. Die Zuleitung (fan: Höhe des Mantels) fächert in die oberen Klemmen auf. */
+function block(p, x, y, on, wires, fan) {
+  const l = pins(p), W = p.w * U, w = W / l.length, c = x + W / 2, o = [`<rect x="${x + 1}" y="${y}" width="${W - 2}" height="${H}" rx="6" fill="url(#vg)" stroke="${on ? '#E2661F' : '#8E9C9E'}" stroke-width="${on ? 3.5 : 1.2}"/>`], name = i => (typeof i.ph === 'number' ? 'L' + i.ph : i.ph);
+  const clamp = (X, Y, s) => `<rect x="${X - w * .36}" y="${Y}" width="${w * .72}" height="24" rx="3" fill="url(#vb)" stroke="#9A742A" stroke-width=".8"/>${s ? screw(X, Y + 12, Math.min(6, w * .25)) : ''}`;
+  l.forEach((i, n) => { const k = name(i), X = x + (n + .5) * w, a = X - w * .36, b = w * .72;
+    if (n) o.push(`<path d="M${x + n * w} ${y + 6}V${y + 100}M${x + n * w} ${y + 118}V${y + H - 6}" stroke="#C3CDCD" stroke-width="1.2"/>`);
+    o.push(clamp(X, y + 8, true), `<rect x="${a}" y="${y + 38}" width="${b}" height="58" rx="4" fill="${col(k)}"/><rect x="${a + 2}" y="${y + 40}" width="${b - 4}" height="5" rx="2.5" fill="#fff" opacity=".28"/>`, k === 'PE' ? `<path d="M${a} ${y + 82}h${b}M${a} ${y + 90}h${b}" stroke="#F2D22E" stroke-width="4"/>` : '', T(X, y + 64, Math.min(13, w * .5), k, 'fill="#fff" font-weight="600"'), clamp(X, y + 120, !wires)); });
+  if (p.name) o.push(T(c, y + 109, 13, cut(p.name, 12), 'font-weight="600" fill="#B84A10"'));
+  const [t, s] = fan, e = y + 11, m = (s + e) / 2; o.push(`<g fill="none" pointer-events="none">${l.map((i, n) => { const X = x + (n + .5) * w, k = name(i), q = `M${c + (n - (l.length - 1) / 2) * 2.6} ${s - 3}C${c + (n - (l.length - 1) / 2) * 2.6} ${m} ${X} ${m - 4} ${X} ${e}`; return `<path d="${q}" stroke="${col(k)}" stroke-width="4"/>${k === 'PE' ? `<path d="${q}" stroke="#F2D22E" stroke-width="4" stroke-dasharray="5 5"/>` : ''}`; }).join('')}<path d="M${c} ${t}V${s}" stroke="#76848A" stroke-width="17"/><path d="M${c - 4} ${t}V${s}" stroke="#A9B5B8" stroke-width="3.5"/></g>`);
+  return o.join('');
 }
-function device(p, x, y, on, mark, wires) {
-  const t = ptype(p), w = p.w * U, n = Math.max(1, Math.round(p.w)), cx = x + w / 2, r = rating(p), slim = p.w < 1.4, out = []; if (p.type === 'zuleit') return block(p, x, y, on, wires);
+function device(p, x, y, on, mark, wires, fan) {
+  const t = ptype(p), w = p.w * U, n = Math.max(1, Math.round(p.w)), cx = x + w / 2, r = rating(p), slim = p.w < 1.4, out = []; if (p.type === 'zuleit') return block(p, x, y, on, wires, fan);
   out.push(`<rect x="${x + 1}" y="${y}" width="${w - 2}" height="${H}" rx="4" fill="${mark ? '#FFF1E6' : 'url(#vg)'}" stroke="${on || mark ? '#E2661F' : '#8E9C9E'}" stroke-width="${on ? 3.5 : 1.2}"/>`);
   if (p.type === 'blind') return out.join('') + `<path d="M${x + 8} ${y + 24}V${y + H - 24}M${x + w - 8} ${y + 24}V${y + H - 24}" stroke="#C6D1D0" stroke-width="1.5"/>`;
   // Klemmen oben und unten zurückgesetzt, die Front dazwischen steht vor
@@ -73,18 +77,16 @@ export function panelSvg(f, d, opt = {}) {
   const spot = e => { if (e.p === '@') { const i = up.indexOf(e.k), j = down.indexOf(e.k); return i >= 0 ? { bar: i, ch: 0 } : j >= 0 ? { low: j, ch: R } : null; } const p = by.get(e.p), i = p && pins(p).find(q => q.k === e.k); return i ? { p, i, ch: i.side === 'o' ? p.row : p.row + 1 } : null; };
   const routes = []; for (const w of ws) { const a = spot(w.a), b = spot(w.b); if (!a || !b) continue; const k = `${w.a.p}:${w.a.k}`; const r = { w, a, b, la: lane(a.ch, k), lb: lane(b.ch, k) }; if (a.ch !== b.ch) { if (!gut.has(k)) gut.set(k, gut.size); r.g = gut.get(k); } routes.push(r); }
   const G = opt.wires ? 12 + gut.size * LANE : 0, X0 = PAD + G, W = X0 + wide * U + PAD, off = i => (i && hasBar.has(i - 1) ? SCH : 0), chH = i => (opt.wires ? 26 + lanes[i].size * LANE + off(i) : i < R ? 12 : 6), chY = [], rowY = [];
-  let y = opt.wires ? (up.length ? BAR : 24) : zu ? 22 : 4; for (let i = 0; i <= R; i++) { chY[i] = y; y += chH(i); if (i < R) { rowY[i] = y; y += H + (opt.wires ? 0 : STRIP + (hasBar.has(i) ? SCH : 4)); } }
+  let y = opt.wires ? (up.length ? BAR : 24) : zu && !zu.row ? 40 : 4; for (let i = 0; i <= R; i++) { chY[i] = y; y += chH(i); if (i < R) { rowY[i] = y; y += H + (opt.wires ? 0 : STRIP + (hasBar.has(i) ? SCH : 4)); } }
   const railY = y, box = opt.wires ? { svg: '', h: 52 } : railBox(f, d, X0, y, wide * U), h = y + box.h + 10;
   const pin = s => (s.p ? { x: X0 + (s.p.x + s.i.fx * s.p.w) * U, y: rowY[s.p.row] + (s.i.side === 'o' ? 0 : H) } : s.low != null ? { x: X0 + ((s.low + .5) * wide * U) / down.length, y: railY + 8 } : { x: X0 + ((s.bar + .5) * wide * U) / up.length, y: BAR - 12 }), LY = (c, l) => chY[c] + 14 + off(c) + l * LANE;
   const o = []; o.push(`${DEFS}<rect x="2" y="2" width="${W - 4}" height="${h - 4}" rx="14" fill="#F8FAF9" stroke="#A9B8B7" stroke-width="2"/><rect x="8" y="8" width="${W - 16}" height="${h - 16}" rx="9" fill="#DFE7E5"/>`);
-  if (zu) { // Zuleitung kommt von außen in den Klemmblock
-    const l = pins(zu), c = X0 + (zu.x + zu.w / 2) * U, Y = rowY[zu.row], t = zu.row ? Y - 10 : 2; o.push(`<g stroke-width="3" fill="none">${l.map(i => `<path d="M${c} ${Y - 8}L${X0 + (zu.x + i.fx * zu.w) * U} ${Y + 20}" stroke="${col(typeof i.ph === 'number' ? 'L' + i.ph : i.ph)}"/>`).join('')}</g><path d="M${c} ${t}V${Y - 5}" stroke="#8B979A" stroke-width="15"/><path d="M${c - 3} ${t}V${Y - 5}" stroke="#B6C0C2" stroke-width="4"/>`); }
   for (let i = 0; i < R; i++) {
-    o.push(`<rect x="${X0}" y="${rowY[i] + H / 2 - 16}" width="${te * U}" height="32" fill="url(#vr)" stroke="#9FADAE"/><path d="M${X0} ${rowY[i] + H / 2 - 9}H${X0 + te * U}M${X0} ${rowY[i] + H / 2 + 9}H${X0 + te * U}" stroke="#9FADAE"/>`);
+    o.push(`<rect data-rail="${i}" x="${X0}" y="${rowY[i] + H / 2 - 16}" width="${te * U}" height="32" fill="url(#vr)" stroke="#9FADAE"/><path d="M${X0} ${rowY[i] + H / 2 - 9}H${X0 + te * U}M${X0} ${rowY[i] + H / 2 + 9}H${X0 + te * U}" stroke="#9FADAE"/>`);
     if (!opt.wires) o.push(`<rect x="${X0}" y="${rowY[i] + H + (hasBar.has(i) ? SCH : 4)}" width="${te * U}" height="${STRIP - 8}" rx="3" fill="#fff" stroke="#C3CDCD"/>`);
     if (opt.tap) for (let q = 0; q < te; q++) if (!ps.some(p => p.row === i && p.x < q + 1 && p.x + p.w > q)) o.push(`<g data-slot="${i}:${q}"><rect x="${X0 + q * U + 1}" y="${rowY[i]}" width="${U - 2}" height="${H}" rx="4" fill="${opt.slot === `${i}:${q}` ? '#FBE8DD' : '#fff'}" fill-opacity="${opt.slot === `${i}:${q}` ? 1 : .35}" stroke="${opt.slot === `${i}:${q}` ? '#E2661F' : '#A9B8B7'}" stroke-dasharray="4 4"/><path d="M${X0 + (q + .5) * U - 6} ${rowY[i] + H / 2}h12m-6 -6v12" stroke="#7E9294" stroke-width="2"/></g>`);
   }
-  for (const p of ps) { const x = X0 + p.x * U; o.push(`<g data-part="${p.id}">${device(p, x, rowY[p.row], opt.sel === p.id, opt.marks?.has(p.id), opt.wires)}${opt.wires ? '' : strip(p, x, rowY[p.row] + H + (hasBar.has(p.row) ? SCH : 4))}</g>`); }
+  for (const p of ps) { const x = X0 + p.x * U; o.push(`<g data-part="${p.id}">${device(p, x, rowY[p.row], opt.sel === p.id, opt.marks?.has(p.id), opt.wires, p.row ? [rowY[p.row] - 11, rowY[p.row] - 5] : [2, rowY[0] - 24])}${opt.wires ? '' : strip(p, x, rowY[p.row] + H + (hasBar.has(p.row) ? SCH : 4))}</g>`); }
   for (const b of bb) o.push(busbar(b, X0, rowY[b.row] + H, opt)); if (!opt.wires) o.push(box.svg);
   if (opt.wires) {
     down.forEach((k, i) => { const s = pin({ low: i }), w = (wide * U) / down.length - 8, c = col(k[0] === 'N' ? 'N' : k); o.push(`<rect x="${s.x - w / 2}" y="${railY + 2}" width="${w}" height="12" rx="2" fill="url(#vb)" stroke="#9A742A" stroke-width=".8"/><rect x="${s.x - w / 2}" y="${railY + 18}" width="${w}" height="24" rx="4" fill="${c}"/>${k === 'PE' ? `<path d="M${s.x - w / 2 + 2} ${railY + 39}h${w - 4}" stroke="#F2D22E" stroke-width="4"/>` : ''}${T(s.x, railY + (k === 'PE' ? 28 : 30.5), 13, w > 70 ? (k === 'PE' ? 'PE-Schiene' : `N-Schiene${k.length > 1 ? ' ' + k.slice(1) : ''}`) : k, 'fill="#fff" font-weight="600"')}`); });

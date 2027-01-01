@@ -109,3 +109,27 @@ test('Leitungen: Länge aus dem Plan oder von Hand, Spannungsfall, Vorschlag fü
   a.text = '<i>x</i>'; for (const h of [P.labelPages(f, d), P.listPage(p, f, d), P.schematicPages(p, f, d)]) { assert.ok(h.length > 500); assert.ok(!/NaN|undefined|<i>/.test(h), /.{60}(NaN|undefined|<i>)/.exec(h)?.[0]); } assert.match(P.schematicPages(p, f, d), /FI2/);
   f.wires = []; const before = JSON.stringify(p); assert.match(P.schematicPages(p, f, d), /noch nicht verdrahtet/); assert.equal(JSON.stringify(p), before);
 });
+test('Ziehen: Nachbarn rücken zur Seite, nichts überlappt, volle Reihe lehnt ab', () => {
+  const { f, d } = setup(), ps = [0, 1, 2, 3, 4].map(() => V.addPart(f, d, 'ls')), order = () => V.partsOf(f, d.id).filter(p => p.row === 0).map(p => p.name + '@' + p.x).join(' ');
+  assert.ok(V.moveTo(f, d, ps[0], 0, 3)); assert.equal(order(), 'F2@1 F3@2 F1@3 F4@4 F5@5'.replace('F1@3 F4@4', 'F1@3 F4@4')); assert.ok(V.moveTo(f, d, ps[4], 0, 0)); assert.equal(order(), 'F5@0 F2@1 F3@2 F1@3 F4@4');
+  assert.ok(V.moveTo(f, d, ps[1], 1, 6)); assert.deepEqual([ps[1].row, ps[1].x], [1, 6]); let n = 7; const rnd = m => (n = (n * 1103515245 + 12345) % 2147483648) % m; for (let i = 0; i < 6; i++) V.addPart(f, d, i % 2 ? 'fi' : 'ls');
+  for (let i = 0; i < 400; i++) { const l = V.partsOf(f, d.id), p = l[rnd(l.length)], row = rnd(V.rowsOf(d)), sum = l.filter(q => q !== p && q.row === row).reduce((s, q) => s + q.w, 0), ok = V.moveTo(f, d, p, row, rnd(24) / 2); assert.equal(ok, sum + p.w <= 12); for (const q of V.partsOf(f, d.id)) assert.ok(V.free(f, d, q.row, q.x, q.w, q), `${i} ${q.name}`); }
+});
+test('Ziehen nimmt die Verdrahtung mit: automatische wird neu vorgeschlagen, eigene Adern bleiben', () => {
+  const { f, d } = withBlock(), c = V.circuits(f, d.id)[0], ids = new Set(f.wires.map(w => w.id)); assert.ok(V.isAuto(f, d)); assert.equal(V.feedOf(c, V.feeds(f, d.id)).fi.name, 'FI1'); assert.ok(V.moveTo(f, d, c, 2, 8)); assert.equal(V.feedOf(c, V.feeds(f, d.id)).fi.name, 'FI2'); assert.ok(V.isAuto(f, d)); assert.deepEqual(V.shorts(f, d.id), []); assert.ok(f.wires.filter(w => ids.has(w.id)).length > 15);
+  const s = V.partsOf(f, d.id).find(p => p.type === 'uess'), q = V.addWire(f, d.id, { p: '@', k: 'L1' }, { p: s.id, k: 'o1' }); assert.ok(!V.isAuto(f, d)); const e = V.circuits(f, d.id).find(p => p.row === 1); V.moveTo(f, d, e, 1, 10); assert.ok(f.wires.includes(q)); assert.deepEqual(V.shorts(f, d.id), []);
+  const t = setup(), fi = V.addPart(t.f, t.d, 'fi'), l = [0, 1].map(() => { const p = V.addPart(t.f, t.d, 'ls'); V.joinBar(t.f, t.d, p); return p; }); const f2 = V.addPart(t.f, t.d, 'fi', {}, 1); V.moveTo(t.f, t.d, l[1], 1, 4); const w = t.f.wires.filter(x => x.b.p === l[1].id); assert.equal(w.length, 1); assert.equal(w[0].a.p, f2.id); assert.ok(fi);
+});
+test('Wallbox und CEE: Schutzgerät, Leitung, Zuleitung', () => {
+  const { p, f, d } = withBlock(), a = V.circuits(f, d.id)[0], dev = (type, circuit) => f.devices.push({ id: type + f.devices.length, type, x: 100, y: 100, rot: 0, z: 110, w: 20, d: 10, h: 20, circuit, note: '' }), t = () => V.checkBig(p, f, d).map(c => c.text).join('\n');
+  assert.equal(t(), ''); dev('wallbox', a.name); dev('cee32', a.name); a.amp = 40; assert.match(t(), /40 A sind für eine CEE-Steckdose 32 A zu viel/); assert.match(t(), /3-poligen/); assert.match(t(), /eigenen Stromkreis/); assert.match(t(), /FI1 schützt noch andere/); assert.match(t(), /6 mA/);
+  f.devices.splice(-2); const [n, o] = V.READY.cee32, q = V.addPart(f, d, 'fils', { poles: '3N', text: n, ...o }, 2); dev('cee32', q.name); V.autoWire(f, d); assert.equal(t(), ''); assert.ok(clean('part', q)); assert.ok(!V.check(p, f, d).some(c => c.id === q.id && c.lv === 'warn'));
+  assert.deepEqual(V.splitDemand(25.5), { kind: 'ohne', extra: 11 }); assert.deepEqual(V.splitDemand(67), { kind: 'mit', extra: 33 }); assert.deepEqual(V.splitDemand(9), { kind: 'eigen', extra: 0 }); assert.equal(V.supply({ kva: 45, m: 10, wohnung: true }).amp, 80); assert.equal(V.supply({ kva: 67, m: 10, wohnung: true }).mm, 25);
+});
+test('Vom Klemmblock geht keine Phasenschiene ab, alte Verteiler werden umgestellt', () => {
+  const { f, d } = setup(), zu = V.addPart(f, d, 'zuleit'), ls = [0, 1, 2, 3, 4].map(() => V.addPart(f, d, 'ls')), ph = () => ls.map(p => V.feedOf(p, V.feeds(f, d.id)).ph[0]).join(), fromZ = () => V.wiresOf(f, d.id).filter(w => w.a.p === zu.id && w.ader[0] === 'L'); V.autoWire(f, d);
+  assert.equal(ph(), 'L1,L2,L3,L1,L2'); assert.ok(fromZ().every(w => !w.kind && !V.isBar(f, w))); assert.equal(fromZ().length, 3); assert.equal(V.bars(f, d.id).length, 1); assert.ok(V.bars(f, d.id)[0].pins.every(q => q.p.type === 'ls')); assert.ok(!V.freeBlock(f, d.id, true));
+  // So sah es vorher aus: alle Abgänge per Schiene am Klemmblock
+  for (const w of V.wiresOf(f, d.id)) if (w.ader[0] === 'L') { w.a = { p: zu.id, k: 'u' + w.ader[1] }; w.kind = 'sch'; } assert.equal(V.bars(f, d.id).length, 0); const n = f.wires.length, was = ph();
+  assert.ok(V.freeBlock(f, d.id, true)); assert.ok(V.freeBlock(f, d.id)); assert.equal(f.wires.length, n); assert.equal(ph(), was); assert.equal(fromZ().length, 3); assert.ok(V.isAuto(f, d)); assert.deepEqual(V.shorts(f, d.id), []); assert.ok(f.wires.every(w => clean('wire', w))); assert.ok(!V.freeBlock(f, d.id));
+});

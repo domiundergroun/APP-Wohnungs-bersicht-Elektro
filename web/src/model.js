@@ -284,7 +284,8 @@ export function linePath3(f, l, holes) { // {x,y,z} inklusive der senkrechten St
   const runs = pts.slice(1).map((q, i) => {
     const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
     if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c, true]; }
-    const a = base(i), b = base(i + 1); return onWall(p) && !onWall(q) ? [b, b] : onWall(q) && !onWall(p) ? [a, a] : [a, b];
+    const a = base(i), b = base(i + 1), k = onWall(p) && !onWall(q) ? b : onWall(q) && !onWall(p) ? a : null; if (k != null) return [k, k];
+    return top && Math.abs(a - b) <= NEAR ? [Math.min(a, b), Math.min(a, b)] : [a, b]; // waagerecht, auch wenn die Leitung an der nächsten Wand weiter vorn liegt
   });
   const put = (q, h) => { const o = out.at(-1); if (!o || Math.hypot(o.x - q.x, o.y - q.y) > .05 || Math.abs(o.z - h) > 1) out.push({ x: q.x, y: q.y, z: h }); };
   // Abschnitt zwischen zwei Bauteilen an der Wand desselben Raums: Weg in der unteren Zone suchen

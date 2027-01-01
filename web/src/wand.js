@@ -63,6 +63,8 @@ function device(q, H, u, C) {
   if (!t.real) for (let k = 0; k < (halfGang(t.id) ? n : 1); k++) {
     const x = q.at[0] + k * 7, z = y + q.h / 2;
     if (/^steckdose/.test(t.id)) g.push(`<circle cx="${x}" cy="${z}" r="2.7"/><circle cx="${x - 1}" cy="${z}" r=".45" fill="${c}"/><circle cx="${x + 1}" cy="${z}" r=".45" fill="${c}"/>`);
+    else if (/^cee/.test(t.id)) g.push(`<circle cx="${x}" cy="${z + 1}" r="${q.w * .4}"/>` + [0, 72, 144, 216, 288].map(a => `<circle cx="${x + Math.sin(a * Math.PI / 180) * q.w * .22}" cy="${z + 1 - Math.cos(a * Math.PI / 180) * q.w * .22}" r=".55" fill="${c}"/>`).join(''));
+    else if (t.id === 'wallbox') g.push(`<path d="M${x + 2.5} ${z - 9}l-6 9.5h4.5l-3 8.5l7.5 -11h-4.5z" fill="${c}" fill-opacity=".35"/>`);
     else if (t.sw || t.id === 'jalousie') g.push(`<rect x="${x - 2.7}" y="${z - 2.7}" width="5.4" height="5.4"/>${t.n === 2 ? `<path d="M${x} ${z - 2.7}v5.4"/>` : ''}`);
     else if (t.cat === 'daten') g.push(`<rect x="${x - 2.2}" y="${z - 1.4}" width="4.4" height="2.8" fill="${c}" fill-opacity=".35"/>`);
     else if (t.cat === 'wasser') g.push(`<circle cx="${x}" cy="${z}" r="${Math.min(q.w, q.h) * .3}" fill="${t.tint ?? c}" fill-opacity=".5"/>`);

@@ -22,7 +22,7 @@ export function checkFloor(f, std = STD) {
   const out = [], holes = wallHoles(f), tubs = f.devices.filter(d => d.type === 'dusche' || d.type === 'wanne');
   for (const d of f.devices) {
     const r = byId(f.rooms, d.room), t = DEV[d.type]; if (!r) continue;
-    if (isSocket(d) && d.z < NORM.nassHoch) for (const b of tubs) if (b.room === d.room) { const g = gap(f, b, devPos(f, d)); if (g < NORM.nass) { out.push({ dev: d, bad: true, text: `${t.name} nur ${cm(Math.round(g))} cm neben ${b.type === 'dusche' ? 'der Dusche' : 'der Wanne'}`, why: 'Mindestens 60 cm Abstand bis 2,25 m Höhe (DIN VDE 0100-701)' }); break; } }
+    if ((isSocket(d) || d.type.startsWith('cee')) && d.z < NORM.nassHoch) for (const b of tubs) if (b.room === d.room) { const g = gap(f, b, devPos(f, d)); if (g < NORM.nass) { out.push({ dev: d, bad: true, text: `${t.name} nur ${cm(Math.round(g))} cm neben ${b.type === 'dusche' ? 'der Dusche' : 'der Wanne'}`, why: 'Mindestens 60 cm Abstand bis 2,25 m Höhe (DIN VDE 0100-701)' }); break; } }
     if (d.edge == null || t.real) continue; const m = measure(f, d, holes), e = `${r.id}:${m.e}`;
     if (t.sw && hzOf(d.type) === 'schalter') {
       const doors = (holes[e] ?? []).filter(h => h.o.type !== 'terrasse' && (h.o.type === 'tuer' || h.o.type === 'tuer2' || h.o.type === 'haustuer' || h.o.type === 'schiebe')).map(h => (m.b <= h.x0 + .5 ? { h, dir: -1, dist: h.x0 - m.b } : { h, dir: 1, dist: m.a - h.x1 })).filter(q => q.dist >= -.5 && q.dist <= 60).sort((a, b) => a.dist - b.dist), q = doors[0];

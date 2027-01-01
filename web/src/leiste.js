@@ -4,7 +4,8 @@ const dev = cat => Object.keys(DEV).filter(k => DEV[k].cat === cat), line = (...
 export const DOCK = [
   { id: 'raum', icon: 'room', name: 'Räume', tabs: [{ id: 'raum', name: 'Räume', room: true }, { id: 'open', name: 'Türen und Fenster', open: Object.keys(OPEN) }] },
   { id: 'strom', icon: 'plug', name: 'Elektro', std: true, tabs: [
-    { id: 'dosen', name: 'Steckdosen', dev: ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_fr', 'steckdose_usb', 'bodendose', 'herd400', 'festanschluss', 'wallbox'] },
+    { id: 'dosen', name: 'Steckdosen', dev: ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_fr', 'steckdose_usb', 'bodendose', 'festanschluss'] },
+    { id: 'kraft', name: 'Starkstrom', dev: ['wallbox', 'cee16', 'cee32', 'herd400'] },
     { id: 'schalter', name: 'Schalter', dev: ['aus', 'wechsel', 'serie', 'kreuz', 'taster', 'dimmer', 'jalousie', 'schluessel', 'melder', 'thermostat'] },
     { id: 'licht', name: 'Licht', dev: dev('licht') }, { id: 'netz', name: 'Netzwerk', dev: dev('daten') }, { id: 'eline', name: 'Leitungen', line: line('strom', 'daten') },
     { id: 'emehr', name: 'Weiteres', dev: ['dose', 'verteiler', 'zaehler', 'erdung', 'rauch', 'sprech', 'klingel'] }] },

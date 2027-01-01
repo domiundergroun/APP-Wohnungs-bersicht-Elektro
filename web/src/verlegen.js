@@ -7,7 +7,7 @@ import { byId, uid, devPos, wallHoles, wallLeg, OUTER } from './model.js';
 
 const FIRST = 3, LANE = 3; // Abstand der ersten Leitung zur Wand und der Leitungen untereinander im Plan
 const SOCKET = 'nym315'; // Steckdosenkreise in Wohnungen: NYM-J 3×1,5 mit 16 A
-const OWN = { herd400: 'nym525', wallbox: 'nym525', boiler: 'nym525', waermepumpe: 'nym525' }; // große Verbraucher mit eigener Zuleitung
+const OWN = { herd400: 'nym525', wallbox: 'nym525', cee16: 'nym525', cee32: 'nym56', boiler: 'nym525', waermepumpe: 'nym525' }; // große Verbraucher mit eigener Zuleitung
 const LOADS = new Set(['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_fr', 'steckdose_usb', 'bodendose', 'festanschluss', 'jalousie', 'schluessel', 'dose']);
 const isSwitch = d => !!DEV[d.type].sw || d.type === 'melder', isLamp = d => DEV[d.type].cat === 'licht', pair = d => ['wechsel', 'kreuz', 'dimmer', 'taster', 'melder'].includes(d.type);
 export const isPower = l => l.type.startsWith('nym');

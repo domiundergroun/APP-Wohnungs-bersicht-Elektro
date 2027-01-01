@@ -4,7 +4,7 @@ import { DEV, CATS, LINES } from './catalog.js';
 import { materials, linePath3, byId } from './model.js';
 import { fmt } from './util.js';
 import { isPanel, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
-import { needsPower, powered } from './verlegen.js';
+import { wantsPower, powered } from './verlegen.js';
 import { cableType } from './leitungen.js';
 
 const DEEP = 'Schalterdose unterputz, 60 mm, tief', FLAT = 'Schalterdose unterputz, 60 mm, flach';
@@ -39,7 +39,7 @@ const add = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n), join = (...w) => w.f
 /** Rahmen: Was auf gleicher Höhe im Dosenraster nebeneinander sitzt, teilt sich einen. Ergebnis: Anzahl je Größe. */
 export function frames(f) {
   const out = new Map(), by = new Map();
-  for (const d of f.devices) { const n = USE[d.type]?.gangs; if (!n) continue; if (d.edge == null) { add(out, n); continue; } const k = d.room + ':' + d.edge; (by.get(k) ?? by.set(k, []).get(k)).push({ d, n }); }
+  for (const d of f.devices) { const n = USE[d.type]?.gangs; if (!n || d.bau) continue; if (d.edge == null) { add(out, n); continue; } const k = d.room + ':' + d.edge; (by.get(k) ?? by.set(k, []).get(k)).push({ d, n }); }
   for (const l of by.values()) {
     l.sort((a, b) => a.d.z - b.d.z || a.d.off - b.d.off);
     for (const row of l.reduce((r, q) => { const c = r.at(-1); if (c && Math.abs(c[0].d.z - q.d.z) < 1) c.push(q); else r.push([q]); return r; }, [])) {
@@ -61,9 +61,9 @@ export function clips(f, l) {
 const clampSize = n => (n <= 2 ? 2 : n <= 3 ? 3 : 5);
 /** Verbindungsklemmen: je Schalterdose, Abzweigdose und Leuchte eine für L, N und PE. So viele Adern, wie Leitungen ankommen, bei L und an Leuchten eine mehr. */
 function clamps(f, out) {
-  const n = new Map(); for (const l of f.lines) if (l.type.startsWith('nym')) l.pts.forEach((p, i) => { if (p.dev) add(n, p.dev, i && i < l.pts.length - 1 ? 2 : 1); });
+  const n = new Map(); for (const l of f.lines) if (l.type.startsWith('nym') && !l.bau) l.pts.forEach((p, i) => { if (p.dev) add(n, p.dev, i && i < l.pts.length - 1 ? 2 : 1); });
   for (const d of f.devices) {
-    const lamp = DEV[d.type].cat === 'licht', sw = !!DEV[d.type].sw || d.type === 'jalousie', c = Math.max(n.get(d.id) ?? 0, sw ? 2 : 1); if (!lamp && !sw && d.type !== 'dose') continue;
+    if (d.bau) continue; const lamp = DEV[d.type].cat === 'licht', sw = !!DEV[d.type].sw || d.type === 'jalousie', c = Math.max(n.get(d.id) ?? 0, sw ? 2 : 1); if (!lamp && !sw && d.type !== 'dose') continue;
     for (const size of lamp ? [c + 1, c + 1, c + 1] : sw ? [c + 1, c, c] : [c, c, c]) add(out, size > 5 ? 8 : clampSize(size));
   }
 }
@@ -100,13 +100,13 @@ export function materialList(p) {
     for (const [k, q] of Object.entries(u.parts)) add(g, k, q * n); if (u.box) add(box, u.box, n * (u.gangs || 1));
   }
   for (const [t, n] of Object.entries(m.dev)) if (isCee(t)) add(group.s, DEV[t].name, n);
-  let bare = 0;
+  let bare = 0, old = 0;
   for (const f of p.floors) {
-    for (const [k, n] of frames(f)) add(frame, k, n); clamps(f, klem); const on = powered(f); bare += f.devices.filter(d => needsPower(d) && !on.has(d.id)).length;
-    for (const l of f.lines) if (l.type !== 'rohr' && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
+    for (const [k, n] of frames(f)) add(frame, k, n); clamps(f, klem); const on = powered(f); bare += f.devices.filter(d => wantsPower(d) && !on.has(d.id)).length; old += f.devices.filter(d => d.bau).length;
+    for (const l of f.lines) if (!l.bau && l.type !== 'rohr' && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
   }
   put('Unterputzdosen', pcs(box, n => (n === DEEP ? 'bei Trockenbau als Hohlwanddose' : 'bei Trockenbau als Hohlwanddose, tief geht auch')));
-  put('Steckdosen und Auslässe', pcs(group.s)); put('Schalter und Regler', pcs(group.w)); put('Datendosen', pcs(group.d));
+  put('Steckdosen und Auslässe', pcs(group.s)); put('Schalter und Regler', pcs(group.w)); put('Netzwerk- und Antennendosen', pcs(group.d));
   put('Rahmen', [...frame].sort((a, b) => a[0] - b[0]).map(([k, qty]) => ({ name: `Abdeckrahmen ${k}-fach`, qty, unit: 'Stück', hint: '' })));
   // Alles ohne eigene Zutaten bleibt als fertiges Bauteil stehen
   const rest = new Map(), size = new Map(); for (const [t, n] of Object.entries(m.dev)) if (!USE[t] && !isCee(t) && !isPanel({ type: t }) && isMaterial(t)) { const c = DEV[t].cat === 'geraet' ? 'strom' : DEV[t].cat; (rest.get(c) ?? rest.set(c, new Map()).get(c)).set(DEV[t].name, n); }
@@ -114,14 +114,14 @@ export function materialList(p) {
   put('Weitere Elektrobauteile', pcs(el)); for (const c of ['licht', 'daten']) { if (rest.has(c)) put(c === 'daten' ? 'Netzwerkgeräte' : CATS[c].name, pcs(rest.get(c))); rest.delete(c); }
   const line = cats => Object.entries(m.line).filter(([t]) => cats.includes(LINES[t].cat)).map(([t, n]) => ({ name: LINES[t].name, qty: spare(n), unit: 'm', hint: `gezeichnet ${fmt(n, 1)} m, plus 10 %` }));
   // Die berechnete Zuleitung ist nicht gezeichnet, ihre Länge steht am Klemmblock
-  const sup = new Map(); for (const f of p.floors) for (const d of f.devices) { const z = d.type === 'verteiler' && blockOf(f, d.id), len = z && readSupply(z).m; if (len > 0) add(sup, cableType(z.cable), len); }
+  const sup = new Map(); for (const f of p.floors) for (const d of f.devices) { const z = d.type === 'verteiler' && !d.bau && blockOf(f, d.id), len = z && readSupply(z).m; if (len > 0) add(sup, cableType(z.cable), len); }
   put('Leitungen', [...line(['strom', 'daten']), ...[...sup].map(([name, n]) => ({ name: `Zuleitung ${name}`, qty: spare(n), unit: 'm', hint: `berechnet für ${fmt(n, 1)} m, plus 10 %` }))]);
   put('Befestigung und Verbindung', [...[...clip].map(([t, n]) => ({ name: `Nagelschelle für ${LINES[t].name.replace(/^(Strom|Netzwerk|Telefon) /, '')}`, qty: ten(n), unit: 'Stück', hint: 'alle 30 cm, senkrecht alle 40 cm, plus 10 %' })),
     ...[...klem].sort((a, b) => a[0] - b[0]).map(([k, n]) => ({ name: `Verbindungsklemme, ${k} Leiter`, qty: ten(n), unit: 'Stück', hint: 'Schätzung, plus 10 %' }))]);
 
-  const parts = new Map(), wire = new Map(), fer = new Map(), twin = new Map(), rail = new Map(); let blank = 0, caps = 0, nRail = 0; const guess = [], gap = [];
+  const parts = new Map(), wire = new Map(), fer = new Map(), twin = new Map(), rail = new Map(); let blank = 0, caps = 0, nRail = 0; const guess = [], gap = [], kept = [];
   for (const f of p.floors) for (const d of f.devices.filter(isPanel)) {
-    const ps = partsOf(f, d.id); add(size, `${DEV[d.type].name}${d.type === 'verteiler' || ps.length ? `, ${rowsOf(d)} ${rowsOf(d) === 1 ? 'Reihe' : 'Reihen'} mit je ${teOf(d)} TE` : ''}`); if (!ps.length) continue;
+    const ps = partsOf(f, d.id); if (d.bau) { if (d.bau === 'alt' && ps.length) kept.push(panelName(d)); continue; } add(size, `${DEV[d.type].name}${d.type === 'verteiler' || ps.length ? `, ${rowsOf(d)} ${rowsOf(d) === 1 ? 'Reihe' : 'Reihen'} mit je ${teOf(d)} TE` : ''}`); if (!ps.length) continue;
     for (const q of ps) add(parts, join(longName(q), q.brand, q.art)); blank += Math.max(0, rowsOf(d) * teOf(d) - ps.reduce((s, q) => s + q.w, 0)); nRail += ps.filter(q => q.type === 'fi').length;
     const w = panelWiring(f, d); if (!w.own && w.wire.size) guess.push(panelName(d)); if (w.own && w.open.length) gap.push(`${panelName(d)}: ${w.open.map(q => q.name || longName(q)).join(', ')}`);
     for (const [k, n] of w.wire) add(wire, k, n); for (const [k, n] of w.ferrules) add(fer, k, n); for (const [k, n] of w.twin) add(twin, k, n); for (const r of w.rails) { add(rail, `Phasenschiene ${r.ph}-polig, ${mm2(r.mm)}, ${r.te} TE`); caps += 2; }
@@ -134,6 +134,8 @@ export function materialList(p) {
     ...num(twin).map(([mm, n]) => ({ name: `Zwillings-Aderendhülse 2 × ${mm2(mm)}`, qty: ten(n), unit: 'Stück', hint: `${n} Klemmen mit zwei Adern, plus 10 %` }))]);
   put('Wasser- und Heizungsleitungen', line(['wasser', 'heizung']));
   for (const [c, l] of rest) put(CATS[c].name, pcs(l));
+  if (old) notes.push('Gezählt ist nur, was neu dazukommt. Bestand und was wegkommt stehen nicht in der Liste.');
+  if (kept.length) notes.push(`${kept.join(', ')}: gehört zum Bestand. Neue Bauteile darin stehen nicht in der Liste.`);
   if (bare) notes.push(`${bare} ${bare === 1 ? 'Bauteil hat' : 'Bauteile haben'} noch keine Stromleitung. Leitungen, Nagelschellen und Klemmen dafür fehlen in der Liste.`);
   if (guess.length) notes.push(`${guess.join(', ')}: noch nicht verdrahtet. Draht, Hülsen und Phasenschienen sind nach dem üblichen Aufbau gerechnet.`);
   if (gap.length) notes.push(`Noch nicht angeschlossen, Draht dafür fehlt in der Liste: ${gap.join('; ')}.`);

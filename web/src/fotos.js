@@ -5,6 +5,7 @@ import { DEV, OPEN } from './catalog.js';
 import { OUTER } from './model.js';
 import { bbox, edge, onEdge, clamp } from './geom.js';
 import { drawFloor, CSS } from './plan2d.js';
+import { viewOf } from './umbau.js';
 import { $, esc, fmt, m2 } from './util.js';
 
 const day = t => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -54,7 +55,7 @@ export function setupPhotos(app, ui) {
     const l = [...n].map(([k, c]) => (c > 1 ? `${c} × ${k}` : k)); return l.slice(0, 4).join(', ') + (l.length > 4 ? ' und mehr' : '');
   }
   function map(r) {
-    const f = F(), W = 360, H = 230, pad = 46, b = bbox(r.pts), s = Math.min((W - pad * 2) / b.w, (H - pad * 2) / b.h), px = 1 / s, mine = o => o.room === r.id, sub = { ...f, rooms: [r], openings: f.openings.filter(mine), devices: f.devices.filter(d => mine(d) && d.edge != null), lines: [] };
+    const f = viewOf(app.project, F(), 'neu'), W = 360, H = 230, pad = 46, b = bbox(r.pts), s = Math.min((W - pad * 2) / b.w, (H - pad * 2) / b.h), px = 1 / s, mine = o => o.room === r.id, sub = { ...f, rooms: [r], openings: f.openings.filter(mine), devices: f.devices.filter(d => mine(d) && d.edge != null), lines: [] };
     const has = new Set(M.wallPhotos(f, r.id).map(o => o.edge)), t = 24 * px;
     const wall = (_, i) => { const e = edge(r.pts, i), on = i === S.edge, k = Math.min(OUTER, t) / 2, c = onEdge(e, e.len / 2, -(OUTER + 15 * px)), a = onEdge(e, 0, -k), z = onEdge(e, e.len, -k), col = on ? '#B84A10' : has.has(i) ? '#E2661F' : '#566870';
       return `<g data-wall="${i}" role="button" aria-label="Wand ${i + 1}" aria-pressed="${on}"><path d="M${a.x} ${a.y}L${z.x} ${z.y}" stroke="transparent" stroke-width="${46 * px}"/>${on || has.has(i) ? `<path d="M${a.x} ${a.y}L${z.x} ${z.y}" stroke="${col}" stroke-width="${(on ? 9 : 5) * px}"/>` : ''}<circle cx="${c.x}" cy="${c.y}" r="${13 * px}" fill="${on ? col : '#fff'}" stroke="${col}" stroke-width="${2 * px}"/><text x="${c.x}" y="${c.y}" font-size="${14 * px}" font-weight="600" fill="${on ? '#fff' : col}">${i + 1}</text></g>`; };

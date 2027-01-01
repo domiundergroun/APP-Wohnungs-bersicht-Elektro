@@ -17,7 +17,7 @@ export function setupPanel(app, ui) {
   const { dialog, closeDialog, field, toast, ic, root, edit, travel, setFloor, inUse } = ui;
   let S = null; // { id, tab, sel, wsel, from, slot, zoom, draft, photo, marks }
   const proto = setupProtocol(app, ui);
-  const el = () => $('#vt'), may = () => S?.draft || !app.rec || app.mayNew('part');
+  const el = () => $('#vt'), may = () => S?.draft || app.mayNew('part');
   const F = () => (S.draft ? S.draft.f : app.floor), D = () => M.byId(F().devices, S.id), sel = () => M.byId(F().parts ?? [], S.sel);
   const change = fn => { if (S.draft) { fn(F()); draw(); } else edit(fn); };
 

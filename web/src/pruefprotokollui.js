@@ -10,7 +10,7 @@ const TAG = { ok: 'grn', bad: 'red', open: '', skip: '' };
 
 export function setupProtocol(app, { dialog, closeDialog, toast, ic, root, edit, travel }) {
   let S = null; // { id, tab, sel, key }
-  const el = () => $('#mp'), may = () => !app.rec || app.mayNew('test'), F = () => app.floor, D = () => M.byId(F()?.devices ?? [], S.id), part = () => (S.sel ? M.byId(F().parts ?? [], S.sel) : null);
+  const el = () => $('#mp'), may = () => app.mayNew('test'), F = () => app.floor, D = () => M.byId(F()?.devices ?? [], S.id), part = () => (S.sel ? M.byId(F().parts ?? [], S.sel) : null);
   const put = (p, k, v) => { let ok = true; if (k in P.VALUES && !P.parse(k, v)) ok = false; else edit(f => { P.put(f, M.byId(f.devices, S.id), p === '@' ? '@' : M.byId(f.parts, p.id), k, v); }); return ok; };
   function open(id) { S = { id, tab: 'mess', sel: null }; draw(); }
   function close() { S = null; el()?.remove(); }

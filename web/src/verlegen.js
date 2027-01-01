@@ -12,8 +12,11 @@ const LOADS = new Set(['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 's
 const isSwitch = d => !!DEV[d.type].sw || d.type === 'melder', isLamp = d => DEV[d.type].cat === 'licht', pair = d => ['wechsel', 'kreuz', 'dimmer', 'taster', 'melder'].includes(d.type);
 export const isPower = l => l.type.startsWith('nym');
 export const needsPower = d => isSwitch(d) || isLamp(d) || LOADS.has(d.type) || Object.hasOwn(OWN, d.type);
-export const powered = f => new Set(f.lines.filter(l => LINES[l.type].cat === 'strom').flatMap(l => l.pts.map(p => p.dev).filter(Boolean)));
-export const sourceOf = f => f.devices.find(d => d.type === 'verteiler' && d.edge != null && byId(f.rooms, d.room)) ?? f.devices.find(d => d.type === 'zaehler' && d.edge != null && byId(f.rooms, d.room));
+/** Was die App anschließen soll: nur Neues. Bestand behält seine Leitungen, und wo der Verlauf unbekannt ist, rät sie nicht. */
+export const wantsPower = d => needsPower(d) && !d.bau && !d.blind;
+export const powered = f => new Set(f.lines.filter(l => l.bau !== 'weg' && LINES[l.type].cat === 'strom').flatMap(l => l.pts.map(p => p.dev).filter(Boolean)));
+// Ein neuer Verteiler geht vor dem alten
+export const sourceOf = f => { const ok = f.devices.filter(d => d.bau !== 'weg' && d.edge != null && byId(f.rooms, d.room)).sort((a, b) => !!a.bau - !!b.bau); return ok.find(d => d.type === 'verteiler') ?? ok.find(d => d.type === 'zaehler'); };
 
 // ---------- Wege an den Wänden: ein Ort ist {r: Raum, e: Wand, off: Abstand vom Wandanfang}, ein Weg eine Liste gerader Stücke {r, e, a, b} ----------
 const spot = (f, d) => { const r = byId(f.rooms, d.room), e = d.edge % r.pts.length; return { r, e, off: Math.max(0, Math.min(d.off, edge(r.pts, e).len)) }; };
@@ -66,7 +69,7 @@ function ways(f, from, goals) {
 const meet = (A, B, o) => { const a = onEdge(A, 0, o), b = onEdge(B, 0, o), c = A.d.x * B.d.y - A.d.y * B.d.x; if (Math.abs(c) < .05) return onEdge(B, 0, o); const k = ((b.x - a.x) * B.d.y - (b.y - a.y) * B.d.x) / c; return { x: a.x + A.d.x * k, y: a.y + A.d.y * k }; };
 function lanes(f, skip) { // welche Spuren an welcher Wand schon belegt sind
   const used = new Map(), key = (r, e) => r.id + ':' + e, take = (r, e, a, b, lane) => { const k = key(r, e); if (!used.has(k)) used.set(k, []); used.get(k).push({ a: Math.min(a, b), b: Math.max(a, b), lane }); };
-  for (const l of f.lines) if (!skip.has(l)) for (let i = 1; i < l.pts.length; i++) for (const r of f.rooms) r.pts.forEach((_, e) => { const E = edge(r.pts, e), p = project(l.pts[i - 1], E), q = project(l.pts[i], E);
+  for (const l of f.lines) if (!skip.has(l) && l.bau !== 'weg') for (let i = 1; i < l.pts.length; i++) for (const r of f.rooms) r.pts.forEach((_, e) => { const E = edge(r.pts, e), p = project(l.pts[i - 1], E), q = project(l.pts[i], E);
     if (Math.abs(p.dn - q.dn) < 1 && p.dn > -1 && p.dn < 25 && Math.min(p.off, q.off) < E.len && Math.max(p.off, q.off) > 0) take(r, e, p.off, q.off, Math.max(0, Math.round((p.dn - FIRST) / LANE))); });
   return { take, free: runs => { for (let n = 0; ; n++) if (!runs.some(q => used.get(key(q.r, q.e))?.some(u => u.lane === n && Math.min(Math.max(q.a, q.b), u.b) - Math.max(Math.min(q.a, q.b), u.a) > 1))) return n; } };
 }
@@ -95,12 +98,12 @@ export function layBetween(f, type, a, b, note = '') {
 export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true } = {}) {
   const box = sourceOf(f); if (!box) return null; const inRoom = new Set(rooms.map(r => r.id)), todo = [...rooms], before = f.lines.length;
   let gone = 0; if (fresh) {
-    const at = new Map(f.devices.map(d => [d.id, d])), hit = l => isPower(l) && may(l) && l.pts.some(p => p.dev && p.dev !== box.id && inRoom.has(at.get(p.dev)?.room)), old = f.lines.filter(hit); gone = old.length;
+    const at = new Map(f.devices.map(d => [d.id, d])), hit = l => isPower(l) && !l.bau && may(l) && l.pts.some(p => p.dev && p.dev !== box.id && inRoom.has(at.get(p.dev)?.room)), old = f.lines.filter(hit); gone = old.length;
     f.lines = f.lines.filter(l => !old.includes(l));
     for (const l of old) for (const p of l.pts) { const r = byId(f.rooms, at.get(p.dev)?.room); if (r && p.dev !== box.id && !todo.includes(r)) todo.push(r); } // Räume, deren Leitung mit wegfiel
   }
   const holes = wallHoles(f), have = powered(f), feeds = [], local = [], lost = [], start = spot(f, box);
-  const items = todo.map(r => { const ds = f.devices.filter(d => d.room === r.id && needsPower(d)), wall = ds.filter(d => d.edge != null); return { r, ds, wall, free: ds.filter(d => d.edge == null).map(d => ({ d, p: { x: d.x, y: d.y }, land: landings(r, d) })) }; });
+  const items = todo.map(r => { const ds = f.devices.filter(d => d.room === r.id && wantsPower(d)), wall = ds.filter(d => d.edge != null); return { r, ds, wall, free: ds.filter(d => d.edge == null).map(d => ({ d, p: { x: d.x, y: d.y }, land: landings(r, d) })) }; });
   const goals = new Map([[box, start]]), goal = d => { if (!goals.has(d)) goals.set(d, spot(f, d)); return goals.get(d); };
   const W = ways(f, start, items.flatMap(i => [...i.wall.map(goal), ...i.free.flatMap(q => q.land)]));
   for (const { r, wall, free } of items) {

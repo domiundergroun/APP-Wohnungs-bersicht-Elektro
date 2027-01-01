@@ -91,14 +91,17 @@ export function offsetPoly(pts, t) { // nach außen, auf Gehrung
 const ring = pts => [pts.map(p => [p.x, p.y])];
 const back = r => r.slice(0, -1).map(([x, y]) => ({ x, y }));
 // Wandfläche = Vereinigung der versetzten Räume minus Räume → [{outer, holes}]
-export function wallArea(rooms, t) {
+// gaps: Flächen, an denen keine Wand steht
+export function wallArea(rooms, t, gaps = []) {
   if (!rooms.length) return [];
   try {
     const all = pc.union(...rooms.map(r => ring(offsetPoly(r.pts, t))));
-    return pc.difference(all, ...rooms.map(r => ring(r.pts)))
+    return pc.difference(all, ...rooms.map(r => ring(r.pts)), ...gaps.map(ring))
       .map(p => ({ outer: back(p[0]), holes: p.slice(1).map(back) }));
   } catch { return []; }
 }
+/** Raum minus Streifen: die Teile, die übrig bleiben, im Uhrzeigersinn. Krümel unter 0,25 m² fallen weg. */
+export function cutStrip(pts, strip) { try { return pc.difference(ring(pts), ring(strip)).map(p => clockwise(back(p[0]))).filter(p => Math.abs(area(p)) > 2500); } catch { return []; } }
 export function outerRings(rooms, t) {
   if (!rooms.length) return [];
   try { return pc.union(...rooms.map(r => ring(offsetPoly(r.pts, t)))).map(p => clockwise(back(p[0]))); }

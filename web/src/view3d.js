@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { edge, onEdge, cutWall, wallArea, outerRings, bbox, inside, labelPoint, project, clamp, area, segDist } from './geom.js';
 import { DEV, OPEN, LINES } from './catalog.js';
 import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER } from './model.js';
+import { viewOf } from './umbau.js';
+import { GLOW } from './verbund.js';
 import { buildDevice, box, MAT } from './meshes3d.js';
 import { floorMat } from './textures.js';
 
@@ -89,7 +91,7 @@ export class View3D {
   build() {
     this.dispose(); this.anims = []; this.roomMats = {}; this.lamps = [];
     const p = this.app.project, ai = p.floors.indexOf(this.app.floor), walk = this.mode === 'walk'; let base = 0; this.base = 0;
-    p.floors.forEach((f, i) => {
+    p.floors.forEach((raw, i) => { const f = viewOf(p, raw, this.app.stand === 'alt' ? 'alt' : 'neu'); // „Alles“ zeigt in 3D den Stand nach dem Umbau
       if (i === ai) this.base = base;
       if (walk ? i === ai : i <= ai) { const g = new THREE.Group(); g.position.y = base / 100; this.root.add(g); this.buildFloor(f, g, i === ai); }
       base += floorHeight(f) + SLAB;
@@ -114,8 +116,7 @@ export class View3D {
       this.own(Q.geo(), mats.wall, g, { mat: 1 }); this.own(fl.geo(), mats.floor, g, { mat: 1 });
       if (walk) this.own(ce.geo(), mats.ceil, g, { mat: 1 });
     }
-    const wa = wallArea(f.rooms, OUTER);
-    if (!walk) { const cap = new Quads(); wa.forEach(a => cap.poly(a.outer, a.holes, H, true)); if (cap.i.length) this.own(cap.geo(), this.capMat ??= new THREE.MeshStandardMaterial({ color: '#33474F', roughness: .8 }), g, { cast: false }); }
+    if (!walk) { const cap = new Quads(); wallArea(f.rooms, OUTER, f.openings.filter(o => o.type === 'wand').map(o => this.gap(f, o))).forEach(a => cap.poly(a.outer, a.holes, H, true)); if (cap.i.length) this.own(cap.geo(), this.capMat ??= new THREE.MeshStandardMaterial({ color: '#33474F', roughness: .8 }), g, { cast: false }); }
     // Bodenplatte unter den Wänden, damit Türschwellen und Außenkanten sauber schließen
     outerRings(f.rooms, OUTER).forEach(r => { base.poly(r, [], -1, true); r.forEach((_, i) => { const e = edge(r, i); wallQuad(base, e, { x0: 0, x1: e.len, z0: -SLAB, z1: -1 }, 0, { x: -e.n.x, y: -e.n.y }); }); });
     if (base.i.length) this.own(base.geo(), this.baseMat ??= new THREE.MeshStandardMaterial({ color: '#8C8A82', roughness: .8 }), g);
@@ -131,25 +132,30 @@ export class View3D {
     const L = this.app.layers;
     for (const d of f.devices) {
       const t = DEV[d.type]; if (L[t.cat] === false) continue;
-      const lm = t.light ? this.lampOff.clone() : null, o = buildDevice(d, lm), p = devPos(f, d), rm = byId(f.rooms, d.room), h = rm?.height ?? H;
+      const glow = active && this.app.glow?.has(d.id), lm = t.light ? this.lampOff.clone() : null, o = buildDevice(d, lm), p = devPos(f, d), rm = byId(f.rooms, d.room), h = rm?.height ?? H;
       o.position.copy(V(p.x, t.mount === 'ceiling' ? h : t.mount === 'floor' ? 0 : d.z, p.y)); o.rotation.y = -p.rot; o.userData.pick = { kind: 'devices', id: d.id }; g.add(o);
-      if (t.light) this.lamps.push({ room: d.room, floor: active, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
-      if (active && this.app.sel?.id === d.id) this.mark(o, g);
+      if (t.light) this.lamps.push({ glow, room: d.room, floor: active, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
+      if (glow) this.mark(o, g, GLOW); else if (active && this.app.sel?.id === d.id) this.mark(o, g);
     }
     if (this.showLines && L.lines !== false) this.lines(f, g);
     if (active) this.colliders(f);
   }
-  mark(o, g) { o.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o); b.expandByScalar(.02); const h = new THREE.Box3Helper(b, '#FF6A1A'); h.material.depthTest = false; h.renderOrder = 9; this.root.add(h); void g; }
+  mark(o, g, c = '#FF6A1A') { o.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o); b.expandByScalar(.02); const h = new THREE.Box3Helper(b, c); h.material.depthTest = false; h.renderOrder = 9; this.root.add(h); void g; }
   shell(f, g, H) { // Außenfassade mit Fensterlöchern
     const Q = new Quads();
     for (const ring of outerRings(f.rooms, OUTER)) ring.forEach((_, i) => {
       const e = edge(ring, i), hs = [];
-      for (const o of f.openings) { const r = byId(f.rooms, o.room), w = edge(r.pts, o.edge); if (w.n.x * e.n.x + w.n.y * e.n.y < .99 || neighbor(f, o)) continue; const q = project(onEdge(w, o.off), e); if (Math.abs(q.dn - OUTER) < 3 && q.off > 0 && q.off < e.len) hs.push({ x0: q.off - o.w / 2, x1: q.off + o.w / 2, z0: o.sill, z1: o.sill + o.h }); }
+      for (const o of f.openings) { const r = byId(f.rooms, o.room), w = edge(r.pts, o.edge); if (w.n.x * e.n.x + w.n.y * e.n.y < .99 || neighbor(f, o)) continue; const q = project(onEdge(w, o.off), e); if (Math.abs(q.dn - OUTER) < 3 && q.off > 0 && q.off < e.len) hs.push({ x0: q.off - o.w / 2, x1: q.off + o.w / 2, z0: o.sill, z1: o.type === 'wand' ? H : o.sill + o.h }); }
       for (const c of cutWall(e.len, H, hs)) wallQuad(Q, e, c, 0, { x: -e.n.x, y: -e.n.y });
     });
     if (Q.i.length) this.own(Q.geo(), this.shellMat ??= new THREE.MeshStandardMaterial({ color: '#E8E2D4', roughness: .95 }), g);
   }
+  /** Grundfläche eines fehlenden Wandstücks. */
+  gap(f, o) { const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge % r.pts.length), D = Math.max(neighbor(f, o)?.gap ?? OUTER, 1), a = o.off - o.w / 2, b = o.off + o.w / 2; return [onEdge(e, a), onEdge(e, b), onEdge(e, b, -D), onEdge(e, a, -D)]; }
   opening(f, o, g, rev) {
+    if (o.type === 'wand') { // Boden und Decke laufen durch, an den Enden bleibt die Stirnseite der Wand
+      const r = byId(f.rooms, o.room), q = this.gap(f, o), m = this.roomMats[r.id], fl = new Quads(), ce = new Quads(), e = edge(r.pts, o.edge % r.pts.length), up = z => p => V(p.x, z, p.y), n = new THREE.Vector3(e.d.x, 0, e.d.y); fl.poly(q, [], 0, true); this.own(fl.geo(), m.floor, g);
+      for (const [a, b, s] of [[q[0], q[3], 1], [q[1], q[2], -1]]) rev.add([up(0)(a), up(0)(b), up(r.height)(b), up(r.height)(a)], n.clone().multiplyScalar(s)); if (this.mode === 'walk') { ce.poly(q, [], r.height, false); this.own(ce.geo(), m.ceil, g); } return; }
     const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge), nb = neighbor(f, o), D = Math.max(nb ? nb.gap : OUTER, 1), T = OPEN[o.type], a = o.off - o.w / 2, b = o.off + o.w / 2, z0 = o.sill, z1 = o.sill + o.h;
     const at = (off, dn, z) => { const p = onEdge(e, off, dn); return V(p.x, z, p.y); }, d3 = new THREE.Vector3(e.d.x, 0, e.d.y), up = new THREE.Vector3(0, 1, 0);
     rev.add([at(a, 0, z0), at(a, -D, z0), at(a, -D, z1), at(a, 0, z1)], d3); rev.add([at(b, 0, z0), at(b, -D, z0), at(b, -D, z1), at(b, 0, z1)], d3.clone().negate());
@@ -176,18 +182,18 @@ export class View3D {
     if (o.type === 'tuer2') { leaf(-w / 2, 1, w / 2); leaf(w / 2, -1, w / 2); } else o.hinge ? leaf(w / 2, -1, w) : leaf(-w / 2, 1, w);
   }
   lines(f, g) {
-    const by = {};
-    for (const l of f.lines) { if (this.app.layers[LINES[l.type].cat] === false) continue; const p = linePath3(f, l).map(q => V(q.x, q.z, q.y)), rad = Math.max(LINES[l.type].r, .9) / 100 * (this.app.sel?.id === l.id ? 2 : 1);
-      for (let i = 0; i < p.length; i++) { (by[l.type] ??= []).push(new THREE.SphereGeometry(rad * 1.25, 8, 6).translate(p[i].x, p[i].y, p[i].z)); if (!i) continue; const v = p[i].clone().sub(p[i - 1]), L = v.length(); if (L < .001) continue; by[l.type].push(new THREE.CylinderGeometry(rad, rad, L, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())).translate((p[i].x + p[i - 1].x) / 2, (p[i].y + p[i - 1].y) / 2, (p[i].z + p[i - 1].z) / 2)); } }
+    const by = {}, glow = this.app.glow;
+    for (const l of f.lines) { if (this.app.layers[LINES[l.type].cat] === false) continue; const kind = glow?.has(l.id) ? '*' : l.type, p = linePath3(f, l).map(q => V(q.x, q.z, q.y)), rad = Math.max(LINES[l.type].r, .9) / 100 * (kind === '*' ? 1.8 : this.app.sel?.id === l.id ? 2 : 1);
+      for (let i = 0; i < p.length; i++) { (by[kind] ??= []).push(new THREE.SphereGeometry(rad * 1.25, 8, 6).translate(p[i].x, p[i].y, p[i].z)); if (!i) continue; const v = p[i].clone().sub(p[i - 1]), L = v.length(); if (L < .001) continue; by[kind].push(new THREE.CylinderGeometry(rad, rad, L, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())).translate((p[i].x + p[i - 1].x) / 2, (p[i].y + p[i - 1].y) / 2, (p[i].z + p[i - 1].z) / 2)); } }
     // Was offen vor einem liegt, kräftig; was hinter Wänden anderer Räume läuft, nur schwach
-    for (const [t, gs] of Object.entries(by)) { const c = LINES[t].color, geo = mergeGeometries(gs); gs.forEach(x => x.dispose());
-      for (const [depthTest, opacity, order] of [[false, .16, 5], [true, 1, 6]]) { const o = this.own(geo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .35, roughness: .5, depthTest, depthWrite: depthTest, transparent: true, opacity }), g, { mat: 1, cast: false }); o.renderOrder = order; o.raycast = () => {}; } }
+    for (const [t, gs] of Object.entries(by)) { const c = t === '*' ? GLOW : LINES[t].color, geo = mergeGeometries(gs); gs.forEach(x => x.dispose());
+      for (const [depthTest, opacity, order] of glow && t !== '*' ? [[true, .15, 6]] : [[false, t === '*' ? .5 : .16, 5], [true, 1, 6]]) { const o = this.own(geo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .35, roughness: .5, depthTest, depthWrite: depthTest, transparent: true, opacity }), g, { mat: 1, cast: false }); o.renderOrder = order; o.raycast = () => {}; } }
   }
   colliders(f) {
     const S = (this.segs = []), holes = wallHoles(f);
-    const pass = h => OPEN[h.o.type].kind === 'door' && h.z0 < 15 && neighbor(f, h.o);
+    const pass = h => OPEN[h.o.type].kind !== 'window' && h.z0 < 15 && neighbor(f, h.o);
     for (const r of f.rooms) r.pts.forEach((_, i) => { const e = edge(r.pts, i); for (const c of cutWall(e.len, 100, (holes[`${r.id}:${i}`] || []).filter(pass).map(h => ({ ...h, z0: 0, z1: 100 })))) S.push([onEdge(e, c.x0), onEdge(e, c.x1)]); });
-    for (const o of f.openings) { const nb = OPEN[o.type].kind === 'door' && neighbor(f, o); if (!nb) continue; const e = edge(byId(f.rooms, o.room).pts, o.edge); for (const s of [-1, 1]) S.push([onEdge(e, o.off + s * o.w / 2, 0), onEdge(e, o.off + s * o.w / 2, -nb.gap)]); }
+    for (const o of f.openings) { const nb = OPEN[o.type].kind !== 'window' && neighbor(f, o); if (!nb) continue; const e = edge(byId(f.rooms, o.room).pts, o.edge); for (const s of [-1, 1]) S.push([onEdge(e, o.off + s * o.w / 2, 0), onEdge(e, o.off + s * o.w / 2, -nb.gap)]); }
   }
   // ---- Licht ----
   isLit(id) { return this.lit ? this.lit.has(id) : this.night; }
@@ -200,7 +206,7 @@ export class View3D {
     this.sun.color.set(n ? '#9DB8E8' : '#FFF1DC'); this.sun.intensity = n ? .25 : walk ? 4 : 2.6; this.hemi.intensity = n ? .1 : walk ? 1.35 : .8; this.scene.environmentIntensity = n ? .1 : walk ? .6 : .55; this.r.toneMappingExposure = n ? 1.15 : 1;
     const sky = n ? (walk ? '#101A2C' : '#1A2630') : walk ? '#BFDDF0' : '#EEF3F1'; this.scene.background = new THREE.Color(sky); this.groundMat.color.set(n ? '#1B2830' : walk ? '#9DB38C' : '#EEF3F1'); this.scene.fog = new THREE.Fog(sky, walk ? 25 : R * 5, walk ? 85 : R * 14);
     for (const [id, m] of Object.entries(this.roomMats)) { const on = this.isLit(id) && this.lamps.some(l => l.room === id); for (const k of ['wall', 'floor', 'ceil']) { m[k].emissive.set(on ? '#FFC98A' : '#000'); m[k].emissiveIntensity = on ? (n ? (k === 'floor' ? .1 : .2) : .04) : 0; } }
-    const lit = this.lamps.filter(l => { const on = this.isLit(l.room); const s = on ? this.lampOn : this.lampOff; l.mat.color.copy(s.color); l.mat.emissive.copy(s.emissive); l.mat.emissiveIntensity = on ? s.emissiveIntensity : 0; return on && l.floor; });
+    const lit = this.lamps.filter(l => { const on = l.glow || this.isLit(l.room); const s = on ? this.lampOn : this.lampOff; l.mat.color.copy(s.color); l.mat.emissive.copy(s.emissive); l.mat.emissiveIntensity = on ? s.emissiveIntensity : 0; return on && l.floor; });
     const here = walk && this.curRoom?.id, pick = here ? lit.filter(l => l.room === here) : lit.filter((l, i) => lit.findIndex(m => m.room === l.room) === i);
     this.pool.forEach((p, i) => { const l = pick[i]; p.intensity = l ? (n ? 7 : 2.5) / Math.max(1, here ? Math.min(pick.length, 4) * .7 : 1) : 0; if (l) p.position.copy(l.at); });
     this.r.shadowMap.needsUpdate = true;

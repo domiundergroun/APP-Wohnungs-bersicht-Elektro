@@ -365,7 +365,7 @@ export const key = s => (s ?? '').trim().toUpperCase().replace(/\s+/g, '');
 /** Alle Abgänge eines Verteilers. */
 export const circuits = (f, id) => partsOf(f, id).filter(p => ptype(p).out);
 /** Bauteile aus dem Plan, die zu diesem Abgang gehören: gleiche Bezeichnung im Feld Stromkreis, auf allen Etagen. */
-export function loads(project, name) { const k = key(name), out = []; if (k) for (const f of project.floors) for (const d of f.devices) if (key(d.circuit) === k) out.push({ f, d }); return out; }
+export function loads(project, name) { const k = key(name), out = []; if (k) for (const f of project.floors) for (const d of f.devices) if (d.bau !== 'weg' && key(d.circuit) === k) out.push({ f, d }); return out; }
 
 // ---- Prüfung -----------------------------------------------------------------------------
 const LIMIT = [[1.5, 16], [2.5, 20], [4, 25], [6, 35], [10, 50], [16, 63]]; // Übliche Obergrenzen, die Verlegeart kann weniger verlangen
@@ -392,7 +392,7 @@ export function check(project, f, d) {
   if (bare.length) say('warn', `Ohne FI mit 30 mA davor: ${bare.map(n).join(', ')}. In neuen Anlagen ist er für Steckdosen bis 32 A und für Licht in Wohnungen vorgeschrieben (DIN VDE 0100-410).`, bare[0]);
   if (!ps.some(p => p.type === 'uess')) say('info', 'Kein Überspannungsschutz eingetragen. In neuen Anlagen ist er vorgesehen (DIN VDE 0100-443), er kann auch im Zählerschrank sitzen.');
   if (used > all * .8) say('info', `Nur noch ${Math.max(0, Math.round((1 - used / all) * 100))} % Platzreserve. Üblich sind etwa 20 %.`);
-  if (d.type === 'verteiler' || ps.length) { const here = new Set(), miss = new Map(); for (const g of project.floors) for (const p of g.parts ?? []) here.add(key(p.name)); for (const g of project.floors) for (const q of g.devices) if (key(q.circuit) && !here.has(key(q.circuit))) miss.set(key(q.circuit), q.circuit.trim()); if (miss.size) say('info', `Im Plan eingetragen, aber in keinem Verteiler: ${[...miss.values()].slice(0, 12).join(', ')}.`); }
+  if (d.type === 'verteiler' || ps.length) { const here = new Set(), miss = new Map(); for (const g of project.floors) for (const p of g.parts ?? []) here.add(key(p.name)); for (const g of project.floors) for (const q of g.devices) if (q.bau !== 'weg' && key(q.circuit) && !here.has(key(q.circuit))) miss.set(key(q.circuit), q.circuit.trim()); if (miss.size) say('info', `Im Plan eingetragen, aber in keinem Verteiler: ${[...miss.values()].slice(0, 12).join(', ')}.`); }
   return out;
 }
 /** Wie viele Abgänge hängen an welchem Außenleiter? */

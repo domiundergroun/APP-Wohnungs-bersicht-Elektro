@@ -85,11 +85,13 @@ export function addDevice(f, type, p, opts = {}) {
 }
 export const fitOff = (len, off, w) => (w >= len ? len / 2 : clamp(off, w / 2, len - w / 2));
 
+/** Woran ein Maß endet: Tür, Fenster oder Ecke. Ein Wandstück, das wegkommt, hinterlässt eine Ecke. */
+const sideOf = h => (h.o.type === 'wand' ? 'ecke' : OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster');
 // Alle Standardplätze an einer Wand: neben Türen, Fenstern und in den Ecken
 export function stdSpots(f, room, i, type, z, std = STD) {
   const len = edge(room.pts, i).len, half = halfGang(type), W = DEV[type].w, holes = (wallHoles(f)[`${room.id}:${i}`] || []).filter(h => z > h.z0 - 8 && z < h.z1 + 8), out = [];
   const put = (off, dir, by, ref) => { if (off - W / 2 >= 0 && off + W / 2 <= len && !holes.some(h => off + W / 2 > h.x0 && off - W / 2 < h.x1)) out.push({ off: r2(off), dir, by, ref }); };
-  for (const h of holes) { const by = OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster'; const d = hzOf(type) === 'schalter' ? lockDir(h) : 0; if (d <= 0) put(h.x0 - std.tuer - half, -1, by, h.x0); if (d >= 0) put(h.x1 + std.tuer + half, 1, by, h.x1); } // Schalter an einflügeligen Türen nur an die Schlossseite
+  for (const h of holes) { const by = sideOf(h), gap = by === 'ecke' ? std.ecke : std.tuer, d = hzOf(type) === 'schalter' ? lockDir(h) : 0; if (d <= 0) put(h.x0 - gap - half, -1, by, h.x0); if (d >= 0) put(h.x1 + gap + half, 1, by, h.x1); } // Schalter an einflügeligen Türen nur an die Schlossseite
   put(std.ecke + half, 1, 'ecke', 0); put(len - std.ecke - half, -1, 'ecke', len);
   return Object.assign(out, { holes, len });
 }
@@ -105,13 +107,13 @@ export function stdPlace(f, room, i, off, type, z, std = STD, reach = 35, self) 
 // Abstand zur nächsten Tür oder zum nächsten Fenster auf derselben Wand
 export function openDist(f, d) {
   const r = byId(f.rooms, d.room), half = halfGang(d.type); let best = null; if (!r || d.edge == null) return null;
-  for (const h of wallHoles(f)[`${r.id}:${d.edge}`] || []) for (const [ref, dir] of [[h.x0, -1], [h.x1, 1]]) { const v = (d.off - ref) * dir - half; if (v > 0 && (!best || v < best.dist)) best = { dist: r1(v), ref, dir, by: OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster' }; }
+  for (const h of wallHoles(f)[`${r.id}:${d.edge}`] || []) if (h.o.type !== 'wand') for (const [ref, dir] of [[h.x0, -1], [h.x1, 1]]) { const v = (d.off - ref) * dir - half; if (v > 0 && (!best || v < best.dist)) best = { dist: r1(v), ref, dir, by: sideOf(h) }; }
   return best;
 }
 /** Alle Maße eines Bauteils an der Wand, bis zur Mitte der äußeren Dose: nächste Kante links und rechts (Tür, Fenster, Ecke) und beide Ecken. */
 export function measure(f, d, holes = wallHoles(f)) {
   const r = byId(f.rooms, d.room); if (!r || d.edge == null) return null; const e = d.edge % r.pts.length, len = edge(r.pts, e).len, half = halfGang(d.type), a = d.off - half, b = d.off + half;
-  const refs = [{ at: 0, by: 'ecke' }, { at: len, by: 'ecke' }, ...(holes[`${r.id}:${e}`] ?? []).flatMap(h => [h.x0, h.x1].map(at => ({ at, by: OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster' })))];
+  const refs = [{ at: 0, by: 'ecke' }, { at: len, by: 'ecke' }, ...(holes[`${r.id}:${e}`] ?? []).flatMap(h => [h.x0, h.x1].map(at => ({ at, by: sideOf(h) })))];
   const left = refs.filter(q => q.at <= a + .5).sort((x, y) => y.at - x.at)[0], right = refs.filter(q => q.at >= b - .5).sort((x, y) => x.at - y.at)[0];
   return { room: r, e, len, z: d.z, a, b, left: left && { ...left, dist: r1(a - left.at) }, right: right && { ...right, dist: r1(right.at - b) }, fromLeft: r1(a), fromRight: r1(len - b) };
 }
@@ -154,15 +156,16 @@ export function neighbor(f, o) {
   });
   return best;
 }
-// Löcher je Wand: eigene Öffnungen plus die der Nachbarräume
+// Löcher je Wand: eigene Öffnungen plus die der Nachbarräume. Beim Umbau gilt der Stand danach, außer die Etage kommt aus phaseFloor in umbau.js und zeigt schon eine bestimmte Ansicht.
+const isGap = (f, o) => f.phase === 'alt' || f.phase === 'neu' || (o.type === 'wand' ? o.bau === 'weg' : o.bau !== 'weg');
 export function wallHoles(f) {
   const map = {}, put = (r, i, h) => (map[`${r}:${i}`] ??= []).push(h);
   for (const o of f.openings) {
-    const r = byId(f.rooms, o.room); if (!r) continue;
-    const mk = off => ({ x0: off - o.w / 2, x1: off + o.w / 2, z0: o.sill, z1: o.sill + o.h, o });
+    const r = byId(f.rooms, o.room); if (!r || !isGap(f, o)) continue;
+    const mk = (off, q = r) => ({ x0: off - o.w / 2, x1: off + o.w / 2, z0: o.sill, z1: o.type === 'wand' ? q.height : o.sill + o.h, o });
     put(r.id, o.edge % r.pts.length, mk(o.off));
     const nb = neighbor(f, o);
-    if (nb) put(nb.room.id, nb.i, { ...mk(nb.off), foreign: true });
+    if (nb) put(nb.room.id, nb.i, { ...mk(nb.off, nb.room), foreign: true });
   }
   return map;
 }
@@ -244,7 +247,7 @@ export function duplicateRoom(f, r) {
 
 /** Obere Leitungsebene eines Raums, innerhalb der oberen Zone nach DIN 18015-3 (15 bis 45 cm unter der Decke): meist 30 cm unter der Decke. Sind über einem Fenster oder einer Tür weniger als 15 cm Luft, rückt die Leitung in die Mitte zwischen Sturz und Decke. */
 export function topZ(r, holes) {
-  let z = r.height - 30; r.pts.forEach((_, i) => { for (const h of holes[`${r.id}:${i}`] ?? []) if (z - h.z1 < 15) z = Math.max(z, (r.height + h.z1) / 2); }); return Math.min(z, r.height - NORM.oben[0]);
+  let z = r.height - 30; r.pts.forEach((_, i) => { for (const h of holes[`${r.id}:${i}`] ?? []) if (h.o.type !== 'wand' && z - h.z1 < 15) z = Math.max(z, (r.height + h.z1) / 2); }); return Math.min(z, r.height - NORM.oben[0]);
 }
 /** Reicht eine Öffnung so hoch, dass in der Wand darüber kein Platz bleibt, führt die Leitung dort durch die Decke. */
 const tooHigh = (r, h) => h.z1 > r.height - NORM.oben[0] - 3;
@@ -415,7 +418,7 @@ export function parseProject(text) {
   let p; try { p = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Projektdatei.'); }
   if (p?.format !== FORMAT || !Array.isArray(p.floors)) throw new Error('Das ist keine Raumader-Projektdatei.');
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
-  const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []);
+  const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []), bau = o => (o.bau === 'alt' || o.bau === 'weg' ? { bau: o.bau } : {});
   const ID = { test: v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) }, seen = new Set(), once = id => (seen.has(id) ? uid() : (seen.add(id), id)); // doppelte Kennungen bekommen eine neue
   let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires', 'tests', 'photos']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
   if (size > 40000) throw new Error('Die Datei ist zu groß für die App.');
@@ -427,9 +430,9 @@ export function parseProject(text) {
       .map(r => ({ id: once(r.id), name: str(r.name), pts: clockwise(r.pts.map(q => ({ x: q.x, y: q.y }))), height: num(r.height) ? clamp(r.height, 100, 1000) : 250, floor: str(r.floor) || 'parkett', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#F6F3EC' }));
     const okWall = o => { const r = byId(g.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
     g.openings = arr(f.openings).filter(o => ID.test(o?.id) && Object.hasOwn(OPEN, o.type) && okWall(o) && num(o.w) && num(o.h) && num(o.sill) && o.w > 0 && o.h > 0)
-      .map(o => ({ id: once(o.id), type: o.type, room: o.room, edge: o.edge, off: o.off, w: o.w, h: o.h, sill: o.sill, hinge: o.hinge ? 1 : 0, side: o.side ? 1 : 0 }));
+      .map(o => ({ id: once(o.id), type: o.type, room: o.room, edge: o.edge, off: o.off, w: o.w, h: o.h, sill: o.sill, hinge: o.hinge ? 1 : 0, side: o.side ? 1 : 0, ...bau(o) }));
     g.devices = arr(f.devices).filter(d => ID.test(d?.id) && Object.hasOwn(DEV, d.type) && (d.edge != null ? okWall(d) : num(d.x) && num(d.y))).map(d => {
-      const o = { id: once(d.id), type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note) };
+      const o = { id: once(d.id), type: d.type, room: byId(g.rooms, d.room) ? d.room : null, z: num(d.z) ? d.z : DEV[d.type].z, circuit: str(d.circuit), note: str(d.note), ...bau(d), ...(d.blind ? { blind: 1 } : {}) };
       if (d.edge != null) Object.assign(o, { edge: d.edge, off: d.off }); else Object.assign(o, { x: d.x, y: d.y, rot: num(d.rot) ? d.rot : 0 });
       for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k];
       if (isPanel(d)) for (const [k, a, b] of [['rows', 1, 20], ['te', 4, 60]]) if (Number.isInteger(d[k])) o[k] = clamp(d[k], a, b);
@@ -438,14 +441,14 @@ export function parseProject(text) {
       return o;
     });
     g.lines = arr(f.lines).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
-      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
+      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...bau(l), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
     g.photos = arr(f.photos).filter(o => ID.test(o?.id) && !seen.has(o.id) && byId(g.rooms, o.room) && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < byId(g.rooms, o.room).pts.length && [o.at, o.w, o.h].every(v => Number.isSafeInteger(v) && v >= 0) && o.w > 0 && o.h > 0 && Math.max(o.w, o.h) <= 20000 && !!seen.add(o.id))
       .map(o => ({ id: o.id, room: o.room, edge: o.edge, note: str(o.note), at: o.at, w: o.w, h: o.h }));
     return Object.assign(g, sane({ ...f, devices: g.devices }, clean, once));
   });
   if (!p.floors.length) p.floors = [newFloor('Erdgeschoss')];
   const std = { ...STD }; for (const k in std) if (num(p.std?.[k])) std[k] = clamp(p.std[k], k === 'tuer' || k === 'ecke' ? 5 : 0, 250);
-  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: Number.isFinite(p.created) ? p.created : Date.now(), updated: p.updated, std, floors: p.floors };
+  return { format: FORMAT, v: VERSION, id: p.id, name: p.name, created: Number.isFinite(p.created) ? p.created : Date.now(), updated: p.updated, ...(p.umbau ? { umbau: 1 } : {}), std, floors: p.floors };
 }
 // Sicherung aller Projekte in einer Datei
 export const BACKUP = 'raumader-sicherung';
@@ -457,12 +460,13 @@ export function parseFile(text) {
   if (j.v !== 1 || !Array.isArray(j.projects)) throw new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
   return { projects: j.projects.map(p => parseProject(JSON.stringify(p))), backup: true };
 }
-export function materials(p) {
-  const dev = {}, line = {}, open = {};
+/** Was gebraucht wird: nur Neues. all: auch Bestand und was wegkommt, zum Beispiel für die Legende. */
+export function materials(p, all = false) {
+  const dev = {}, line = {}, open = {}, on = o => all || !o.bau;
   for (const f of p.floors) {
-    f.devices.forEach(d => (dev[d.type] = (dev[d.type] || 0) + 1));
-    f.openings.forEach(o => (open[o.type] = (open[o.type] || 0) + 1));
-    f.lines.forEach(l => (line[l.type] = (line[l.type] || 0) + lineLength(f, l) / 100));
+    f.devices.filter(on).forEach(d => (dev[d.type] = (dev[d.type] || 0) + 1));
+    f.openings.filter(o => on(o) && o.type !== 'wand').forEach(o => (open[o.type] = (open[o.type] || 0) + 1));
+    f.lines.filter(on).forEach(l => (line[l.type] = (line[l.type] || 0) + lineLength(f, l) / 100));
   }
   return { dev, line, open };
 }

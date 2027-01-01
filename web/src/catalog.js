@@ -3,7 +3,7 @@
 export const CATS = {
   strom:   { name: 'Elektro',    color: '#C8501E' },
   licht:   { name: 'Licht',      color: '#B98900' },
-  daten:   { name: 'Daten',      color: '#1F7A4D' },
+  daten:   { name: 'Netzwerk',      color: '#1F7A4D' },
   wasser:  { name: 'Wasser',     color: '#1769B5' },
   heizung: { name: 'Heizung',    color: '#B3263A' },
   geraet:  { name: 'Geräte',     color: '#4A5568' }
@@ -111,8 +111,12 @@ export const OPEN = {
   fenster:   { name: 'Fenster', w: 100, h: 125, sill: 90, kind: 'window' },
   fenster2:  { name: 'Fenster 2-flügelig', w: 160, h: 125, sill: 90, kind: 'window' },
   balkon:    { name: 'Balkontür', w: 90, h: 215, sill: 0, kind: 'window' },
-  terrasse:  { name: 'Terrassentür', w: 180, h: 215, sill: 0, kind: 'window' }
+  terrasse:  { name: 'Terrassentür', w: 180, h: 215, sill: 0, kind: 'window' },
+  // Wandstück, das beim Umbau wegkommt (bau: 'weg') oder neu entsteht (ohne bau). Immer so hoch wie der Raum.
+  wand:      { name: 'Wand', w: 100, h: 250, sill: 0, kind: 'wall' }
 };
+// Bestand und Umbau: Feld „bau“ an Bauteilen, Öffnungen und Leitungen. Fehlt es, ist das Teil neu.
+export const BAU = { alt: { name: 'Bestand', color: '#7B8991' }, weg: { name: 'Kommt weg', color: '#C99700' }, neu: { name: 'Neu', color: '#CF3329' } };
 // z: Standard-Verlegehöhe; 'top' = Abstand unter Decke
 export const LINES = {
   nym315: { name: 'Strom NYM-J 3×1,5', cat: 'strom', color: '#D9531E', top: 30, r: 0.5 },

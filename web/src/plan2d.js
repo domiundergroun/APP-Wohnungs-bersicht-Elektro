@@ -1,6 +1,8 @@
 import { edge, onEdge, dist, bbox, segDist, inside, labelPoint, area, project, clamp, centroid } from './geom.js';
-import { DEV, OPEN, LINES, CATS } from './catalog.js';
+import { DEV, OPEN, LINES, CATS, BAU } from './catalog.js';
 import { wallPhotos, devPos, neighbor, linePts, byId, OUTER } from './model.js';
+import { unknown, isWand, viewOf } from './umbau.js';
+import { GLOW } from './verbund.js';
 import { esc, fmt, m2 } from './util.js';
 import { allDims, pickedDims } from './masse.js';
 
@@ -69,16 +71,25 @@ function freeLabel(r, items, segs, hw, hh) {
 const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
 const cross = (a, b, c, d) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
 
-export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0 } = {}) { // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
+/** Fragezeichen am Bauteil: Leitungsverlauf unbekannt. */
+const question = (x, y, r, turn = 0) => `<g transform="translate(${x} ${y}) rotate(${turn})"><circle r="${r}" fill="#17424D" stroke="#fff" stroke-width="1"/><text font-size="${r * 1.6}" fill="#fff">?</text></g>`;
+/** Wandstück: in den Ansichten Bestand und Umbau eine Lücke, sonst gelb (kommt weg) oder rot (neu) im Mauerwerk. */
+function wandPiece(q, D, mark, on, floor) {
+  const w = q.w, rect = (x, fill, more = '') => `<rect x="${-w / 2}" y="${-D - x}" width="${w}" height="${D + 2 * x}" fill="${fill}" ${more}/>`; if (!mark) return rect(.8, floor, 'stroke="none"') + (on ? rect(0, '#E2661F', 'opacity=".35"') : '');
+  const c = BAU[q.bau ?? 'neu'].color; let h = rect(0, q.bau ? '#FBE38A' : c, `stroke="${on ? '#E2661F' : c}" stroke-width="${on ? 4 : 1.4}"`);
+  if (q.bau) { let d = ''; for (let x = -w / 2; x < w / 2; x += Math.max(12, D)) { const b = Math.min(x + D, w / 2); d += `M${x} 0L${b} ${-(b - x)}`; } h += `<path d="${d}" stroke="${c}" stroke-width="1.2" fill="none"/>`; } return h;
+}
+export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, print = false, masse = false, pick = null, mm = 0, glow = null } = {}) { // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
   const S = Math.max(4 * mm, clamp(30 / s, 26, print ? 26 : 60)), px = 1 / s, o = [];
-  const rooms = f.rooms;
+  const rooms = f.rooms, mark = f.phase === 'alles', dark = unknown(f); // mark: Bestand grau, was wegkommt gelb, neue Türen, Fenster und Wände rot
   o.push(`<path class="w" d="${rooms.map(r => P(r.pts) + 'Z').join('')}" fill="none" stroke="${INK}" style="vector-effect:none" stroke-width="${OUTER * 2}" stroke-linejoin="miter" stroke-miterlimit="6"/>`);
   for (const r of rooms) o.push(`<path d="${P(r.pts)}Z" fill="${TINT[r.floor] || '#F4F4F0'}"${sel === r.id ? ` stroke="#E2661F" stroke-width="${3 * px}"` : ''}/>`);
   // Öffnungen
-  for (const q of f.openings) {
-    const r = byId(rooms, q.room); if (!r) continue;
+  for (const q of [...f.openings].sort((a, b) => isWand(b) - isWand(a))) {
+    const r = byId(rooms, q.room); if (!r || (isWand(q) && !f.phase)) continue;
     const e = edge(r.pts, q.edge), c = onEdge(e, q.off), nb = neighbor(f, q), D = nb ? nb.gap : OUTER;
-    const deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI, w = q.w, T = OPEN[q.type], on = sel === q.id, col = on ? '#E2661F' : INK;
+    const deg = (Math.atan2(e.d.y, e.d.x) * 180) / Math.PI, w = q.w, T = OPEN[q.type], on = sel === q.id, col = on ? '#E2661F' : mark && q.bau !== 'alt' ? BAU[q.bau ?? 'neu'].color : INK;
+    if (isWand(q)) { o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})">${wandPiece(q, D, mark, on, TINT[r.floor] || '#F4F4F0')}</g>`); continue; }
     let g = `<rect x="${-w / 2}" y="${-D - 0.6}" width="${w}" height="${D + 1.2}" fill="${PAPER}" stroke="none"/>`;
     // Türblatt mit Schwenkbogen; Balkontüren öffnen nach innen
     const y0 = q.side && T.kind === 'door' ? -D : 0, k = y0 ? -1 : 1;
@@ -88,6 +99,7 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     else if (q.type === 'schiebe') g += `<path d="M${-w / 2} ${-D / 2}H${w / 2}" stroke-dasharray="4 3"/><rect x="${q.hinge ? -w / 2 : 0}" y="${2}" width="${w / 2}" height="5" fill="${PAPER}"/>`;
     else if (q.type === 'durchgang') g += `<path d="M${-w / 2} 0H${w / 2}M${-w / 2} ${-D}H${w / 2}" stroke-dasharray="5 4"/>`;
     else g += q.type === 'tuer2' ? leaf(-w / 2, 1, w / 2) + leaf(w / 2, -1, w / 2) : swing();
+    if (mark && q.bau === 'weg') g += `<path d="M${-w / 2} ${-D}L${w / 2} 0M${-w / 2} 0L${w / 2} ${-D}" stroke-width="2"/>`;
     if (on) g += `<rect x="${-w / 2}" y="${-D}" width="${w}" height="${D}" fill="#E2661F" opacity=".35" stroke="none"/>`;
     o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})" fill="none" stroke="${col}" stroke-width="1.4">${g}</g>`);
   }
@@ -101,18 +113,21 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     if (r.name) o.push(`<text x="${c.x}" y="${c.y - fs * 0.55}" font-size="${fs}" font-weight="600" fill="${INK}">${esc(r.name)}</text><text x="${c.x}" y="${c.y + fs * 0.55}" font-size="${fs * 0.82}" fill="#5B6B73">${fmt(area(r.pts) / 1e4, 1)} m²</text>`);
   }
   const draw = it => {
-    const { d, t } = it, col = CATS[t.cat].color, on = sel === d.id;
+    const { d, t } = it, col = mark && d.bau ? BAU[d.bau].color : CATS[t.cat].color, on = sel === d.id, k = S * .42;
+    const tag = (glow?.has(d.id) ? '' : mark && d.bau === 'weg' ? `<path d="M${-k} ${-k}L${k} ${k}M${-k} ${k}L${k} ${-k}" stroke="${BAU.weg.color}" stroke-width="2.4"/>` : '') + (dark.has(d.id) ? question(k * .95, k * .75, S * .2, -it.deg) : '');
     const sc = t.real ? [it.w / 100, it.h / 100] : [S / 100, S / 100];
     const bg = t.real ? (t.id === 'fbh' ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
       : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>`;
-    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(t, it.deg, sc)}</g>`;
+    if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${sym(t, it.deg, sc)}${tag}</g>`; }
+    return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${sym(t, it.deg, sc)}${tag}</g>`;
   };
   o.push(...items.filter(i => i.t.real).map(draw));
-  if (visible(layers, 'lines')) for (const l of f.lines) {
+  if (visible(layers, 'lines')) for (const l of glow ? [...f.lines].sort((a, b) => glow.has(a.id) - glow.has(b.id)) : f.lines) {
     const t = LINES[l.type]; if (!visible(layers, t.cat)) continue;
     const d = P(linePts(f, l));
+    if (glow) { const lit = glow.has(l.id); if (lit) o.push(`<path class="ln" d="${d}" fill="none" stroke="${GLOW}" stroke-width="12" opacity=".22" stroke-linejoin="round" stroke-linecap="round"/>`); o.push(`<path class="ln" d="${d}" fill="none" stroke="${lit ? GLOW : t.color}" stroke-width="${lit ? 3.4 : 2}" stroke-linejoin="round"${lit ? '' : ' opacity=".18"'}/>`); continue; }
     if (sel === l.id) o.push(`<path class="ln" d="${d}" fill="none" stroke="#FFC9A6" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>`);
-    o.push(`<path class="ln" d="${d}" fill="none" stroke="${t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
+    o.push(`<path class="ln" d="${d}" fill="none" stroke="${mark && l.bau ? BAU[l.bau].color : t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${mark && l.bau === 'weg' ? ' stroke-dasharray="3 5"' : t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
   }
   o.push(...items.filter(i => !i.t.real).map(draw));
   if (print) for (const it of items) if (it.d.circuit) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(it.d.circuit)}</text>`);
@@ -175,7 +190,7 @@ export class Plan {
   }
   render() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
-    const { app, v } = this, f = app.floor; if (!f) return;
+    const { app, v } = this, f = app.vis; if (!f) return;
     for (const [id, st] of [['gr', 50], ['gR', 100]]) {
       const p = this.svg.querySelector('#' + id), g = st * v.s;
       for (const [k, x] of [['width', g], ['height', g], ['x', v.x], ['y', v.y]]) p.setAttribute(k, x);
@@ -183,11 +198,11 @@ export class Plan {
     }
     this.svg.querySelector('#g1').style.display = v.s > 0.3 ? '' : 'none';
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.s})`);
-    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool ? null : app.sel });
+    let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
-    if (l) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
+    if (l && !app.look) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
     for (const { c, n } of this.photoSpots()) h += `<g transform="translate(${c.x} ${c.y}) scale(${px})"><circle r="12" fill="#17424D" stroke="#fff" stroke-width="2"/><path d="M-6-3h2.5l1.5-2h4l1.5 2H6v7.5H-6z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><circle cy=".6" r="2" fill="none" stroke="#fff" stroke-width="1.5"/>${n > 1 ? `<circle cx="10" cy="-10" r="7.5" fill="#E2661F"/><text x="10" y="-10" font-size="10.5" font-weight="600" fill="#fff">${n > 99 ? '99' : n}</text>` : ''}</g>`;
     const t = app.tool;
     if (t?.pts?.length) {
@@ -204,7 +219,7 @@ export class Plan {
     return f.rooms.flatMap(r => r.pts.map((_, i) => ({ r, i, n: wallPhotos(f, r.id, i).length })).filter(w => w.n).map(w => { const e = edge(r.pts, w.i); return { ...w, c: onEdge(e, e.len / 4, -OUTER / 2) }; }));
   }
   hit(p) {
-    const { app, v } = this, f = app.floor, tol = 14 / v.s, S = clamp(30 / v.s, 26, 60);
+    const { app, v } = this, f = app.vis, tol = 14 / v.s, S = clamp(30 / v.s, 26, 60);
     const items = layout(f, S, app.layers);
     let best = null;
     for (const it of items) if (!it.t.real) { const d = dist(p, it); if (d < Math.max(S * 0.55, tol) && (!best || d < best.d)) best = { d, kind: 'devices', id: it.d.id }; }

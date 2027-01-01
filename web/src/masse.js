@@ -25,7 +25,7 @@ function chain(E, stops, dn, px, small) {
 export function pickedDims(f, sel, items, s) {
   const px = 1 / s, o = sel && byId(f[sel.kind] ?? [], sel.id); if (!o || (sel.kind !== 'devices' && sel.kind !== 'openings')) return ''; const r = byId(f.rooms, o.room); if (!r) return '';
   if (sel.kind === 'openings') { const E = edge(r.pts, o.edge), hs = (wallHoles(f)[`${r.id}:${o.edge % r.pts.length}`] ?? []).filter(h => h.o !== o), a = o.off - o.w / 2, b = o.off + o.w / 2, L = Math.max(0, ...hs.map(h => h.x1).filter(x => x <= a + .5)), R = Math.min(E.len, ...hs.map(h => h.x0).filter(x => x >= b - .5)), dn = 16 * px;
-    return chain(E, [L, a, b, R].filter((x, i, l) => !i || x - l[i - 1] > .4), dn, px) + chip(onEdge(E, o.off, dn + 24 * px), `${o.sill ? `Brüstung ${cm(o.sill)}, ` : ''}Höhe ${cm(o.h)}`, px, turn(E), INK); }
+    return chain(E, [L, a, b, R].filter((x, i, l) => !i || x - l[i - 1] > .4), dn, px) + (o.type === 'wand' ? '' : chip(onEdge(E, o.off, dn + 24 * px), `${o.sill ? `Brüstung ${cm(o.sill)}, ` : ''}Höhe ${cm(o.h)}`, px, turn(E), INK)); }
   const t = DEV[o.type], it = items.find(i => i.d === o);
   if (o.edge != null) { const m = measure(f, o), E = edge(r.pts, m.e); let dn = (it ? project(it, E).dn + Math.min(it.w, it.h) / 2 : 0) + 22 * px; const a = m.left?.at ?? 0, b = m.right?.at ?? m.len, deep = dn + 26 * px; if (!fits(r, E, m.a, m.b, deep)) dn = -OUTER - 16 * px;
     return chain(E, [a, m.a, m.b, b].filter((x, i, l) => !i || x - l[i - 1] > .4), dn, px) + chip(onEdge(E, o.off, dn < 0 ? dn - 24 * px : deep), `${t.real ? 'Unterkante' : 'Höhe'} ${cm(o.z)}`, px, turn(E), INK); }

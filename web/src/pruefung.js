@@ -3,6 +3,7 @@ import { DEV } from './catalog.js';
 import { NORM, REACH, lockDir, workRoom } from './norm.js';
 import { byId, devPos, measure, stdPlace, stdSpots, wallHoles, hzOf, lineLength, STD } from './model.js';
 import { isPower, sourceOf } from './verlegen.js';
+import { phaseFloor, floating } from './umbau.js';
 import { fmt } from './util.js';
 
 const cm = v => fmt(v, v % 1 ? 1 : 0), isSocket = d => d.type.startsWith('steckdose') || d.type === 'bodendose';
@@ -12,18 +13,18 @@ function gap(f, tub, p) { const q = devPos(f, tub), t = DEV[tub.type], v = { x: 
 /** Weg vom Verteiler zu jedem Bauteil: Länge in cm mit allen senkrechten Stücken und Anteil am erlaubten Spannungsfall bei 16 A (1 = ausgeschöpft). */
 export function reach(f) {
   const box = sourceOf(f), out = new Map(); if (!box) return out; const holes = wallHoles(f), next = new Map(), link = (a, b, len, type) => { if (!next.has(a)) next.set(a, []); next.get(a).push([b, len, type]); };
-  for (const l of f.lines) if (isPower(l)) { let i = l.pts.findIndex(q => q.dev); for (let j = i + 1; i >= 0 && j < l.pts.length; j++) if (l.pts[j].dev) { const len = lineLength(f, { ...l, pts: l.pts.slice(i, j + 1) }, holes); link(l.pts[i].dev, l.pts[j].dev, len, l.type); link(l.pts[j].dev, l.pts[i].dev, len, l.type); i = j; } }
+  for (const l of f.lines) if (isPower(l) && l.bau !== 'weg') { let i = l.pts.findIndex(q => q.dev); for (let j = i + 1; i >= 0 && j < l.pts.length; j++) if (l.pts[j].dev) { const len = lineLength(f, { ...l, pts: l.pts.slice(i, j + 1) }, holes); link(l.pts[i].dev, l.pts[j].dev, len, l.type); link(l.pts[j].dev, l.pts[i].dev, len, l.type); i = j; } }
   const todo = [[box.id, 0, 0]]; while (todo.length) { todo.sort((a, b) => a[1] - b[1]); const [id, len, use] = todo.shift(); if (out.has(id)) continue; out.set(id, { len, use }); for (const [to, l, t] of next.get(id) ?? []) if (!out.has(to)) todo.push([to, len + l, use + l / 100 / (REACH[t] ?? 17)]); }
   return out;
 }
 
-/** Ergebnis: [{dev, bad, text, why, fix?}]. bad = Sicherheit im Bad, sonst Empfehlung. fix ändert das Bauteil. */
-export function checkFloor(f, std = STD) {
-  const out = [], holes = wallHoles(f), tubs = f.devices.filter(d => d.type === 'dusche' || d.type === 'wanne');
+/** Geprüft wird der Stand nach dem Umbau. Am Bestand zählen nur die Schutzbereiche im Bad, Höhen und Abstände genießen Bestandsschutz. Ergebnis: [{dev, bad, text, why, fix?}]. bad = Sicherheit im Bad, sonst Empfehlung. fix ändert das Bauteil. */
+export function checkFloor(all, std = STD) {
+  const f = phaseFloor(all, 'neu'), out = [...floating(all)].map(dev => ({ dev, text: `${DEV[dev.type].name} sitzt auf einer Wand, die wegkommt`, why: 'An eine andere Wand ziehen oder als „Kommt weg“ kennzeichnen' })), holes = wallHoles(f), tubs = f.devices.filter(d => d.type === 'dusche' || d.type === 'wanne');
   for (const d of f.devices) {
     const r = byId(f.rooms, d.room), t = DEV[d.type]; if (!r) continue;
     if ((isSocket(d) || d.type.startsWith('cee')) && d.z < NORM.nassHoch) for (const b of tubs) if (b.room === d.room) { const g = gap(f, b, devPos(f, d)); if (g < NORM.nass) { out.push({ dev: d, bad: true, text: `${t.name} nur ${cm(Math.round(g))} cm neben ${b.type === 'dusche' ? 'der Dusche' : 'der Wanne'}`, why: 'Mindestens 60 cm Abstand bis 2,25 m Höhe (DIN VDE 0100-701)' }); break; } }
-    if (d.edge == null || t.real) continue; const m = measure(f, d, holes), e = `${r.id}:${m.e}`;
+    if (d.edge == null || t.real || d.bau) continue; const m = measure(f, d, holes), e = `${r.id}:${m.e}`;
     if (t.sw && hzOf(d.type) === 'schalter') {
       const doors = (holes[e] ?? []).filter(h => h.o.type !== 'terrasse' && (h.o.type === 'tuer' || h.o.type === 'tuer2' || h.o.type === 'haustuer' || h.o.type === 'schiebe')).map(h => (m.b <= h.x0 + .5 ? { h, dir: -1, dist: h.x0 - m.b } : { h, dir: 1, dist: m.a - h.x1 })).filter(q => q.dist >= -.5 && q.dist <= 60).sort((a, b) => a.dist - b.dist), q = doors[0];
       if (q) { const lock = lockDir(q.h), wrong = lock && lock !== q.dir, near = q.dist >= NORM.rand[0] - .05 && q.dist <= NORM.rand[1] + .05;

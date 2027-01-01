@@ -241,3 +241,39 @@ test('Messwerte: Server ohne diese Art nimmt sie der App nicht weg, ausgenommen 
   a.edit(f => (f.tests = [mess('p1', { rpe: 0.2 }), mess('p2', { rpe: 0.3 })])); old(a); assert.equal(ids(a, 'tests'), 't-p1,t-p2');
   b.edit(f => rm(f, 'parts', 'p2')); b.sync(); old(a); assert.equal(ids(a, 'tests'), 't-p1'); a.sync(); b.sync(); assert.equal(ids(b, 'tests'), 't-p1');
 });
+
+// ---- Bestand und Umbau ----
+// RS_ALT=<Ordner mit Stand 2.7.2> nimmt für die ältere Seite den echten alten Code, sonst einen Nachbau mit denselben Regeln.
+const ALT = process.env.RS_ALT, oldSync = ALT ? (await import(ALT + '/server/src/sync.js')).runSync : (db, who, body, t) => {
+  const LATE = ['bau', 'blind', 'umbau'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
+  return { ...res, results: [...res.results, ...body.ops.filter(bad).map(o => ({ id: o.id, k: o.k, r: 'invalid', message: 'Eine Änderung war ungültig und wurde verworfen.' }))] };
+};
+const wand = (id, more = {}) => ({ id, type: 'wand', room: 'bad', edge: 1, off: 150, w: 300, h: 250, sill: 0, hinge: 0, side: 0, ...more });
+/** Ein Gerät, dessen Server wechseln kann. */
+function phone(w, name, A2 = A) {
+  w.db.run("INSERT INTO users(id,user,name,pass,created) VALUES(?,?,?,'',1)", name, name, name);
+  const c = { state: A2.newState(), p: { ...start(), floors: [] }, server: runSync, sync() { const t = w.tick(1), { sent, body } = A2.prepare(c.state, c.p, t); if (!c.state.epoch) body.ops = []; c.body = body; c.last = JSON.parse(JSON.stringify(w.db.tx(() => c.server(w.db, { user: { id: name, name }, session: name, project: w.db.get('SELECT * FROM projects'), perms: ALL }, body, t)))); c.p = A2.finish(c.state, sent, c.p, c.last); return c; },
+    edit(fn) { fn(c.p.floors[0], c.p); A2.stamp(c.state, c.p, w.tick(10)); return c; }, get f() { return c.p.floors[0]; } };
+  return c;
+}
+const mark = (f, p) => { p.umbau = 1; Object.assign(f.devices[0], { bau: 'alt', blind: 1 }); f.openings[0].bau = 'weg'; f.lines[0].bau = 'alt'; f.openings.push(wand('wa', { bau: 'weg' })); };
+const marks = c => [c.p.umbau, c.f.devices[0].bau, c.f.devices[0].blind, c.f.openings.find(o => o.id === 'o1').bau, c.f.lines[0].bau, c.f.openings.find(o => o.id === 'wa')?.bau], FULL = [1, 'alt', 1, 'weg', 'alt', 'weg'];
+
+test('Umbau: Angaben und Wandstücke kommen beim anderen an, auch das Zurücknehmen', () => {
+  const w = world(), a = phone(w, 'anna').sync(), b = phone(w, 'ben').sync(); a.edit(mark).sync(); assert.equal(a.last.results.length, 0); b.sync(); assert.deepEqual(marks(b), FULL); assert.equal(A.stamp(a.state, a.p), 0);
+  b.edit(f => { delete f.devices[0].bau; delete f.devices[0].blind; rm(f, 'openings', 'wa'); }).sync(); a.sync(); assert.ok(!('bau' in a.f.devices[0]) && !('blind' in a.f.devices[0])); assert.ok(!a.f.openings.some(o => o.type === 'wand'));
+  a.edit(f => (f.devices[0].bau = 'quatsch')).sync(); assert.equal(a.last.results[0].r, 'invalid');
+});
+test('Umbau: älterer Server verwirft nichts auf dem Handy, nach seinem Update geht alles hinüber', () => {
+  const w = world(), a = phone(w, 'anna'), b = phone(w, 'ben'); a.server = b.server = oldSync; a.sync(); b.sync(); a.edit(mark).sync(); assert.equal(a.last.results.length, 0); assert.deepEqual(marks(a), FULL); assert.ok(!JSON.stringify(a.body.ops).includes('bau'));
+  b.edit(f => (f.devices[0].note = 'von Ben')).sync(); a.edit(f => { f.devices[0].off = 222; f.openings.find(o => o.id === 'wa').w = 200; rm(f, 'openings', 'o1'); f.openings.push(wand('wb')); }).sync(); assert.equal(a.f.devices[0].note, 'von Ben'); a.edit(f => rm(f, 'openings', 'wb')).sync(); assert.equal(a.last.results.length, 0); assert.deepEqual(a.f.openings.map(o => [o.id, o.w]), [['wa', 200]]); assert.equal(a.f.devices[0].bau, 'alt');
+  a.server = b.server = runSync; a.sync(); assert.equal(a.f.openings[0].w, 200); assert.ok(A.stamp(a.state, a.p) > 0); a.sync(); assert.equal(A.stamp(a.state, a.p), 0); b.sync(); assert.equal(b.f.openings[0].w, 200); assert.equal(b.f.devices[0].bau, 'alt'); assert.equal(b.f.devices[0].off, 222); assert.equal(b.p.umbau, 1);
+});
+test('Umbau: Wandstück während der Übertragung geändert, bei altem und neuem Server', () => {
+  for (const server of [oldSync, runSync]) { const w = world(), a = phone(w, 'a').sync(); a.server = server; a.sync(); a.edit(mark); const { sent, body } = A.prepare(a.state, a.p, w.tick(1)), res = w.db.tx(() => server(w.db, { user: { id: 'a', name: 'a' }, session: 'a', project: w.db.get('SELECT * FROM projects'), perms: ALL }, body, w.tick(1))); a.edit(f => (f.openings.find(o => o.id === 'wa').w = 120)); a.p = A.finish(a.state, sent, a.p, res); assert.equal(a.f.openings.find(o => o.id === 'wa').w, 120); assert.deepEqual(marks(a), FULL); }
+});
+test('Umbau: ältere App ändert und löscht, ohne die neuen Angaben zu verlieren', { skip: !ALT && 'braucht RS_ALT' }, async () => {
+  const O = await import(ALT + '/web/src/abgleich.js'), w = world(), a = phone(w, 'anna').sync(), o = phone(w, 'otto', O).sync(); a.edit(mark).sync(); o.sync(); assert.ok(!o.f.openings.some(q => q.type === 'wand')); o.edit((f, p) => { f.devices[0].off = 123; f.openings[0].w = 90; f.lines[0].note = 'x'; p.std.dose = 33; }).sync(); assert.equal(o.last.results.length, 0); a.sync(); assert.deepEqual(marks(a), FULL); assert.equal(a.f.devices[0].off, 123); assert.equal(a.p.std.dose, 33);
+  o.edit(f => { rm(f, 'rooms', 'bad'); rm(f, 'openings', 'o1'); f.devices = f.devices.filter(d => d.room !== 'bad'); }).sync(); assert.equal(o.last.results[0].r, 'kept'); a.sync(); assert.ok(a.f.rooms.some(r => r.id === 'bad')); assert.ok(a.f.openings.some(q => q.id === 'wa')); assert.ok(o.f.rooms.some(r => r.id === 'bad'));
+  o.edit(f => rm(f, 'openings', 'o1')).sync(); a.sync(); assert.deepEqual(a.f.openings.map(q => q.id), ['wa']);
+});

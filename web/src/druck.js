@@ -1,12 +1,13 @@
 // Übersichtspläne zum Drucken: je Etage die Draufsicht, danach jede Wand einzeln mit Maßen und Liste.
-import { DEV, CATS, LINES } from './catalog.js';
+import { DEV, CATS, LINES, BAU } from './catalog.js';
 import { bbox, edge, onEdge } from './geom.js';
 import { byId, OUTER, wallHoles } from './model.js';
 import { drawFloor, layout, symbolSvg, visible, CSS } from './plan2d.js';
 import { wallData, fitWall, wallKey, wallName, nearText, cm } from './wand.js';
+import { viewOf, unknown, VIEWS } from './umbau.js';
 import { esc, m2 } from './util.js';
 
-export const TRADES = { alles: { name: 'Alles' }, elektro: { name: 'Nur Elektro, Licht und Daten', cats: ['strom', 'licht', 'daten'] }, wasser: { name: 'Nur Wasser und Heizung', cats: ['wasser', 'heizung'] } };
+export const TRADES = { alles: { name: 'Alles' }, elektro: { name: 'Nur Elektro, Licht und Netzwerk', cats: ['strom', 'licht', 'daten'] }, wasser: { name: 'Nur Wasser und Heizung', cats: ['wasser', 'heizung'] } };
 const SCALES = [20, 25, 50, 75, 100, 150, 200, 250, 500], PAPER = { A4: [186, 273], A3: [273, 396] }; // bedruckbare Fläche in mm bei 12 mm Rand
 const layersOf = o => ({ lines: o.lines !== false, ...Object.fromEntries(Object.keys(CATS).map(c => [c, !TRADES[o.trade]?.cats || TRADES[o.trade].cats.includes(c)])) });
 
@@ -32,26 +33,28 @@ function planSvg(f, rooms, layers, W, H) {
 }
 /** Maßstabsleiste zum Nachmessen auf dem Ausdruck. */
 const ruler = s => { const m = s <= 30 ? 50 : s <= 50 ? 100 : s <= 100 ? 200 : 500, w = m / s * 10; return `<span class="ru"><i style="width:${w.toFixed(2)}mm"></i>${m / 100 === .5 ? '50 cm' : m / 100 + ' m'}</span>`; };
-const head = (p, f, title, s, key = '') => `<header>${key}<div><h1>${title}</h1><p>${esc(p.name)}, ${esc(f.name)}</p></div><div class="ms"><b>Maßstab 1:${s}</b>${ruler(s)}</div></header>`;
+const head = (p, f, title, s, key = '') => `<header>${key}<div><h1>${title}</h1><p>${esc(p.name)}, ${esc(f.name)}${f.phase ? `, ${f.phase === 'alles' ? 'Bestand und Umbau' : VIEWS[f.phase]}` : ''}</p></div><div class="ms"><b>Maßstab 1:${s}</b>${ruler(s)}</div></header>`;
 function legend(f, rooms, layers) {
   const ids = new Set(rooms.map(r => r.id)), dev = [...new Set(f.devices.filter(d => (ids.has(d.room) || (!d.room && rooms.length === f.rooms.length)) && visible(layers, DEV[d.type].cat)).map(d => d.type))].sort((a, b) => Object.keys(DEV).indexOf(a) - Object.keys(DEV).indexOf(b));
   const lin = layers.lines ? [...new Set(f.lines.filter(l => visible(layers, LINES[l.type].cat)).map(l => l.type))] : [];
-  return [...dev.map(t => `<li>${symbolSvg(t, CATS[DEV[t].cat].color, 22)}<span>${DEV[t].name}</span></li>`), ...lin.map(t => `<li><svg width="22" height="22"><path d="M1 11H21" stroke="${LINES[t].color}" stroke-width="2.5" stroke-dasharray="${LINES[t].dash || ''}"/></svg><span>${LINES[t].name}</span></li>`)];
+  const key = (c, t) => `<li><svg width="22" height="22"><rect x="3" y="5" width="16" height="12" rx="2" fill="${c}"/></svg><span>${t}</span></li>`, dark = unknown(f);
+  const marks = [...(f.phase === 'alles' ? Object.values(BAU).map(b => key(b.color, b === BAU.neu ? 'Neu, Türen und Wände rot' : b.name)) : []), ...(f.devices.some(d => dark.has(d.id) && (ids.has(d.room) || !d.room) && visible(layers, DEV[d.type].cat)) ? ['<li><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="#17424D"/><text x="11" y="11" font-size="12" fill="#fff">?</text></svg><span>Leitungsverlauf unbekannt</span></li>'] : [])];
+  return [...marks, ...dev.map(t => `<li>${symbolSvg(t, CATS[DEV[t].cat].color, 22)}<span>${DEV[t].name}</span></li>`), ...lin.map(t => `<li><svg width="22" height="22"><path d="M1 11H21" stroke="${LINES[t].color}" stroke-width="2.5" stroke-dasharray="${LINES[t].dash || ''}"/></svg><span>${LINES[t].name}</span></li>`)];
 }
 function table(D, two) {
   if (!D.items.length) return '<p class="no">An dieser Wand sind keine Bauteile eingezeichnet.</p>';
-  const notes = D.items.some(q => q.d.note), circ = D.items.some(q => q.d.circuit), near = D.items.some(nearText);
-  const row = q => `<tr><td><b style="background:${CATS[q.t.cat].color}">${q.no}</b></td><td>${q.t.name}</td><td>${q.t.real ? (q.z > .5 ? `${cm(q.z)} (Unterkante)` : 'Boden') : cm(q.z)}</td><td>${cm(q.at[0])}</td><td>${cm(D.len - q.at.at(-1))}</td>${near ? `<td>${nearText(q)}</td>` : ''}${circ ? `<td>${esc(q.d.circuit)}</td>` : ''}${notes ? `<td>${esc(q.d.note)}</td>` : ''}</tr>`;
+  const info = q => [q.bau && BAU[q.bau].name, q.dark && 'Leitungsverlauf unbekannt', q.d.note].filter(Boolean).join(', '), notes = D.items.some(info), circ = D.items.some(q => q.d.circuit), near = D.items.some(nearText);
+  const row = q => `<tr><td><b style="background:${CATS[q.t.cat].color}">${q.no}</b></td><td>${q.t.name}</td><td>${q.t.real ? (q.z > .5 ? `${cm(q.z)} (Unterkante)` : 'Boden') : cm(q.z)}</td><td>${cm(q.at[0])}</td><td>${cm(D.len - q.at.at(-1))}</td>${near ? `<td>${nearText(q)}</td>` : ''}${circ ? `<td>${esc(q.d.circuit)}</td>` : ''}${notes ? `<td>${esc(info(q))}</td>` : ''}</tr>`;
   const part = a => `<table><tr><th>Nr.</th><th>Bauteil</th><th>Höhe</th><th>von links</th><th>von rechts</th>${near ? '<th>Tür, Fenster</th>' : ''}${circ ? '<th>Kreis</th>' : ''}${notes ? '<th>Notiz</th>' : ''}</tr>${a.map(row).join('')}</table>`;
   const n = two && !notes && D.items.length > 5 ? Math.ceil(D.items.length / 2) : 0; return n ? `<div class="two">${part(D.items.slice(0, n))}${part(D.items.slice(n))}</div>` : part(D.items);
 }
 /** Wände, die gedruckt werden. */
 export function wallsOf(f, rooms, o = {}) { const layers = layersOf(o), holes = wallHoles(f); return rooms.flatMap(r => r.pts.map((_, i) => wallData(f, r, i, { layers, holes }))).filter(D => D.len >= 5 && (!o.skip || D.items.length)); }
 
-/** o: { plan, walls, floor, room, trade, lines, per: 1|2 Wände je Seite, paper: A4|A3, skip: leere Wände weglassen } */
+/** o: { plan, walls, floor, room, trade, lines, per: 1|2 Wände je Seite, paper: A4|A3, skip: leere Wände weglassen, stand: alles|alt|neu beim Umbau } */
 export function printPlans(p, o = {}) {
-  o = { plan: true, walls: true, per: 2, paper: 'A4', trade: 'alles', lines: true, ...o };
-  const layers = layersOf(o), jobs = p.floors.filter(f => f.rooms.length && (!o.floor || f.id === o.floor)).map(f => ({ f, rooms: o.room ? [byId(f.rooms, o.room)].filter(Boolean) : f.rooms })).filter(j => j.rooms.length);
+  o = { plan: true, walls: true, per: 2, paper: 'A4', trade: 'alles', lines: true, stand: 'alles', ...o }; const views = new Map(p.floors.map(f => [f, viewOf(p, f, o.stand)]));
+  const layers = layersOf(o), jobs = p.floors.filter(f => f.rooms.length && (!o.floor || f.id === o.floor)).map(f => views.get(f)).map(f => ({ f, rooms: o.room ? [byId(f.rooms, o.room)].filter(Boolean) : f.rooms })).filter(j => j.rooms.length);
   // Ein Dokument hat eine Ausrichtung: große Wände quer, zwei je Seite hoch, nur die Draufsicht so, wie sie größer wird
   const wide = o.walls ? o.per === 1 : jobs.reduce((s, { rooms }) => { const b = bbox(rooms.flatMap(r => r.pts)); return s + b.w - b.h; }, 0) > 0, [a, b] = PAPER[o.paper], W = wide ? b : a, H = wide ? a : b;
   const out = [];

@@ -88,6 +88,17 @@ Alles gehört zum Bereich `strom`. Das Bauteil (`verteiler`, `zaehler`) hat zus�
 - Messwerte des Prüfprotokolls sind die Art `test` in `floors[].tests` (ab Server 2.2.0): `panel` nennt den Verteiler, `part` das Bauteil oder `@` für die Angaben zur Prüfung. Die `id` ist `t-` plus Kennung des Bauteils, damit zwei Geräte offline im selben Eintrag landen. Löscht jemand das Bauteil, gehen die Messwerte mit. Ein Server ohne `test` in `kinds` lässt sie auf dem Handy, sie gehen nach seinem Update hinüber.
 - Fehlt `kinds` in der Antwort, ist der Server älter: `finish` behält den Verteilerinhalt in der App und überträgt ihn später.
 
+### Bestand und Umbau (ab Server 2.4.0)
+Die Antwort enthält `can: ["umbau"]`. Erst dann sendet die App diese Angaben:
+| Wo | Feld | Werte |
+|---|---|---|
+| Öffnung, Bauteil, Leitung | `bau` | `"alt"` Bestand, `"weg"` kommt weg, fehlt = neu |
+| Bauteil | `blind` | `1` = Verlauf der Leitung unbekannt |
+| Projekt | `umbau` | `1` = Bestand und Umbau unterscheiden |
+| Öffnung | `type: "wand"` | entferntes (`bau: "weg"`) oder neues Wandstück, Bereich `raeume` |
+
+Fehlt `can`, ist der Server älter: `finish` behält die Angaben in der App und zählt sie als nicht übertragen. Nach dem Update des Servers gleicht die App sofort ein zweites Mal ab und sendet sie. Ältere Apps lassen die Felder unverändert, sie zeigen ein Teil mit `bau` nur ohne Kennzeichnung.
+
 ### Fotos (ab Server 2.2.0)
 Das Foto ist ein Objekt der Art `photo` in `floors[].photos` (`room`, `edge`, `note`, `at`, `w`, `h`) und läuft über den Abgleich. Es gehört zum Raum wie eine Tür. Sehen dürfen es alle im Projekt, bearbeiten alle mit mindestens einem Bereich auf „bearbeiten“: `canEdit(perms, 'photo')`. Kennt eine App `photo` nicht, kann sie einen Raum mit Fotos nicht löschen und bekommt einen Hinweis.
 

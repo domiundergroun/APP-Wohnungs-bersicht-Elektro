@@ -2,7 +2,7 @@
 import { DEV, LINES, OPEN } from './catalog.js';
 const dev = cat => Object.keys(DEV).filter(k => DEV[k].cat === cat), line = (...cats) => Object.keys(LINES).filter(k => cats.includes(LINES[k].cat));
 export const DOCK = [
-  { id: 'raum', icon: 'room', name: 'Räume', tabs: [{ id: 'raum', name: 'Räume', room: true }, { id: 'open', name: 'Türen und Fenster', open: Object.keys(OPEN) }] },
+  { id: 'raum', icon: 'room', name: 'Räume', tabs: [{ id: 'raum', name: 'Räume', room: true }, { id: 'open', name: 'Türen und Fenster', open: Object.keys(OPEN).filter(k => OPEN[k].kind !== 'wall') }] },
   { id: 'strom', icon: 'plug', name: 'Elektro', std: true, tabs: [
     { id: 'dosen', name: 'Steckdosen', dev: ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_fr', 'steckdose_usb', 'bodendose', 'festanschluss'] },
     { id: 'kraft', name: 'Starkstrom', dev: ['wallbox', 'cee16', 'cee32', 'herd400'] },

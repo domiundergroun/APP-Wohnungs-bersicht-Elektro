@@ -1,13 +1,13 @@
 import * as Br from './bridge.js';
 import * as M from './model.js';
 import { area, edge, dist, clamp, r1, selfIntersects, clockwise } from './geom.js';
-import { DEV, CATS, OPEN, LINES, FLOORS, WALLS, ROOMS } from './catalog.js';
+import { DEV, CATS, OPEN, LINES, BAU, FLOORS, WALLS, ROOMS } from './catalog.js';
 import { DOCK } from './leiste.js';
 import { Plan, floorSvg, symbolSvg } from './plan2d.js';
 import { View3D } from './view3d.js';
 import { report, csv, planPng, fileName, materialHtml } from './export.js';
 import { printPlans, wallsOf, TRADES } from './druck.js';
-import { demoProject } from './demo.js'; import { layPower, needsPower, powered, isPower, sourceOf } from './verlegen.js';
+import { demoProject } from './demo.js'; import { layPower, needsPower, wantsPower, powered, isPower, sourceOf } from './verlegen.js';
 import { $, esc, fmt, m2, parseNum, parseMeters } from './util.js';
 import * as U from './update.js';
 import { setupOnline } from './online.js';
@@ -17,10 +17,15 @@ import { setupPanel } from './verteilerui.js';
 import { isPanel, copyPanel, partsOf } from './verteiler.js';
 import { setupPhotos, photoFiles, photoBytes, takeFiles, sweep } from './fotos.js'; import { zip, unzip, lockParts, unlockBlob, kindOf } from './paket.js';
 import { setupNorm } from './normui.js'; import { setupWall } from './wandui.js';
+import * as B from './umbau.js'; import { connected, summary } from './verbund.js';
 import I from './icons.js';
 
 globalThis.RS = {};
-const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, sub: {}, view: '2d', undo: [], redo: [], get floor() { return this.project?.floors[this.fi]; } };
+const app = { projects: new Map(), project: null, rec: null, log: [], fi: 0, sel: null, tool: null, layers: {}, sub: {}, view: '2d', undo: [], redo: [], stand: 'alles', get floor() { return this.project?.floors[this.fi]; },
+  /** Was gerade zu sehen ist, und womit Abstände gerechnet werden: beim Umbau der gewählte Stand, sonst die Etage selbst. */
+  get vis() { return this.floor && B.viewOf(this.project, this.floor, this.stand); }, /** Ansichtsmodus: alles, was mit dem angetippten Teil zusammenhängt. */
+  get glow() { const s = this.look && this.sel; if (!s) return null; const f = this.calc; return connected(M.byId(f[s.kind] ?? [], s.id) ? f : this.vis, s); }, look: false,
+  get calc() { return B.viewOf(this.project, this.floor, this.stand === 'alt' ? 'alt' : 'neu'); } };
 const root = $('#app');
 const ic = n => `<i class="ic">${I[n]}</i>`;
 
@@ -42,14 +47,14 @@ let st;
 const persist = () => { clearTimeout(st); st = 0; const p = app.project; if (!p) return; if ((app.rec ? app.saveOnline() : Br.save(p.id, JSON.stringify(p))) === false) toast('Speichern nicht möglich. Bitte exportieren, damit nichts verloren geht.'); };
 const changed = () => { app.project.updated = Date.now(); clearTimeout(st); st = setTimeout(persist, 400); };
 addEventListener('visibilitychange', () => document.hidden && st && persist());
-const state = () => ({ s: JSON.stringify([app.project.floors, M.stdOf(app.project)]), n: app.log.length });
+const state = () => ({ s: JSON.stringify([app.project.floors, M.stdOf(app.project), app.project.umbau]), n: app.log.length });
 function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
-function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
+function edit(fn) { snap(); const had = B.idsOf(app.floor), r = fn(app.floor); if (app.floor && B.isUmbau(app.project)) B.tagNew(app.floor, had, app.stand); refresh(); return r; }
 function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw(); }
 function redraw() { // Stand hat sich durch andere geändert
   if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw();
 }
-function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const q = app[a].pop(), [floors, std] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std }, q.n); app.project.floors = r.floors; app.project.std = r.std; app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
+function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const q = app[a].pop(), [floors, std, umbau] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std, umbau: umbau ?? undefined }, q.n); app.project.floors = r.floors; app.project.std = r.std; if (r.umbau) app.project.umbau = 1; else delete app.project.umbau; app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
 // ---------- Hinweise und Dialoge ----------
 let tt; const toast = app.toast = s => { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
@@ -57,6 +62,8 @@ function dialog(title, body, ok, okText = 'Fertig', danger) {
   closeDialog(); const d = document.createElement('div'); d.id = 'dlg';
   d.innerHTML = `<form class="box" role="dialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2><div class="bd">${body}</div><p class="err" role="alert"></p><footer><button type="button" class="btn ghost" data-x>Abbrechen</button>${ok ? `<button class="btn ${danger ? 'danger' : 'pri'}">${okText}</button>` : ''}</footer></form>`;
   root.append(d); const fm = $('form', d); new MutationObserver(([m]) => m.target.textContent && m.target.scrollIntoView({ block: 'nearest' })).observe($('.err', d), { childList: true });
+  // Der Tipp, der das Fenster geöffnet hat, darf darin nichts mehr auslösen
+  const t0 = performance.now(); let began; d.addEventListener('pointerdown', () => { began = true; }, true); d.addEventListener('click', e => { if (e.detail && !began && performance.now() - t0 < 500) { e.stopPropagation(); e.preventDefault(); } }, true);
   let pressed; d.onpointerdown = e => { pressed = e.target === d; }; // nur echte Tipps neben den Dialog schließen ihn. Nichts zurückgeben: false verwirft den Tipp, dann bekommt kein Feld den Fokus
   d.onclick = e => { if ((e.target === d && pressed) || e.target.closest('[data-x]')) closeDialog(); };
   fm.onsubmit = e => { e.preventDefault(); const r = ok?.(fm); if (typeof r === 'string') $('.err', d).textContent = r; else if ($('#dlg') === d) closeDialog(); };
@@ -70,6 +77,7 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-ey
 
 const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog(), field, toast, ic, home: () => home(), refreshHome, open: (p, r) => open(p, r), exportDialog: p => exportDialog(p), redraw, rights: () => rights(), dragging: () => !!base,
   putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id), renew(p) { const q = { ...p, id: M.uid(), name: p.name + ' (auf diesem Handy)' }; if (Br.save(q.id, JSON.stringify(q)) === false) return; app.projects.delete(p.id); app.projects.set(q.id, q); Br.remove(p.id); }, synced: () => fotos?.synced() });
+for (const k of ['may', 'mayNew', 'mayMeta']) { const ok = app[k]; app[k] = (...a) => !app.look && ok(...a); } // im Ansichtsmodus ändert sich nichts
 const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, root, edit: fn => edit(fn), travel: (a, b) => travel(a, b), setFloor: i => setFloor(i), inUse(on) { if (on && app.tool) finishTool(); if (on) { drawSheet(); bar(); app.plan.render(); } } });
 const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
 const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: (f, r, i) => ({ name: 'Fotos dieser Wand', count: M.wallPhotos(f, r.id, i).length, open: () => app.openPhotos(r.id, i) }), inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
@@ -81,7 +89,7 @@ let broken = 0, takingIn = 0, tidyOn = false; const tidy = () => { if (tidyOn &&
 
 // ---------- Startseite ----------
 const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
-const card = (id, p, name, sub) => { const f = p?.floors.find(f => f.rooms.length), n = p ? p.floors.reduce((s, f) => s + f.rooms.length, 0) : 0, A = p ? p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0) : 0; return `<article><button class="open" data-open="${esc(id)}"><div class="th">${f ? floorSvg(f, { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic(p ? 'plan' : 'cloud')}</div><b>${esc(name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : p ? 'Noch leer' : 'Antippen zum Laden'}<br>${sub}</small></button><button class="ib more" data-more="${esc(id)}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; };
+const card = (id, p, name, sub) => { const f = p?.floors.find(f => f.rooms.length), n = p ? p.floors.reduce((s, f) => s + f.rooms.length, 0) : 0, A = p ? p.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + area(r.pts), 0), 0) : 0; return `<article><button class="open" data-open="${esc(id)}"><div class="th">${f ? floorSvg(B.viewOf(p, f, 'neu'), { w: 320, h: 200, pad: 40, print: false, bg: '#EEF3F1', layers: { lines: false } }) : ic(p ? 'plan' : 'cloud')}</div><b>${esc(name)}</b><small>${n ? `${n} ${n === 1 ? 'Raum' : 'Räume'}, ${fmt(A / 1e4, 1)} m²` : p ? 'Noch leer' : 'Antippen zum Laden'}<br>${sub}</small></button><button class="ib more" data-more="${esc(id)}" aria-label="Projekt-Menü">${ic('more')}</button></article>`; };
 const lists = () => { const l = online.cards(); return l.length ? `<div class="cards">${l.map(c => card(c.id, c.project, c.name, `<span class="on${c.warn ? ' w' : ''}">${ic(c.icon)}${esc(c.info)}</span>`)).join('')}</div>` : online.empty(); };
 /** Kopfzeile: links die Projektauswahl mit dem Konto, rechts Plus und Zahnrad. Auf der Anmeldeseite nur das Zeichen der App. */
 const top = gate => { const m = gate ? '' : online.mark(); return `${gate ? MARK : `<div><h1>Projekt auswählen</h1>${online.title()}</div><button class="ib add" data-a="plus" aria-label="Neues Projekt oder importieren">${ic('plus')}</button>`}<button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}${m ? `<em>${m}</em>` : ''}</button>`; };
@@ -204,7 +212,7 @@ function exportDialog(p) {
       if (b.dataset.e === 'json') { let q = online.has(p.id) ? { ...p, id: M.uid() } : p;
         if (f.elements.fotos?.checked) { if (!pwOk(f)) return; const rec = app.cloud.recs.get(p.id); if (rec) { $('.err', f).textContent = 'Fotos werden geladen …'; await app.cloud.fetchPhotos(rec).catch(x => toast(`Nicht alle Fotos sind dabei: ${x.message}`)); } return void (await packed(f, [q], 'projekt.json', JSON.stringify(q), n, w)); }
         if (np) q = { ...q, floors: q.floors.map(x => ({ ...x, photos: [] })) }; const t = await sealed(f, JSON.stringify(q)); if (t != null) await Br.shareFile(n + '.raumader.json', 'application/json', t, w); }
-      if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(fl), w);
+      if (b.dataset.e === 'png') await Br.shareFile(`${n}_${fileName(fl.name)}.png`, 'image/png', await planPng(app.project === p ? app.vis : B.viewOf(p, fl, 'alles')), w);
       if (b.dataset.e === 'csv') await Br.shareFile(n + '_Material.csv', 'text/csv', csv(p), w);
       if (b.dataset.e === 'mat') dialog('Material', `<div class="matl">${materialHtml(p)}</div>`, () => {}, 'Schließen').querySelector('[data-x]').remove();
       if (b.dataset.e === 'plan') return planDialog(p);
@@ -218,23 +226,23 @@ function planDialog(p, room) {
   const fs = p.floors.filter(f => f.rooms.length), cur = app.project === p && app.floor.rooms.length ? app.floor : fs[0], sel = room ?? (app.project === p && app.sel?.kind === 'rooms' ? app.sel.id : '');
   const pick = (n, l, opts, v) => `<label class="f"><span>${l}</span><span class="in"><select name="${n}">${opts.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>`, tick = (n, l, on) => `<label class="tg"><span>${l}</span><input type="checkbox" name="${n}"${on ? ' checked' : ''}></label>`;
   const where = fs.flatMap(f => [[f.id, fs.length > 1 ? `${f.name}, alle Räume` : 'Alle Räume'], ...f.rooms.map(r => [`${f.id}:${r.id}`, fs.length > 1 ? `${f.name}, ${r.name || 'Raum'}` : r.name || 'Raum'])]); if (fs.length > 1) where.unshift(['', 'Ganzes Projekt']);
-  const f = dialog('Übersichtspläne drucken', tick('plan', 'Draufsicht', true) + tick('walls', 'Einzelne Wände', true) + pick('where', 'Räume', where, sel ? `${cur.id}:${sel}` : cur.id) + pick('trade', 'Inhalt', Object.entries(TRADES).map(([k, t]) => [k, t.name]), 'alles') + tick('lines', 'Leitungen einzeichnen', true)
+  const f = dialog('Übersichtspläne drucken', tick('plan', 'Draufsicht', true) + tick('walls', 'Einzelne Wände', true) + pick('where', 'Räume', where, sel ? `${cur.id}:${sel}` : cur.id) + pick('trade', 'Inhalt', Object.entries(TRADES).map(([k, t]) => [k, t.name]), 'alles') + (B.isUmbau(p) ? pick('stand', 'Stand', [['alles', 'Bestand und Umbau, farbig'], ['alt', 'Nur Bestand'], ['neu', 'Nach dem Umbau']], app.project === p ? app.stand : 'alles') : '') + tick('lines', 'Leitungen einzeichnen', true)
     + `<div data-w>${pick('per', 'Wände je Seite', [['2', 'Zwei, Hochformat'], ['1', 'Eine, groß im Querformat']], '2')}${tick('skip', 'Wände ohne Anschlüsse weglassen', false)}</div>` + pick('paper', 'Papier', [['A4', 'A4'], ['A3', 'A3']], 'A4') + '<p class="hint" data-n></p>', g => {
     const o = opts(g); if (!o.plan && !o.walls) return 'Bitte Draufsicht oder Wände auswählen.'; if (!o.plan && !count(o)) return 'Hier gibt es keine Wand mit Anschlüssen.'; Br.printHtml(`${p.name} Übersichtspläne`, printPlans(p, o));
   }, 'Drucken oder als PDF');
-  const opts = g => { const e = g.elements, [floor, room] = e.where.value.split(':'); return { plan: e.plan.checked, walls: e.walls.checked, floor, room, trade: e.trade.value, lines: e.lines.checked, per: +e.per.value, skip: e.skip.checked, paper: e.paper.value }; };
-  const count = o => (o.walls ? fs.filter(f => !o.floor || f.id === o.floor).reduce((s, f) => s + wallsOf(f, o.room ? f.rooms.filter(r => r.id === o.room) : f.rooms, o).length, 0) : 0);
+  const opts = g => { const e = g.elements, [floor, room] = e.where.value.split(':'); return { plan: e.plan.checked, walls: e.walls.checked, floor, room, trade: e.trade.value, stand: e.stand?.value, lines: e.lines.checked, per: +e.per.value, skip: e.skip.checked, paper: e.paper.value }; };
+  const count = o => (o.walls ? fs.filter(f => !o.floor || f.id === o.floor).reduce((s, f) => s + wallsOf(B.viewOf(p, f, o.stand ?? 'alles'), o.room ? f.rooms.filter(r => r.id === o.room) : f.rooms, o).length, 0) : 0);
   const draw = () => { const o = opts(f), n = count(o); $('[data-w]', f).hidden = !o.walls; $('[data-n]', f).textContent = o.walls ? `${n} ${n === 1 ? 'Wand' : 'Wände'}${o.plan ? ' und die Draufsicht' : ''}. Jede Wand hat einen Buchstaben, den du in der Draufsicht wiederfindest.` : ''; };
   f.onchange = draw; draw();
 }
 
 // ---------- Editor ----------
 function open(p, rec = null) {
-  fotos.close(); Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', tray: null });
+  fotos.close(); Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', stand: 'alles', look: false, tray: null });
   root.className = 'ed'; root.onclick = null;
-  root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
+  root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="look"></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
   <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
-  <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><div class="rochip">Nur ansehen</div><div class="ur"><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
+  <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><div class="seg st" role="group" aria-label="Bestand oder Umbau" hidden>${Object.entries(B.VIEWS).map(([k, n]) => `<button data-st="${k}">${n}</button>`).join('')}</div><div class="rochip"></div><div class="ur"><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
   <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(d => `<button data-d="${d.id}">${ic(d.icon)}<span>${d.name}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
   app.plan = new Plan($('#s2'), app); app.v3 = new View3D($('#s3'), app);
   root.onclick = click; joystick(); bar(); drawSheet(); app.plan.fit();
@@ -242,23 +250,25 @@ function open(p, rec = null) {
 }
 function bar() {
   $('.ttl b').textContent = app.project.name; $('.ttl small').innerHTML = esc(app.floor.name) + ic('down');
-  document.querySelectorAll('[data-b=undo]').forEach(b => (b.disabled = !app.undo.length)); document.querySelectorAll('[data-b=redo]').forEach(b => (b.disabled = !app.redo.length));
+  document.querySelectorAll('[data-b=undo]').forEach(b => (b.disabled = app.look || !app.undo.length)); document.querySelectorAll('[data-b=redo]').forEach(b => (b.disabled = app.look || !app.redo.length));
   document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === app.view));
+  $('.st').hidden = !B.isUmbau(app.project); document.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === app.stand));
   document.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === app.tray));
   const v = app.v3; for (const [k, on] of [['model', v.mode === 'model'], ['walk', v.mode === 'walk'], ['night', v.night], ['lines', v.showLines]]) $(`[data-3=${k}]`).setAttribute('aria-pressed', on);
   $('#joy').hidden = $('#where').hidden = v.mode !== 'walk'; root.classList.toggle('v3', app.view === '3d'); root.classList.toggle('walk', app.view === '3d' && v.mode === 'walk');
+  const l = $('[data-b=look]'); l.innerHTML = ic(app.look ? 'pen' : 'eye'); l.setAttribute('aria-label', app.look ? 'Bearbeiten' : 'Nur ansehen'); l.setAttribute('aria-pressed', app.look); $('.rochip').textContent = app.look ? 'Ansichtsmodus: Teil antippen' : 'Nur ansehen'; root.classList.toggle('look', app.look);
   hint(); rights();
 }
 // Was dieser Nutzer nicht bearbeiten darf, wird gar nicht erst angeboten
 const mayTab = t => (t.room ? app.mayNew('room') : t.open ? app.mayNew('opening') : t.dev ? t.dev.some(i => app.mayNew('device', i)) : t.line.some(i => app.mayNew('line', i)));
 const mayDock = k => DOCK.find(d => d.id === k).tabs.some(mayTab);
 function rights() {
-  if (!app.project) return; let n = 0; document.querySelectorAll('#dock [data-d]').forEach(b => { b.hidden = !!app.rec && !mayDock(b.dataset.d); n += !b.hidden; });
+  if (!app.project) return; let n = 0; document.querySelectorAll('#dock [data-d]').forEach(b => { b.hidden = (app.look || !!app.rec) && !mayDock(b.dataset.d); n += !b.hidden; });
   root.classList.toggle('ro', !n); if (app.tray && !mayDock(app.tray)) { app.tray = null; drawSheet(); }
 }
 function hint() {
   const t = app.tool, h = $('#hint'); if (app.view === '3d' || !t) { h.className = ''; h.innerHTML = !app.floor.rooms.length && app.view === '2d' ? '' : ''; return; }
-  const txt = t.mode === 'device' ? `<b>${DEV[t.type].name}</b> ${DEV[t.type].mount === 'wall' ? 'an eine Wand tippen' : 'in den Raum tippen'}` : t.mode === 'opening' ? `<b>${OPEN[t.type].name}</b> auf eine Wand tippen` : t.mode === 'line' ? `<b>${LINES[t.type].name}</b> ${t.pts.length ? 'nächsten Punkt antippen' : 'Startpunkt oder Bauteil antippen'}` : `<b>Raum zeichnen</b> ${t.pts.length < 3 ? 'Ecke für Ecke antippen' : 'zum Schließen auf die erste Ecke tippen'}`;
+  const txt = t.mode === 'device' ? `<b>${DEV[t.type].name}</b> ${DEV[t.type].mount === 'wall' ? 'an eine Wand tippen' : 'in den Raum tippen'}` : t.mode === 'weg' ? '<b>Wand entfernen</b> auf die Wand tippen' : t.mode === 'split' ? '<b>Neue Wand</b> antippen, wo sie an der alten Wand beginnt' : t.mode === 'opening' ? `<b>${OPEN[t.type].name}</b> auf eine Wand tippen` : t.mode === 'line' ? `<b>${LINES[t.type].name}</b> ${t.pts.length ? 'nächsten Punkt antippen' : 'Startpunkt oder Bauteil antippen'}` : `<b>Raum zeichnen</b> ${t.pts.length < 3 ? 'Ecke für Ecke antippen' : 'zum Schließen auf die erste Ecke tippen'}`;
   const hz = t.mode === 'device' && M.hzOf(t.type) ? hzChips(t.hz === 'eigen' ? null : t.hz ?? M.hzOf(t.type), t.z) : '';
   h.className = 'on'; h.innerHTML = `${hz}<span>${txt}</span>${t.pts?.length ? `<button class="ib" data-b="back1" aria-label="Letzten Punkt entfernen">${ic('undo')}</button>` : ''}<button class="btn pri" data-b="done">Fertig</button>`;
 }
@@ -266,8 +276,9 @@ function hzChips(on, own) { const std = M.stdOf(app.project); return `<div class
 function ownHeight(v, cb) { dialog('Eigene Höhe', field('v', 'Mitte der Dose über dem fertigen Fußboden', v ?? '', 'cm'), g => { const z = parseNum(g.elements.v.value); if (z == null || z < 0 || z > 400) return 'Bitte eine Höhe zwischen 0 und 400 cm eingeben.'; closeDialog(); cb(z); }, 'Übernehmen').elements.v.select(); }
 function layDialog() {
   const f = app.floor; if (!sourceOf(f)) return toast('Setze auf dieser Etage zuerst einen Sicherungskasten, unter „Weiteres“.');
-  const ds = f.devices.filter(d => needsPower(d) && M.byId(f.rooms, d.room)), on = powered(f), rooms = f.rooms.filter(r => ds.some(d => d.room === r.id)); if (!rooms.length) return toast('Hier gibt es noch keine Steckdosen, Schalter oder Lampen.');
-  dialog('Stromleitungen verlegen', `<p>Jeder Raum bekommt eine eigene Zuleitung vom Sicherungskasten. Im Raum geht es an den Wänden entlang und gerade über die Decke zu den Lampen.</p><label class="f"><span>Raum</span><span class="in"><select name="room"><option value="">Alle Räume</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></span></label>${f.lines.some(isPower) ? '<label class="tg"><span>Vorhandene Stromleitungen ersetzen</span><input type="checkbox" name="fresh"></label>' : ''}<p class="hint">Eine Planungshilfe. Die Ausführung legt deine Elektrofachkraft fest.</p>`, g => {
+  const ds = f.devices.filter(d => wantsPower(d) && M.byId(f.rooms, d.room)), on = powered(f), rooms = f.rooms.filter(r => ds.some(d => d.room === r.id)); if (!rooms.length) return toast(f.devices.some(needsPower) ? 'Hier gibt es nichts Neues anzuschließen. Bestand bleibt, wie er ist.' : 'Hier gibt es noch keine Steckdosen, Schalter oder Lampen.');
+  if (app.stand === 'alt') app.setStand('neu');
+  dialog('Stromleitungen verlegen', `<p>Jeder Raum bekommt eine eigene Zuleitung vom Sicherungskasten. Im Raum geht es an den Wänden entlang und gerade über die Decke zu den Lampen.</p><label class="f"><span>Raum</span><span class="in"><select name="room"><option value="">Alle Räume</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></span></label>${f.lines.some(isPower) ? '<label class="tg"><span>Vorhandene Stromleitungen ersetzen</span><input type="checkbox" name="fresh"></label>' : ''}${B.isUmbau(app.project) ? '<p class="hint">Angeschlossen wird nur Neues. Alte Steckdosen und Schalter lässt die App aus.</p>' : ''}<p class="hint">Eine Planungshilfe. Die Ausführung legt deine Elektrofachkraft fest.</p>`, g => {
     const fresh = !!g.elements.fresh?.checked, to = rooms.filter(r => !g.elements.room.value || r.id === g.elements.room.value);
     if (!fresh && !ds.some(d => to.some(r => r.id === d.room) && !on.has(d.id))) return 'Hier ist schon alles angeschlossen. Zum Neuverlegen schalte „ersetzen“ ein.';
     closeDialog(); app.tray = null; const r = edit(f => layPower(f, to, { fresh, may: l => app.may({ kind: 'lines', id: l.id }) }));
@@ -323,8 +334,9 @@ app.tap = (p, hit) => {
   const t = app.tool, f = app.floor, s = app.plan.v.s;
   if (!t) return app.select(hit);
   if (t.mode === 'device') { if (!f.rooms.length) return toast('Lege zuerst einen Raum an.'); const w = DEV[t.type].mount === 'wall' && M.nearestWall(f, p); if (w && w.dd > Math.max(80, 50 / s)) return toast('Bitte näher an eine Wand tippen.'); if (!w && DEV[t.type].mount !== 'wall' && !M.roomAt(f, p)) return toast('Bitte in einen Raum tippen.'); const r = w ? w.room : M.roomAt(f, p), k = { circuit: app.lastCircuit?.[DEV[t.type].cat] || '' }, std = M.stdOf(app.project);
-    if (M.hzOf(t.type)) { k.hz = t.hz === 'eigen' ? null : t.hz ?? stdHz(t.type, r); k.z = Math.min(k.hz ? std[k.hz] : t.z, r.height); const q = M.stdPlace(f, r, w.i, w.off, t.type, k.z, std); if (q) { k.off = q.off; toast(`${r1(k.z)} cm hoch, ${q.moved ? 'neben dem Nachbarn' : `${std[q.by === 'ecke' ? 'ecke' : 'tuer']} cm ${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[q.by]}`}`); } }
+    if (M.hzOf(t.type)) { k.hz = t.hz === 'eigen' ? null : t.hz ?? stdHz(t.type, r); k.z = Math.min(k.hz ? std[k.hz] : t.z, r.height); const q = M.stdPlace(app.calc, r, w.i, w.off, t.type, k.z, std); if (q) { k.off = q.off; toast(`${r1(k.z)} cm hoch, ${q.moved ? 'neben dem Nachbarn' : `${std[q.by === 'ecke' ? 'ecke' : 'tuer']} cm ${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[q.by]}`}`); } }
     edit(q => M.addDevice(q, t.type, p, k)); navigator.vibrate?.(8); }
+  else if (t.mode === 'weg' || t.mode === 'split') { const w = f.rooms.length && M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); return t.mode === 'weg' ? dropWall(w) : splitDialog(w); }
   else if (t.mode === 'opening') { const w = M.nearestWall(f, p); if (!w || w.dd > Math.max(80, 50 / s)) return toast('Bitte auf eine Wand tippen.'); edit(q => M.addOpening(q, t.type, p)); navigator.vibrate?.(8); }
   else {
     const last = t.pts.at(-1), room = t.mode === 'room';
@@ -349,7 +361,7 @@ app.dragMove = (d, a, b, thr) => {
   } else if (k === 'rooms') { M.moveRoom(f, o, b.x - a.x, b.y - a.y); const s = M.snapRoom(f, o, thr); M.moveRoom(f, o, s.x, s.y); }
   else if (k === 'lines') { const pr = o.pts[d.point - 1] || o.pts[d.point + 1]; const q = M.snapPoint(f, b, { prev: pr && !pr.dev ? pr : null, devR: thr * 1.4, wallR: thr }); o.pts[d.point] = q; }
   else if (k === 'openings') { const w = M.nearestWall(f, b); if (w) { const nw = Math.min(o.w, w.e.len); Object.assign(o, { room: w.room.id, edge: w.i, w: nw, off: r1(M.fitOff(w.e.len, Math.round(w.off), nw)) }); } }
-  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(f, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); M.shiftDevice(f, o, () => Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) })); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
+  else { const t = DEV[o.type]; if (t.mount === 'wall') { const w = M.nearestWall(f, b); if (w) { const q = M.hzOf(o.type) && M.stdPlace(app.calc, w.room, w.i, w.off, o.type, o.z, M.stdOf(app.project), Math.min(8, thr * .6), o); M.shiftDevice(f, o, () => Object.assign(o, { room: w.room.id, edge: w.i, off: q && !q.moved && Math.abs(q.off - w.off) < 9 ? q.off : r1(M.fitOff(w.e.len, Math.round(w.off), o.w ?? t.w)) })); } } else { let x = o.x + b.x - a.x, y = o.y + b.y - a.y; const r = M.roomAt(f, { x, y }); if (r) { const c = [(Math.min(...r.pts.map(p => p.x)) + Math.max(...r.pts.map(p => p.x))) / 2, (Math.min(...r.pts.map(p => p.y)) + Math.max(...r.pts.map(p => p.y))) / 2]; if (Math.abs(x - c[0]) < thr * .7) x = c[0]; if (Math.abs(y - c[1]) < thr * .7) y = c[1]; } Object.assign(o, { x: r1(x), y: r1(y), room: r?.id ?? null }); } }
   app.plan.render();
 };
 app.editEdge = i => { if (!app.may(app.sel)) return; const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
@@ -372,7 +384,7 @@ function drawSheet() {
   if (k) {
     const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
     h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs${tabs.length > 6 ? ' many' : ''}" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
-      t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>${quick(k)}`
+      t.room ? `${quick(k)}<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button>${app.floor.rooms.length ? `<button data-r="split">${ic('split')}<b>Neue Wand einziehen</b><small>Teilt einen Raum in zwei</small></button>${app.mayNew('opening', 'wand') ? `<button data-r="weg">${ic('bricks')}<b>Wand entfernen</b><small>Beim Umbau zwei Räume verbinden</small></button>` : ''}` : ''}</div>`
       : quick(k) + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
   }
   else if (app.sel) h = props();
@@ -387,7 +399,7 @@ function wire(s) {
 /** Schnellzugriffe über den Kacheln. */
 function quick(k) {
   if (!app.floor.rooms.length && k !== 'strom') return '';
-  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['wall', 'wall', 'Wand&shy;ansicht'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true], k === 'raum' && ['pics', 'camera', 'Fotos offener Wände']].filter(Boolean);
+  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['wall', 'wall', 'Wand&shy;ansicht'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true], k === 'raum' && ['pics', 'camera', 'Fotos offener Wände'], k === 'raum' && ['umbau', 'hammer', 'Bestand und Umbau']].filter(Boolean);
   return `<div class="qk">${q.map(([b, i, n, on]) => `<button data-b="${b}"${on == null ? '' : ` aria-pressed="${on}"`}>${ic(i)}<span>${n}</span></button>`).join('')}</div>`;
 }
 const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
@@ -396,17 +408,68 @@ const txt = (k, l, v, ph = '') => `<label class="f"><span>${l}</span><span class
 /** Knopf zu den Fotos: beim Raum immer, an einer einzelnen Wand nur, wenn es dort welche gibt. */
 const picBtn = (room, i) => { const n = M.wallPhotos(app.floor, room, i).length; return i != null && !n ? '' : `<button class="btn wide vopen" data-b="pics" data-w="${i ?? ''}">${ic('camera')}${i == null ? 'Fotos der offenen Wände' : 'Fotos dieser Wand'}${n ? ` (${n})` : ''}</button>`; };
 function props() {
-  const f = app.floor, o = app.selected(); if (!o) return ''; const k = app.sel.kind, room = M.byId(f.rooms, o.room);
+  const f = app.floor, o = app.selected(); if (!o) return ''; if (app.glow) return lookSheet(o); const k = app.sel.kind, room = M.byId(f.rooms, o.room);
   const walls = t => (wall.on() ? '' : `<button class="btn wide" data-b="wall">${ic('wall')}${t}</button>`);
   const del = `<button class="ib red" data-p="del" aria-label="Löschen">${ic('trash')}</button>`, dup = `<button class="ib" data-p="dup" aria-label="Duplizieren">${ic('copy')}</button>`, rot = `<button class="ib" data-p="rot" aria-label="Um 90 Grad drehen">${ic('rotate')}</button>`;
-  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + walls('Wände mit Maßen ansehen') + picBtn(o.id) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
-  if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>` + walls('An der Wand ansehen'); }
-  if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.shownZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
-  const t = DEV[o.type], wall_ = o.edge != null, len = wall_ ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall_ && M.hzOf(o.type), std = M.stdOf(app.project), od = wall_ && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
-  const spots = hz ? M.stdSpots(f, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
+  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + walls('Wände mit Maßen ansehen') + picBtn(o.id) + (B.isUmbau(app.project) && oldIn(o).length ? `<button class="btn wide" data-b="strip">${ic('hammer')}Altes in diesem Raum entfernen</button>` : '') + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
+  if (k === 'openings' && B.isWand(o)) { const len = edge(room.pts, o.edge).len; return head(o.bau ? 'Wand kommt weg' : 'Neue Wand', esc(room.name), del) + `<p class="hint">${o.bau ? 'Ob die Wand tragend ist, muss vor dem Abriss eine Fachperson klären.' : 'Löschen entfernt nur die Kennzeichnung, die Räume bleiben geteilt.'}</p><div class="grid">${num('w', 'Breite', o.w)}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>`; }
+  if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + bauChips(o) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).filter(([, n]) => n.kind !== 'wall').map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>` + walls('An der Wand ansehen'); }
+  if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + bauChips(o) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.shownZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
+  const t = DEV[o.type], wall_ = o.edge != null, len = wall_ ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall_ && M.hzOf(o.type), std = M.stdOf(app.project), od = wall_ && M.openDist(app.calc, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
+  const spots = hz ? M.stdSpots(app.calc, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
   const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
   const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>` : wall_ && room ? picBtn(room.id, o.edge) : '';
-  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + bauChips(o) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + blindBtn(f, o) + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
+}
+/** Ansichtsmodus: was an dem angetippten Teil hängt. */
+function lookSheet(o) {
+  const dev = app.sel.kind === 'devices', f = app.calc, v = app.glow, s = summary(M.byId(f[app.sel.kind], o.id) ? f : app.vis, v), dark = dev && B.unknown(app.floor).has(o.id), row = (a, b) => (b ? `<p class="lk"><span>${a}</span><b>${esc(b)}</b></p>` : '');
+  return head(dev ? DEV[o.type].name : LINES[o.type].name, dev ? esc(M.byId(app.floor.rooms, o.room)?.name ?? '') : `Länge ${m2(M.lineLength(app.floor, o))} m`) + (s.size > 1 ? row('Gehört zusammen', s.text) + row('Stromkreis', s.circuits.join(', ')) + row(s.rooms.length > 1 ? 'Räume' : 'Raum', s.rooms.join(', ')) + (s.hub ? row('Kommt von', DEV[s.hub.type].name) : '')
+    : `<p class="hint">${dark ? 'Leitungsverlauf unbekannt.' : 'Hier ist noch keine Leitung eingezeichnet.'} Trägst du bei zusammengehörenden Teilen denselben Stromkreis ein, leuchten sie auch ohne Leitung gemeinsam.</p>`) + (dev && o.edge != null && !wall.on() ? `<button class="btn wide" data-b="wall">${ic('wall')}An der Wand ansehen</button>` : '');
+}
+function setLook(on) { if (app.tool) finishTool(); app.look = on; app.sel = app.tray = null; drawSheet(); bar(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } toast(on ? 'Ansichtsmodus. Tippe auf einen Schalter oder eine Steckdose, dann leuchtet alles, was dazugehört.' : 'Bearbeiten'); }
+/** Bestand, kommt weg oder neu: nur, wenn das Projekt ein Umbau ist. */
+const bauChips = o => (B.isUmbau(app.project) ? `<div class="hz three" role="group" aria-label="Bestand oder Umbau">${['alt', 'weg', 'neu'].map(k => `<button type="button" data-bau="${k}" aria-pressed="${(o.bau ?? 'neu') === k}"><i style="background:${BAU[k].color}"></i>${BAU[k].name}</button>`).join('')}</div>` : '');
+function blindBtn(f, o) {
+  if (!B.canBlind(o) || o.bau === 'weg') return ''; const on = B.unknown(f).has(o.id); if (!on && f.lines.some(l => l.bau !== 'weg' && l.pts.some(q => q.dev === o.id))) return '';
+  return `<button type="button" class="btn wide blind" data-blind aria-pressed="${on}">${ic(on ? 'check' : 'route')}Leitungsverlauf unbekannt</button>${on ? '<p class="hint">Im Plan steht ein Fragezeichen. Suche vor dem Bohren mit einem Leitungssucher.</p>' : ''}`;
+}
+/** Bestand an Technik in einem Raum (oder auf der ganzen Etage), den man auf einmal entfernen kann. */
+const oldIn = r => app.floor.devices.filter(d => d.bau === 'alt' && (!r || d.room === r.id) && app.may({ kind: 'devices', id: d.id }));
+function stripDialog(r) {
+  const ds = oldIn(r), n = new Map(); for (const d of ds) n.set(DEV[d.type].cat, (n.get(DEV[d.type].cat) || 0) + 1); if (!n.size) return toast('Hier ist kein Bestand eingezeichnet.');
+  dialog(r ? `Altes in „${r.name}“ entfernen` : 'Altes auf dieser Etage entfernen', `<p>Was du auswählst, wird als „Kommt weg“ gekennzeichnet. Alte Leitungen, die nur dorthin führen, kommen mit weg.</p>${[...n].map(([c, k]) => `<label class="tg"><i style="background:${CATS[c].color}"></i><span>${CATS[c].name} (${k})</span><input type="checkbox" name="${c}"${['strom', 'licht', 'daten'].includes(c) ? ' checked' : ''}></label>`).join('')}`, g => {
+    const pick = new Set(ds.filter(d => g.elements[DEV[d.type].cat]?.checked).map(d => d.id)); if (!pick.size) return 'Bitte etwas auswählen.'; closeDialog();
+    edit(f => { for (const d of f.devices) if (pick.has(d.id)) d.bau = 'weg'; const off = id => { const d = M.byId(f.devices, id); return !d || d.bau === 'weg' || ['verteiler', 'zaehler'].includes(d.type); }; for (const l of f.lines) { const to = l.pts.map(q => q.dev).filter(Boolean); if (l.bau === 'alt' && to.some(id => pick.has(id)) && to.every(off) && app.may({ kind: 'lines', id: l.id })) l.bau = 'weg'; } }); toast(`${pick.size} ${pick.size === 1 ? 'Teil kommt' : 'Teile kommen'} weg`);
+  }, 'Kommt weg');
+}
+app.setStand = v => { app.stand = v; if (app.sel && !seen()) app.sel = null; drawSheet(); bar(); app.plan.render(); wall.draw(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+const seen = () => M.byId(app.vis[app.sel.kind] ?? [], app.sel.id);
+/** Umbau einschalten oder erklären. then: danach weitermachen, zum Beispiel mit dem Werkzeug „Wand entfernen“. */
+function umbauDialog(then) {
+  const p = app.project, on = B.isUmbau(p), key = (k, t) => `<p class="ky"><i style="background:${BAU[k].color}"></i><span><b>${BAU[k].name}</b> ${t}</span></p>`, some = p.floors.some(f => B.KINDS.some(k => f[k].length));
+  const text = key('alt', 'ist schon da und bleibt.') + key('weg', 'ist noch da, wird aber entfernt.') + key('neu', 'kommt dazu. Türen, Fenster und Wände sind rot, Anschlüsse und Leitungen behalten ihre Farbe.') + '<p class="hint">Oben im Plan wechselst du zwischen Alles, Bestand und Umbau. Was du in der Ansicht Bestand einzeichnest, ist Bestand, sonst ist es neu. Beim Antippen eines Teils kannst du es ändern.</p>';
+  if (on) { const f = dialog('Bestand und Umbau', text + (oldIn().length ? `<button type="button" class="btn wide" data-strip>${ic('hammer')}Altes auf dieser Etage entfernen</button>` : '')); $('[data-x]', f).textContent = 'Fertig'; const s = $('[data-strip]', f); if (s) s.onclick = () => stripDialog(); return; }
+  if (!app.mayMeta('umbau')) return toast('Das kann nur, wer Räume bearbeiten darf.');
+  dialog('Bestand und Umbau', text + (some ? '<label class="tg"><span>Alles bisher Gezeichnete ist Bestand</span><input type="checkbox" name="alt" checked></label>' : ''), g => {
+    const old = g.elements.alt?.checked; closeDialog(); app.tray = null; app.stand = some ? 'alles' : 'alt'; edit(() => { p.umbau = 1; if (old) B.allOld(p, (k, o) => app.mayNew(k.slice(0, -1), o.type)); });
+    if (then) then(); else toast(some ? 'Umbau eingeschaltet. Neues kommt jetzt farbig dazu.' : 'Zeichne zuerst den Bestand. Danach oben auf „Umbau“ wechseln.');
+  }, 'Einschalten');
+}
+function dropWall({ room, i, off }) {
+  if (app.stand === 'alt') app.stand = 'alles'; let r; edit(f => { r = B.removeWall(f, M.byId(f.rooms, room.id), i, off, (k, o) => app.may({ kind: k, id: o.id })); }); if (!r) { app.undo.pop(); bar(); return toast('Hier kommt die Wand schon weg.'); }
+  app.tool = null; app.select({ kind: 'openings', id: r.o.id }); toast(`${r.nb ? 'Wand kommt weg.' : 'Das ist eine Außenwand oder eine Wand ohne Raum dahinter.'}${r.n ? ` ${r.n} ${r.n === 1 ? 'Teil' : 'Teile'} daran auch.` : ''}`);
+}
+/** Neue Wand rechtwinklig zur angetippten Wand. Maß ist das lichte Maß, wie man es im Raum misst. */
+function splitDialog({ room, i, off, e }) {
+  const um = B.isUmbau(app.project), old = app.stand === 'alt', T = 11.5, x = clamp(Math.round((off - T / 2) / 5) * 5, 20, Math.max(20, e.len - T - 20)), no = (k, o) => o.room === room.id && !app.may({ kind: k, id: o.id });
+  if (app.rec && ['openings', 'devices'].some(k => app.floor[k].some(o => no(k, o)))) return toast('In diesem Raum liegen Teile, die du nicht bearbeiten darfst. Er lässt sich deshalb nicht teilen.');
+  const f = dialog('Neue Wand', `<p>„${esc(room.name)}“ wird geteilt. Die Wand beginnt an der ${m2(e.len)} m langen Wand und läuft rechtwinklig zur anderen Seite.</p><div class="two">${field('l', 'Von linker Ecke', m2(x), 'm')}${field('r', 'Von rechter Ecke', m2(e.len - x - T), 'm')}</div>${field('t', 'Wandstärke', String(T).replace('.', ','), 'cm')}${nameField('')}${um ? `<p class="hint">${old ? 'Du bist in der Ansicht Bestand: Die Wand gilt als vorhanden.' : 'Die Wand wird als neu gekennzeichnet.'}</p>` : ''}`, g => {
+    const left = parseMeters(g.elements.l.value), thick = parseNum(g.elements.t.value); if (left == null) return 'Bitte den Abstand in Metern eintragen, z. B. 2,40.'; if (thick == null || thick < 5 || thick > 48) return 'Die Wandstärke muss zwischen 5 und 48 cm liegen.';
+    let r; edit(fl => { r = B.splitRoom(fl, M.byId(fl.rooms, room.id), i, { left, thick, name: g.elements.name.value.trim(), old: old || !um }); }); if (r.error) { app.undo.pop(); bar(); return r.error; }
+    closeDialog(); app.tool = null; app.select({ kind: 'rooms', id: r.room.id }); toast('Raum geteilt. Eine Tür findest du unter „Türen und Fenster“.');
+  }, 'Einziehen'); wireNames(f); $('[name=name]', f).closest('.f').querySelector('span').textContent = 'Name des neuen Raums';
+  const link = (a, b) => (f.elements[a].oninput = () => { const v = parseMeters(f.elements[a].value), t = parseNum(f.elements.t.value); if (v != null && t != null && e.len - v - t >= 0) f.elements[b].value = m2(e.len - v - t); }); link('l', 'r'); link('r', 'l'); f.elements.t.oninput = () => f.elements.l.oninput();
 }
 function apply(i) {
   const o = app.selected(), k = i.dataset.f, room = M.byId(app.floor.rooms, o.room), meters = k === 'height'; let v = i.value;
@@ -414,7 +477,7 @@ function apply(i) {
   edit(f => {
     const len = room && o.edge != null ? edge(room.pts, o.edge).len : 0, W = o.w ?? DEV[o.type]?.w;
     const fit = off => { const go = () => { o.off = r1(M.fitOff(len, off, W)); }; app.sel.kind === 'devices' ? M.shiftDevice(f, o, go) : go(); };
-    if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v + M.halfGang(o.type)); else if (k === 'dr') fit(len - v - M.halfGang(o.type)); else if (k === 'do') { const q = M.openDist(f, o); if (q) fit(q.ref + q.dir * (v + M.halfGang(o.type))); }
+    if (k === 'left') fit(v + W / 2); else if (k === 'right') fit(len - v - W / 2); else if (k === 'dl') fit(v + M.halfGang(o.type)); else if (k === 'dr') fit(len - v - M.halfGang(o.type)); else if (k === 'do') { const q = M.openDist(app.calc, o); if (q) fit(q.ref + q.dir * (v + M.halfGang(o.type))); }
     else if (k === 'w' || k === 'dw') { o.w = len ? Math.min(v, r1(len)) : v; if (len) o.off = r1(M.fitOff(len, o.off, o.w)); } else if (k === 'dd') o.d = v; else if (k === 'dh') o.h = v;
     else if (k === 'h') o.h = Math.min(v, room.height - o.sill); else if (k === 'sill') { o.sill = Math.min(v, room.height - 20); o.h = Math.min(o.h, room.height - o.sill); }
     else if (k === 'name') o.name = v.trim() || o.name; else if (k === 'type') { if (app.sel.kind === 'openings') M.setOpening(o, v); else { o.type = v; delete o.z; } }
@@ -425,24 +488,25 @@ function apply(i) {
 
 function click(e) {
   const b = e.target.closest('button'); if (!b || b.closest('#dlg')) return; const d = b.dataset;
-  if (d.v) return setView(d.v);
+  if (d.v) return setView(d.v); if (d.st) return app.setStand(d.st);
+  if (d.bau) { edit(() => B.setBau(app.selected(), d.bau)); if (!seen()) app.setStand('alles'); return; } if ('blind' in d) return edit(f => { const o = app.selected(); if (o.blind) delete o.blind; else o.blind = 1; });
   if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter und Türen lassen sich antippen.'); } } return bar(); }
   if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
   if (d.sub) { app.sub[app.tray] = d.sub; return drawSheet(); }
   if (d.t) return needRoom() && setTool({ mode: 'device', type: d.t }); if (d.o) return needRoom() && setTool({ mode: 'opening', type: d.o }); if (d.l) return setTool({ mode: 'line', type: d.l, pts: [] });
-  if (d.r) { app.tray = null; drawSheet(); bar(); return d.r === 'mass' ? roomDialog() : d.r === 'scan' ? startScan() : setTool({ mode: 'room', pts: [] }); }
+  if (d.r) { app.tray = null; drawSheet(); bar(); return d.r === 'mass' ? roomDialog() : d.r === 'scan' ? startScan() : d.r === 'split' ? setTool({ mode: 'split' }) : d.r === 'weg' ? (B.isUmbau(app.project) ? setTool({ mode: 'weg' }) : umbauDialog(() => setTool({ mode: 'weg' }))) : setTool({ mode: 'room', pts: [] }); }
   if (d.hz) { const t = app.tool, o = app.selected(), std = M.stdOf(app.project), top = z => Math.min(z, M.byId(app.floor.rooms, o?.room)?.height ?? 1000);
     if (t) { if (d.hz !== 'eigen') { t.hz = d.hz; return hint(); } return ownHeight(t.z, z => { t.hz = 'eigen'; t.z = z; hint(); }); }
     if (d.hz !== 'eigen') return edit(() => { o.hz = d.hz; o.z = top(std[d.hz]); }); return ownHeight(r1(o.z), z => edit(() => { delete o.hz; o.z = top(z); })); }
   if (d.spot) return edit(f => { const o = app.selected(); M.shiftDevice(f, o, () => { o.off = +d.spot; }); });
   if (d.c) return edit(() => (app.selected().color = d.c));
   if (d.p) { const o = app.selected(), k = app.sel.kind;
-    if (d.p === 'del') { if (app.rec && k === 'rooms' && ['openings', 'devices'].some(q => app.floor[q].some(x => x.room === o.id && !app.may({ kind: q, id: x.id })))) return toast('In diesem Raum liegen Bauteile, die du nicht bearbeiten darfst. Er bleibt deshalb stehen.'); edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : 'Gelöscht'); }
+    if (d.p === 'del') { if (app.rec && k === 'rooms' && ['openings', 'devices'].some(q => app.floor[q].some(x => x.room === o.id && !app.may({ kind: q, id: x.id })))) return toast('In diesem Raum liegen Bauteile, die du nicht bearbeiten darfst. Er bleibt deshalb stehen.'); edit(f => M.removeObj(f, k, o)); app.select(null); return toast(k === 'rooms' ? 'Raum gelöscht. Rückgängig oben in der Leiste.' : o.bau === 'alt' ? 'Gelöscht. Soll es im Bestand stehen bleiben, nimm Rückgängig und dann „Kommt weg“.' : 'Gelöscht'); }
     if (d.p === 'rot') return edit(f => (k === 'rooms' ? M.rotateRoom(f, o) : (o.rot = ((o.rot || 0) + 90) % 360)));
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {
-    case 'home': return home(); case 'panel': return panel.start(); case 'pics': { const o = app.selected(), k = app.sel?.kind; return fotos.open(k === 'rooms' ? o.id : o?.room, d.w ? +d.w : undefined); } case 'popen': { const id = app.sel.id; wall.close(); return panel.open(id); } case 'lay': return layDialog(); case 'wall': return wall.start(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'home': return home(); case 'panel': return panel.start(); case 'pics': { const o = app.selected(), k = app.sel?.kind; return fotos.open(k === 'rooms' ? o.id : o?.room, d.w ? +d.w : undefined); } case 'popen': { const id = app.sel.id; wall.close(); return panel.open(id); } case 'lay': return layDialog(); case 'wall': return wall.start(); case 'look': return setLook(!app.look); case 'umbau': return umbauDialog(); case 'strip': return stripDialog(app.selected()); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
     case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }

@@ -3,7 +3,7 @@ import * as A from '../../web/src/abgleich.js';
 import { DEV, OPEN, LINES } from '../../web/src/catalog.js';
 
 const KIND_NAME = { meta: 'Projekt', floor: 'Etage', room: 'Raum', part: 'Verteilerbauteil', wire: 'Verdrahtung', test: 'Messwerte im Prüfprotokoll', photo: 'Foto' };
-const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader', ziel: 'Stromkreis', iso: 'Isolationswiderstand', rpe: 'Schutzleiterwiderstand', zs: 'Schleifenimpedanz', ik: 'Kurzschlussstrom', ia: 'Auslösestrom', ta: 'Auslösezeit', ub: 'Berührungsspannung', ra: 'Erdungswiderstand', rpa: 'Potentialausgleich', bild: 'Bild' };
+const FIELD = { name: 'Name', std: 'Standardmaße', pts: 'Form und Lage', pos: 'Position', hoch: 'Höhe', type: 'Art', height: 'Raumhöhe', floor: 'Boden', color: 'Wandfarbe', w: 'Breite', d: 'Tiefe', h: 'Höhe', circuit: 'Stromkreis', note: 'Notiz', hinge: 'Anschlag', side: 'Öffnungsseite', created: 'Anlagedatum', panel: 'Reihen und Breite', werte: 'Werte', marke: 'Hersteller', text: 'Beschriftung', cable: 'Leitung', ends: 'Anschlüsse', ader: 'Ader', ziel: 'Stromkreis', iso: 'Isolationswiderstand', rpe: 'Schutzleiterwiderstand', zs: 'Schleifenimpedanz', ik: 'Kurzschlussstrom', ia: 'Auslösestrom', ta: 'Auslösezeit', ub: 'Berührungsspannung', ra: 'Erdungswiderstand', rpa: 'Potentialausgleich', bild: 'Bild', bau: 'Bestand oder Umbau', blind: 'Leitungsverlauf unbekannt', umbau: 'Umbau' };
 const MAX_OBJ = 30000, UNSEEN = 'darin liegt etwas, das deine App-Version noch nicht anzeigt. Bitte die App aktualisieren';
 
 export const permKey = (perms, lead) => Object.keys(A.AREAS).map(a => perms[a] ?? 0).join('') + (lead ? 'L' : '');
@@ -174,5 +174,5 @@ export function runSync(db, { user, session, project, perms, lead }, body, now =
     if (!o.del && A.canSee(perms, o.k, o.d)) changes.push({ id: o.id, k: o.k, f: o.f, d: viewData(all, perms, o) }); else if (!full) changes.push({ id: o.id, x: 1 });
   }
   if (!full) for (const id of back) if (!all.has(id)) changes.push({ id, x: 1 });
-  return { epoch: project.epoch, rev: project.rev, pv, kinds, perms, lead: !!lead, name: project.name, full, changes, results, changed: dirty.size > 0 };
+  return { epoch: project.epoch, rev: project.rev, pv, kinds, can: A.CAN, perms, lead: !!lead, name: project.name, full, changes, results, changed: dirty.size > 0 };
 }

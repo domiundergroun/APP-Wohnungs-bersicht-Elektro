@@ -16,12 +16,12 @@ const TEST_NUM = ['rpe', 'zs', 'ik', 'ia', 'ta', 'ub', 'ra', 'rpa'], TEST_FLAG =
 const TEST_TXT = ['note', 'kind', 'netz', 'date', 'next', 'kunde', 'anlage', 'firma', 'pruefer', 'geraet'];
 const TEST_LOOK = [...Array(12).keys()].map(i => 'b' + (i + 1)).concat([...Array(6).keys()].map(i => 'e' + (i + 1))); // Besichtigen und Erproben
 const GROUPS = {
-  meta: { name: ['name'], std: ['std'], created: ['created'] },
+  meta: { name: ['name'], std: ['std'], created: ['created'], umbau: ['umbau'] },
   floor: { name: ['name'] },
   room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
-  opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'] },
-  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'] },
-  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'] },
+  opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'], bau: ['bau'] },
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'] },
+  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'] },
   part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
   wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] },
   // Prüfprotokoll: ein Objekt je Stromkreis oder FI, dazu eines mit part „@“ für die Angaben zur Prüfung. Jeder Wert ist eine eigene Gruppe, damit mehrere gleichzeitig messen können.
@@ -29,12 +29,16 @@ const GROUPS = {
   photo: { pos: ['room', 'edge'], note: ['note'], bild: ['at', 'w', 'h'] }
 };
 export const groupsOf = k => GROUPS[k];
+// Bestand und Umbau: Felder und die Öffnungsart „wand“ kennt ein Server erst, wenn er in der Antwort unter can „umbau“ nennt. Ein älterer verwirft sie.
+// Bis dahin schickt die App sie nicht und behält sie auf dem Handy.
+export const CAN = ['umbau'];
+const LATE = ['bau', 'blind', 'umbau'], isWall = (k, d) => k === 'opening' && d?.type === 'wand';
 const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };
 
 // ---- Rechte ------------------------------------------------------------------
 // Bereich eines Objekts; 'eines' = es genügt das höchste Recht in irgendeinem Bereich; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
 export function areaOf(k, d, group) {
-  if (k === 'opening') return 'oeffnungen';
+  if (k === 'opening') return isWall(k, d) ? 'raeume' : 'oeffnungen';
   if (k === 'device') return Object.hasOwn(DEV, d?.type) ? DEV[d.type].cat : null;
   if (k === 'line') return Object.hasOwn(LINES, d?.type) ? LINES[d.type].cat : null;
   if (k === 'part' || k === 'wire' || k === 'test') return 'strom';
@@ -86,7 +90,7 @@ export function setGroups(d, k, g, set) { const n = { ...d }; for (const x of g)
 
 // ---- App-Seite ------------------------------------------------------------------
 // state gehört zur Offline-Kopie und wird zusammen mit dem Projekt gespeichert (reines JSON).
-export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), shadow: [], seen: {} });
+export const newState = () => ({ epoch: '', since: 0, pv: '', perms: fullPerms(), can: [], shadow: [], seen: {} });
 // Bauarten, die diese App-Version noch nicht kennt, bleiben unsichtbar und werden nicht angetastet
 const known = o => !KINDS.includes(o.k) ? false : o.k === 'device' ? Object.hasOwn(DEV, o.d.type) : o.k === 'line' ? Object.hasOwn(LINES, o.d.type) : o.k === 'opening' ? Object.hasOwn(OPEN, o.d.type) : true;
 const shadowMap = (s, all) => new Map(s.shadow.filter(o => all || known(o)).map(o => [o.id, o]));
@@ -104,11 +108,16 @@ export function prepare(state, project, now = Date.now()) {
   stamp(state, project, now);
   const sent = toFlat(project), ops = diff(shadowMap(state), sent);
   for (const o of ops) o.at = state.seen[o.id].at;
-  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, kinds: KINDS, now, ops } };
+  return { sent, body: { api: API, epoch: state.epoch, since: state.since, pv: state.pv, kinds: KINDS, now, ops: state.can?.includes('umbau') ? ops : ops.map(o => early(state, o)).filter(Boolean) } };
+}
+/** Änderung ohne das, was ein älterer Server nicht kennt; null = bleibt nichts übrig. */
+function early(state, o) {
+  if (isWall(o.k, o.set) || isWall(o.k, state.shadow.find(s => s.id === o.id)?.d)) return null; if (o.del || !o.g.some(g => LATE.includes(g))) return o;
+  const g = o.g.filter(x => !LATE.includes(x)); return g.length || o.neu ? { ...o, g, set: pick(o.set, g.flatMap(n => GROUPS[o.k][n])) } : null;
 }
 // Übernimmt die Antwort. project ist der Stand JETZT (darf sich seit prepare geändert haben), Rückgabe ist der neue Stand.
 export function finish(state, sent, project, res) {
-  const shadow = res.full ? new Map() : shadowMap(state, true);
+  const was = shadowMap(state, true), shadow = res.full ? new Map() : shadowMap(state, true), both = state.can?.includes('umbau') && res.can?.includes('umbau');
   for (const c of res.changes) { if (c.x) shadow.delete(c.id); else shadow.set(c.id, { id: c.id, k: c.k, f: c.f, d: c.d }); }
   const cur = toFlat(project), next = new Map(), late = diff(sent, cur);
   for (const id of [...cur.keys(), ...shadow.keys()]) if (shadow.has(id) && known(shadow.get(id))) next.set(id, structuredClone(shadow.get(id)));
@@ -118,12 +127,19 @@ export function finish(state, sent, project, res) {
     if (!BASE_KINDS.includes(o.k)) { if (!res.kinds?.includes(o.k) && held(o.d.panel) && held(o.d.part) && held(o.d.room)) next.set(o.id, structuredClone(o)); }
     else if (o.k === 'device' && !res.kinds?.includes('part') && next.has(o.id)) { const t = next.get(o.id); t.d = setGroups(t.d, 'device', ['panel'], o.d); }
   }
+  if (!both) { // noch nicht gesendet, oder der Server kennt es nicht: eigene Angaben zu Bestand und Umbau bleiben obenauf
+    for (const o of cur.values()) {
+      const old = was.get(o.id)?.d ?? {}, t = next.get(o.id); if (isWall(o.k, o.d)) { if (!same(o.d, old) && next.has(o.d.room)) next.set(o.id, structuredClone(o)); continue; }
+      if (t) for (const g of LATE) if (GROUPS[o.k][g] && !same(pick(o.d, [g]), pick(old, [g]))) t.d = setGroups(t.d, o.k, [g], o.d);
+    }
+    for (const o of was.values()) if (isWall(o.k, o.d) && !cur.has(o.id)) next.delete(o.id);
+  }
   for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
     if (o.del) { next.delete(o.id); continue; }
     const t = next.get(o.id);
     if (t) t.d = setGroups(t.d, t.k, o.g, o.set); else if (o.neu) next.set(o.id, structuredClone(cur.get(o.id)));
   }
-  Object.assign(state, { epoch: res.epoch, since: res.rev, pv: res.pv, perms: res.perms, shadow: [...shadow.values()] });
+  Object.assign(state, { epoch: res.epoch, since: res.rev, pv: res.pv, perms: res.perms, can: res.can ?? [], shadow: [...shadow.values()] });
   const { floors, ...head } = project, p = fromFlat(next, head);
   stamp(state, p);
   return p;
@@ -138,15 +154,15 @@ const int = v => Number.isInteger(v) && v >= 0 && v < 1000;
 const pos = v => num(v) && v > 0;
 const min0 = v => num(v) && v >= 0;
 const whole = (a, b) => v => Number.isInteger(v) && v >= a && v <= b;
-const txt = n => v => str(v, n);
+const txt = n => v => str(v, n), bau = v => v === 'alt' || v === 'weg', one = v => v === 1;
 const end = q => q && typeof q === 'object' && typeof q.p === 'string' && (q.p === '@' || ID.test(q.p)) && (q.k == null || str(q.k, 8));
 const CHECK = {
-  meta: { name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
+  meta: { umbau: one, name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
   floor: { name: v => str(v, 200) },
   room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: v => /^#[0-9a-f]{6}$/i.test(v) },
-  opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num },
-  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60) },
-  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str },
+  opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num, bau },
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one },
+  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau },
   part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
   wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) },
   test: { panel: v => ID.test(v), part: v => v === '@' || ID.test(v), iso: min0, ...Object.fromEntries([...TEST_NUM.map(k => [k, min0]), ...['isoUp', ...TEST_FLAG].map(k => [k, v => v === 1]), ...TEST_TXT.map(k => [k, str]), ...TEST_LOOK.map(k => [k, txt(5)])]) },

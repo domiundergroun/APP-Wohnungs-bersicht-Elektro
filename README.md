@@ -1,6 +1,6 @@
 # Raumader
 
-Android-App zum Planen und Aufnehmen von Elektro, Licht, Daten, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Die App arbeitet mit einem Konto auf dem eigenen Raumader-Server. Projekte liegen nur auf dem Handy oder auch auf dem Server, dann arbeiten mehrere gleichzeitig daran. Nach der Anmeldung geht alles auch ohne Internet.
+Android-App zum Planen und Aufnehmen von Elektro, Licht, Netzwerk, Wasser und Heizung in Wohnung oder Haus. Räume entstehen nach Maß, frei gezeichnet oder per Kamera-Scan. Das 3D-Modell ist begehbar. Die App arbeitet mit einem Konto auf dem eigenen Raumader-Server. Projekte liegen nur auf dem Handy oder auch auf dem Server, dann arbeiten mehrere gleichzeitig daran. Nach der Anmeldung geht alles auch ohne Internet.
 
 ## Installieren
 1. Die [neueste APK](https://github.com/domiundergroun/APP-Wohnungs-bersicht-Elektro/raw/download/Raumader.apk) auf dem Handy laden und öffnen.
@@ -46,6 +46,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
   - `verlegen.js`: verlegt Stromleitungen Raum für Raum an den Wänden und über die Decke, ohne Oberfläche. Wie hoch eine Leitung in 3D liegt, entscheidet `linePath3` in `model.js`
   - `norm.js`: Zahlen und Regeln aus DIN 18015-3 (Installationszonen, Höhen) und DIN VDE 0100-701 (Bad). `pruefung.js` und `normui.js`: Normprüfung mit Zurechtrücken. `masse.js`: Maßlinien im Plan. `wandui.js`: Wandansicht am Bildschirm
   - `wand.js`: eine Wand von innen gesehen mit Bauteilen, Öffnungen, Leitungen und Maßen, als Daten (`wallData`) und Zeichnung (`wallSvg`, für Papier und Bildschirm). `druck.js`: Übersichtspläne zum Drucken, Draufsicht und jede Wand einzeln im üblichen Maßstab
+  - `umbau.js`: Bestand und Umbau, gefilterte Etagen je Ansicht, Wand entfernen und einziehen. `verbund.js`: was mit einem Schalter oder einer Steckdose zusammenhängt
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`
@@ -91,6 +92,16 @@ Das Ergebnis ist nur ohne Lücken und ohne Mangel „in Ordnung“. Bestätigen 
 Im Projekt steht je Foto nur ein Eintrag in `photos` (Raum, Wand `edge` wie bei Bauteilen, Notiz, Datum, Größe). Das Bild selbst, ein JPEG mit höchstens 2048 Punkten Kantenlänge, liegt daneben und hat dieselbe Kennung. Es ändert sich nie. `fotos.js` ist die Oberfläche, die Übertragung steht in `cloud.js`: Erst legt der Abgleich den Eintrag an, dann folgt das Bild. Offline-Kopien laden fehlende Bilder von selbst, aber nicht über Mobilfunk. Dort kommt ein Bild erst beim Ansehen.
 
 Mit Fotos ist die Projektdatei ein ZIP (`paket.js`): `projekt.json` und je Wand ein Ordner mit Bildern, auf jedem PC lesbar. Eine Sicherung enthält stattdessen `sicherung.json`. Mit Passwort wird daraus eine Datei `.raumader` in Blöcken zu 1 MB, AES-256-GCM. Ohne Fotos bleibt es bei der JSON-Datei. Andere Ansichten öffnen die Fotos einer Wand mit `app.openPhotos(raumId, wandnummer)`.
+
+## Bestand und Umbau
+Mit `umbau: 1` am Projekt unterscheidet der Plan Bestand (grau), „kommt weg“ (gelb, durchgekreuzt) und neu (rot). Der Zustand steht im Feld `bau` an Öffnungen, Bauteilen und Leitungen: `"alt"`, `"weg"`, ohne Feld ist das Teil neu. Die Ansichten „Alles“, „Bestand“ und „Umbau“ zeigen mit `phaseFloor` eine gefilterte Etage, gespeichert wird immer die ganze. Neue Teile bekommen den Zustand der gerade gezeigten Ansicht.
+
+Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mit `bau: "weg"` nimmt deshalb ein Stück Wand in voller Höhe heraus, ohne `bau` kennzeichnet er eine neue Wand. Eine neue Wand teilt den Raum (`splitRoom`). Leitungen zu Bauteilen an einer entfernten Wand enden in der Ansicht „Umbau“ am letzten verbliebenen Bauteil.
+
+`blind: 1` an einem Bauteil heißt: Verlauf der Leitung unbekannt. Die App verlegt dorthin nichts, und die Prüfung meldet die fehlende Leitung nicht. Hängt später eine Leitung daran, gilt das Feld nicht mehr. Die Materialliste zählt nur neue Teile. Ob eine Wand trägt, weiß die App nicht.
+
+## Ansichtsmodus
+Im Ansichtsmodus lässt sich nichts ändern. Ein angetippter Schalter oder eine Steckdose lässt alles leuchten, was über Leitungen damit verbunden ist (`connected` in `verbund.js`). Die Suche endet am Verteiler, sonst leuchtete die ganze Wohnung. Der Modus gilt nur auf dem Gerät und wird nicht gespeichert.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

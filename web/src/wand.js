@@ -1,9 +1,11 @@
 // Ansicht einer einzelnen Wand, von innen gesehen: links liegt die linke Ecke (off = 0), unten der fertige Fußboden.
 // Reine Funktionen ohne Oberfläche, für Druckpläne und jede andere Wandansicht. Alle Maße in cm.
 import { edge, project } from './geom.js';
-import { DEV, OPEN, LINES, CATS } from './catalog.js';
+import { DEV, OPEN, LINES, CATS, BAU } from './catalog.js';
 import { wallHoles, halfGang, measure, devZ, linePath3 } from './model.js';
 import { NORM, bands, workRoom } from './norm.js';
+import { unknown } from './umbau.js';
+import { GLOW } from './verbund.js';
 import { esc, fmt } from './util.js';
 
 /** Farben der Zeichnung; opts.colors überschreibt einzelne davon (dunkles Thema). */
@@ -15,17 +17,17 @@ export const cm = v => fmt(v, Math.abs(v - Math.round(v)) < .05 ? 0 : 1);
 export const wallName = i => (i >= 26 ? wallName(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
 
 /** Alles, was an Wand i eines Raums sitzt. items sind von links nach rechts nummeriert. */
-export function wallData(f, room, i, { layers = {}, holes = wallHoles(f) } = {}) {
-  const e = edge(room.pts, i), on = c => layers[c] !== false;
+export function wallData(f, room, i, { layers = {}, holes = wallHoles(f), glow = null } = {}) {
+  const e = edge(room.pts, i), on = c => layers[c] !== false, dark = unknown(f), mark = f.phase === 'alles';
   const items = f.devices.filter(d => d.room === room.id && d.edge != null && d.edge % room.pts.length === i && on(DEV[d.type].cat)).map(d => {
     const t = DEV[d.type], w = d.w ?? t.w, h = d.h ?? t.h, mid = devZ(f, d), half = halfGang(d.type);
     // Mehrfachdosen: Mitte der ersten und der letzten Dose, sonst die Mitte des Bauteils
-    return { d, t, w, h, x: d.off, x0: d.off - w / 2, x1: d.off + w / 2, z0: mid - h / 2, z1: mid + h / 2, z: t.real ? d.z : mid, at: half ? [d.off - half, d.off + half] : [d.off], m: measure(f, d, holes) };
+    return { d, t, w, h, x: d.off, x0: d.off - w / 2, x1: d.off + w / 2, z0: mid - h / 2, z1: mid + h / 2, z: t.real ? d.z : mid, at: half ? [d.off - half, d.off + half] : [d.off], m: measure(f, d, holes), dark: dark.has(d.id), bau: mark ? d.bau : undefined, lit: glow?.has(d.id) };
   }).sort((a, b) => a.at[0] - b.at[0] || a.z - b.z).map((q, n) => ({ ...q, no: n + 1 }));
   const lines = []; // Leitungsstücke, die in oder direkt vor dieser Wand verlaufen
   if (on('lines')) for (const l of f.lines) { const t = LINES[l.type]; if (!on(t.cat)) continue; let cur = null; const path = linePath3(f, l).map(p => ({ ...project(p, e), z: p.z }));
     path.forEach((p, k) => { const q = path[k - 1], ok = p => p.dn > -8 && p.dn < NEAR && p.off > -8 && p.off < e.len + 8; if (!q || !ok(p) || !ok(q)) return void (cur = null);
-      if (Math.hypot(p.off - q.off, p.z - q.z) < 1) return; if (!cur) lines.push(cur = { l, t, pts: [q] }); cur.pts.push(p); }); }
+      if (Math.hypot(p.off - q.off, p.z - q.z) < 1) return; if (!cur) lines.push(cur = { l, t, bau: mark ? l.bau : undefined, lit: glow?.has(l.id), pts: [q] }); cur.pts.push(p); }); }
   const long = l => l.pts.some(p => Math.hypot(p.off - l.pts[0].off, p.z - l.pts[0].z) > 6); // Stummel von Leitungen der Nachbarwand weglassen
   return { room, i, e, len: e.len, H: room.height, items, work: workRoom(room, f.devices), holes: [...holes[`${room.id}:${i}`] ?? []].sort((a, b) => a.x0 - b.x0), lines: lines.filter(long) };
 }
@@ -49,17 +51,17 @@ function levels(zs, H, x, dir, u, C) {
   return p.map(q => `<path d="M${x} ${H - q.z}h${dir * 1.5 * u}L${x + dir * 3 * u} ${q.y}" fill="none" stroke="${C.mut}" stroke-width="${.15 * u}"/><text x="${x + dir * 3.5 * u}" y="${q.y}" font-size="${2.3 * u}" fill="${C.ink}" style="text-anchor:${dir < 0 ? 'end' : 'start'}">${cm(q.z)}</text>`).join('');
 }
 function opening(h, H, u, C) {
-  const { o } = h, T = OPEN[o.type], x = h.x0, y = H - h.z1, w = h.x1 - h.x0, t = h.z1 - h.z0, win = T.kind === 'window', g = [`<rect x="${x}" y="${y}" width="${w}" height="${t}" fill="${win ? C.win : C.door}" stroke-width="${.3 * u}"${o.type === 'durchgang' ? ` stroke-dasharray="${1.5 * u} ${u}"` : ''}/>`];
+  const { o } = h, T = OPEN[o.type], x = h.x0, y = H - h.z1, w = h.x1 - h.x0, t = h.z1 - h.z0, win = T.kind === 'window', wand = T.kind === 'wall', g = [`<rect x="${x}" y="${y}" width="${w}" height="${t}" fill="${win ? C.win : C.door}" stroke-width="${.3 * u}"${o.type === 'durchgang' || wand ? ` stroke-dasharray="${1.5 * u} ${u}"` : ''}/>`];
   const two = o.type === 'fenster2' || o.type === 'terrasse' || o.type === 'tuer2', left = !!o.hinge === !!h.foreign; // vom Nachbarraum aus liegt das Band auf der anderen Seite
   const fr = Math.min(6, w / 8); if (win) g.push(`<rect x="${x + fr}" y="${y + fr}" width="${w - 2 * fr}" height="${t - 2 * fr}" stroke-width="${.15 * u}"/>`); if (two) g.push(`<path d="M${x + w / 2} ${y}v${t}" stroke-width="${.2 * u}"/>`);
   // gestrichelter Pfeil zeigt zum Band, wie in Bauzeichnungen
   const sash = (a, b) => g.push(`<path d="M${a} ${y}L${b} ${y + t / 2}L${a} ${y + t}" stroke-width="${.12 * u}" stroke-dasharray="${1.2 * u} ${.8 * u}" opacity=".6"/>`);
-  if (two) { sash(x + w / 2, x); sash(x + w / 2, x + w); } else if (o.type !== 'durchgang' && o.type !== 'schiebe') left ? sash(x + w, x) : sash(x, x + w);
-  const L = [T.name, `${cm(o.w)} × ${cm(o.h)}`, ...(h.z0 > 1 ? [`Brüstung ${cm(h.z0)}`] : [])], fs = Math.min(2.3 * u, ...L.map(s => w * .94 / (s.length * .52))), cy = y + Math.min(t / 2, fs * 3.2);
+  if (two) { sash(x + w / 2, x); sash(x + w / 2, x + w); } else if (o.type !== 'durchgang' && o.type !== 'schiebe' && !wand) left ? sash(x + w, x) : sash(x, x + w);
+  const L = wand ? [o.bau ? 'Wand kommt weg' : 'Hier ist noch keine Wand', `${cm(o.w)} breit`] : [T.name, `${cm(o.w)} × ${cm(o.h)}`, ...(h.z0 > 1 ? [`Brüstung ${cm(h.z0)}`] : [])], fs = Math.min(2.3 * u, ...L.map(s => w * .94 / (s.length * .52))), cy = y + Math.min(t / 2, fs * 3.2);
   return `<g fill="none" stroke="${C.ink}">${g.join('')}</g>` + L.map((s, k) => `<text x="${x + w / 2}" y="${cy + (k - (L.length - 1) / 2) * fs * 1.2}" font-size="${fs}" fill="${C.ink}"${k ? '' : ' font-weight="600"'} style="stroke:${win ? C.win : C.door};stroke-width:${fs * .35};paint-order:stroke">${s}</text>`).join('');
 }
 function device(q, H, u, C) {
-  const { t } = q, c = CATS[t.cat].color, y = H - q.z1, n = Math.max(1, Math.round((q.w - 1) / 7)), g = [`<rect x="${q.x0}" y="${y}" width="${q.w}" height="${q.h}" rx="${Math.min(q.w, q.h) * (t.real ? .04 : .12)}" fill="${C.dev}" fill-opacity="${t.real ? .8 : 1}"/>`];
+  const { t } = q, c = q.lit ? GLOW : q.bau ? BAU[q.bau].color : CATS[t.cat].color, y = H - q.z1, n = Math.max(1, Math.round((q.w - 1) / 7)), g = [`<rect x="${q.x0}" y="${y}" width="${q.w}" height="${q.h}" rx="${Math.min(q.w, q.h) * (t.real ? .04 : .12)}" fill="${C.dev}" fill-opacity="${t.real ? .8 : 1}"/>`];
   if (!t.real) for (let k = 0; k < (halfGang(t.id) ? n : 1); k++) {
     const x = q.at[0] + k * 7, z = y + q.h / 2;
     if (/^steckdose/.test(t.id)) g.push(`<circle cx="${x}" cy="${z}" r="2.7"/><circle cx="${x - 1}" cy="${z}" r=".45" fill="${c}"/><circle cx="${x + 1}" cy="${z}" r=".45" fill="${c}"/>`);
@@ -71,8 +73,10 @@ function device(q, H, u, C) {
     else if (t.cat === 'licht') g.push(`<path d="M${x - 2.4} ${z - 2.4}l4.8 4.8m0 -4.8l-4.8 4.8"/>`);
     else g.push(`<circle cx="${x}" cy="${z}" r="1.1" fill="${c}"/>`);
   }
+  if (q.bau === 'weg') g.push(`<path d="M${q.x0} ${y}l${q.w} ${q.h}m0 ${-q.h}l${-q.w} ${q.h}" stroke-width="${.4 * u}"/>`);
+  const r = 1.3 * u, ask = q.dark ? `<circle cx="${q.x1}" cy="${H - q.z0}" r="${r}" fill="#17424D"/><text x="${q.x1}" y="${H - q.z0}" font-size="${r * 1.6}" font-weight="600" fill="#fff">?</text>` : '';
   const fs = 2.1 * u, fit = t.real && t.name.length * .52 * fs < q.w * .94 && q.h > fs * 1.6;
-  return `<g fill="none" stroke="${c}" stroke-width="${.22 * u}">${g.join('')}</g>${fit ? `<text x="${(q.x0 + q.x1) / 2}" y="${y + q.h / 2}" font-size="${fs}" fill="${c}">${t.name}</text>` : ''}`;
+  return `<g fill="none" stroke="${c}" stroke-width="${.22 * u}">${g.join('')}</g>${fit ? `<text x="${(q.x0 + q.x1) / 2}" y="${y + q.h / 2}" font-size="${fs}" fill="${c}">${t.name}</text>` : ''}${ask}`;
 }
 /** Nummern neben die Bauteile setzen, möglichst ohne etwas zu verdecken. */
 function numbers(D, u, C) {
@@ -115,7 +119,7 @@ export function wallSvg(D, { scale = 25, s = 0, sel = null, zones = false, chain
   const real = D.items.filter(q => q.t.real), small = D.items.filter(q => !q.t.real), dim = D.items.filter(q => q.t.cat !== 'geraet' || !q.t.real), lev = uniq(dim.filter(q => q.z > .5).map(q => q.z));
   const lead = lev.map(z => `<path d="M0 ${H - z}H${Math.max(...dim.filter(q => Math.abs(q.z - z) < .06).map(q => q.at[0]))}"/>`).join('');
   o.push(...real.map(q => g(q.d.id, q, device(q, H, u, C))), chains ? `<g stroke="${C.mut}" stroke-width="${.1 * u}" stroke-dasharray="${.8 * u} ${.8 * u}" opacity=".7">${lead}</g>` : '');
-  for (const l of D.lines) o.push(`<path d="${l.pts.map((p, k) => `${k ? 'L' : 'M'}${p.off.toFixed(1)} ${(H - p.z).toFixed(1)}`).join('')}" fill="none" stroke="${l.t.color}" stroke-width="${(l.t.r > 1 ? .5 : .35) * u}" stroke-linejoin="round" pointer-events="none"${l.t.dash ? ` stroke-dasharray="${l.t.dash.split(' ').map(v => (v * .15 * u).toFixed(2)).join(' ')}"` : ''}/>`);
+  for (const l of D.lines) o.push(`<path d="${l.pts.map((p, k) => `${k ? 'L' : 'M'}${p.off.toFixed(1)} ${(H - p.z).toFixed(1)}`).join('')}" fill="none" stroke="${l.lit ? GLOW : l.bau ? BAU[l.bau].color : l.t.color}" stroke-width="${(l.lit ? .8 : l.t.r > 1 ? .5 : .35) * u}" stroke-linejoin="round" pointer-events="none"${l.t.dash ? ` stroke-dasharray="${l.t.dash.split(' ').map(v => (v * .15 * u).toFixed(2)).join(' ')}"` : ''}/>`);
   o.push(...small.map(q => g(q.d.id, q, device(q, H, u, C))), `<path d="M0 ${H}V0H${L}V${H}" fill="none" stroke="${C.ink}" stroke-width="${.35 * u}"/><path d="M${-2 * u} ${H}H${L + 2 * u}" stroke="${C.ink}" stroke-width="${.7 * u}"/>`);
   o.push(`<g pointer-events="none">${nos ? numbers(D, u, C) : ''}${sel ? selected(D, sel, u, C) : ''}</g>`);
   let y = H + 5 * u;

@@ -1,6 +1,6 @@
 // Leitungen der Stromkreise prüfen: Länge aus dem Plan oder von Hand, Querschnitt, Absicherung, Spannungsfall.
 import { LINES } from './catalog.js';
-import { lineLength } from './model.js';
+import { lineLength, wallHoles } from './model.js';
 import { circuits, loads, key, cableMm, blockOf, readSupply, supplyDrop } from './verteiler.js';
 
 const KAPPA = 56, MAX = 3; // Leitfähigkeit von Kupfer bei 20 °C in m/(Ω·mm²); empfohlener Spannungsfall vom Zähler bis zum Verbraucher in % (DIN 18015-1)
@@ -13,9 +13,9 @@ const cores = c => { const m = /(\d+)\s*[×x]/.exec(c ?? ''); return m ? +m[1] :
 
 /** Entfernung aller Bauteile vom Verteiler entlang der gezeichneten Stromleitungen: id → { m: Länge, r: Summe aus Länge durch Querschnitt, mm: kleinster Querschnitt }. */
 function reach(f, d) {
-  const adj = new Map(), add = (a, b, e) => (adj.get(a) ?? adj.set(a, []).get(a)).push({ to: b, ...e });
+  const holes = wallHoles(f), adj = new Map(), add = (a, b, e) => (adj.get(a) ?? adj.set(a, []).get(a)).push({ to: b, ...e });
   for (const l of f.lines) { const mm = cableMm(LINES[l.type]?.name); if (!l.type.startsWith('nym') || !mm) continue; let a = -1;
-    l.pts.forEach((p, i) => { if (!p.dev) return; if (a >= 0 && l.pts[a].dev !== p.dev) { const m = lineLength(f, { ...l, pts: l.pts.slice(a, i + 1) }) / 100; add(l.pts[a].dev, p.dev, { m, mm }); add(p.dev, l.pts[a].dev, { m, mm }); } a = i; }); }
+    l.pts.forEach((p, i) => { if (!p.dev) return; if (a >= 0 && l.pts[a].dev !== p.dev) { const m = lineLength(f, { ...l, pts: l.pts.slice(a, i + 1) }, holes) / 100; add(l.pts[a].dev, p.dev, { m, mm }); add(p.dev, l.pts[a].dev, { m, mm }); } a = i; }); }
   const out = new Map([[d.id, { m: 0, r: 0, mm: Infinity }]]), open = new Set([d.id]);
   while (open.size) { let n = null; for (const k of open) if (n == null || out.get(k).m < out.get(n).m) n = k; open.delete(n); const v = out.get(n);
     for (const e of adj.get(n) ?? []) { const m = v.m + e.m; if (!out.has(e.to) || m < out.get(e.to).m - 1e-6) { out.set(e.to, { m, r: v.r + e.m / e.mm, mm: Math.min(v.mm, e.mm) }); open.add(e.to); } } }

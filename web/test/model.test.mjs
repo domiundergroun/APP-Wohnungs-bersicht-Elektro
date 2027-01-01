@@ -42,9 +42,9 @@ test('Raum rastet mit Wandstärke ein; Verschieben nimmt Deckenlampe mit', () =>
 });
 test('Leitungslänge zählt senkrechte Stücke', () => {
   const f = F(); M.addRoom(f, { name: 'a', pts: M.rect(0, 0, 400, 300), height: 250 });
-  const a = M.addDevice(f, 'steckdose', { x: 100, y: 1 }), b = M.addDevice(f, 'steckdose', { x: 300, y: 1 });
+  const a = M.addDevice(f, 'aus', { x: 100, y: 1 }), b = M.addDevice(f, 'aus', { x: 300, y: 1 });
   const l = { id: 'l', type: 'nym325', pts: [{ x: 0, y: 0, dev: a.id }, { x: 0, y: 0, dev: b.id }] }; f.lines.push(l);
-  near(M.lineLength(f, l), 190 + 200 + 190);
+  near(M.lineLength(f, l), 115 + 200 + 115); // Schalter in 105 cm, obere Zone in 220 cm
   M.removeObj(f, 'devices', a); assert.equal(l.pts[0].dev, undefined); near(l.pts[0].x, 100);
 });
 test('Export → Import ergibt dasselbe Projekt; fremde und kaputte Dateien werden abgelehnt', () => {

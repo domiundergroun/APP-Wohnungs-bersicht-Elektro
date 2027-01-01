@@ -1,7 +1,7 @@
 {
-  "version": "2.7.1",
-  "code": 14,
-  "size": 45579372,
-  "sha256": "6ba35956cb3d1054606d368e7147885af4f0a9a7a5955f43d9276663a5cda329",
-  "notes": "- IP-Adresse und Port des Servers sind in der App nicht mehr zu sehen. Nur Admins finden sie noch in der Verwaltung unter „Zugang für andere“.\n- Einladungen enthalten keine Adresse mehr. Schon verschickte Einladungen gelten weiter."
+  "version": "2.7.2",
+  "code": 15,
+  "size": 45579316,
+  "sha256": "3e279f22640c51ea5244fecca842a5b5c2030bcd4bc4a36073724c82cc0a0e0e",
+  "notes": "- Die App ist jetzt fest mit dem Server verbunden. Zum Anmelden brauchst du nur Benutzername und Passwort, eine Adresse wird nicht mehr abgefragt.\n- Die Adresse steht auch in der Verwaltung nicht mehr. Nur der Befehl für die NAS-Abholung enthält sie noch.\n- Deine Anmeldung und schon verschickte Einladungen gelten weiter."
 }

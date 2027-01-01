@@ -33,8 +33,8 @@ test('Berechnete Zuleitung und Klemmblock stehen in der Liste', () => {
 });
 test('Nur Installationsmaterial: keine Geräte, Möbel, Sanitärobjekte, Türen und Fenster', () => {
   const { p, f, at } = setup(); for (const t of Object.keys(DEV)) at(t, 250); M.addOpening(f, 'tuer', { x: 100, y: 1 }); const names = materialList(p).groups.flatMap(g => g.items.map(i => i.name));
-  for (const t of ['tv', 'herd', 'spuelm', 'waschm', 'trockner', 'kuehl', 'treppe', 'waschbecken', 'wc', 'dusche', 'wanne', 'spuele', 'boiler', 'heizkoerper', 'handtuch', 'therme', 'waermepumpe', 'klima', 'router']) assert.ok(!names.includes(DEV[t].name), t);
-  for (const n of [DEV.wallbox.name, 'Kaltwasseranschluss', 'Heizkreisverteiler', 'Rauchmelder', 'Einbaustrahler', 'Herdanschlussdose unterputz, 5-polig']) assert.ok(names.includes(n), n); assert.ok(!names.includes('Tür'));
+  for (const t of ['tv', 'herd', 'spuelm', 'waschm', 'trockner', 'kuehl', 'treppe', 'waschbecken', 'wc', 'dusche', 'wanne', 'spuele', 'boiler', 'heizkoerper', 'handtuch', 'therme', 'waermepumpe', 'klima', 'router', 'wallbox', 'lampe', 'pendel', 'spot', 'wandlampe', 'roehre']) assert.ok(!names.includes(DEV[t].name), t);
+  for (const n of ['Kaltwasseranschluss', 'Heizkreisverteiler', 'Rauchmelder', DEV.lampenauslass.name, 'Wandauslassdose mit Deckel', 'Herdanschlussdose unterputz, 5-polig']) assert.ok(names.includes(n), n); assert.ok(!names.includes('Tür'));
 });
 test('CEE-Steckdosen stehen bei den Steckdosen', () => {
   const had = DEV.cee16; DEV.cee16 ??= { ...DEV.steckdose_fr, id: 'cee16', name: 'CEE-Steckdose 16 A' };

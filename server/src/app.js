@@ -118,7 +118,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   // ---- Projekte ----
   on('GET', '/projects', c => {
     const rows = c.user.role === 'admin' ? db.all('SELECT * FROM projects WHERE deleted IS NULL ORDER BY updated DESC').map(open1) : db.all('SELECT p.* FROM projects p JOIN members m ON m.project=p.id WHERE m.user=? AND p.deleted IS NULL ORDER BY p.updated DESC', c.user.id).map(open1);
-    return { projects: rows.map(p => { const a = access(c.user, p.id); return { id: p.id, name: p.name, rev: p.rev, epoch: p.epoch, updated: p.updated, perms: a.perms, lead: a.lead, members: db.get('SELECT count(*) n FROM members WHERE project=?', p.id).n, online: names(p.id, c.user.id) }; }) };
+    return { projects: rows.map(p => { const a = access(c.user, p.id); return { id: p.id, name: p.name, rev: p.rev, epoch: p.epoch, updated: p.updated, perms: a.perms, lead: a.lead, mine: !!db.get('SELECT 1 FROM members WHERE project=? AND user=?', p.id, c.user.id), members: db.get('SELECT count(*) n FROM members WHERE project=?', p.id).n, online: names(p.id, c.user.id) }; }) };
   });
   on('POST', '/projects', c => {
     if (!pub(c.user).canCreate) throw fail(403, 'create', 'Du darfst keine Online-Projekte anlegen. Bitte einen Admin fragen.');

@@ -18,7 +18,7 @@ Fehler: HTTP-Status plus `{ "error": "kennung", "message": "Text auf Deutsch zum
 ## Projekte
 | Aufruf | Inhalt | Antwort |
 |---|---|---|
-| `GET /projects` | | `{ projects:[{ id, name, rev, epoch, updated, perms, lead, members, online:[Namen] }] }` |
+| `GET /projects` | | `{ projects:[{ id, name, rev, epoch, updated, perms, lead, mine, members, online:[Namen] }] }`. Admins bekommen alle Projekte, `mine` (ab 2.3.0) heißt: selbst angelegt oder ausdrücklich freigeschaltet |
 | `POST /projects` | `{ project: <ganze Projektdatei> }` | 201 `{ id }`. Lokales Projekt online stellen. 409 `exists`: dem Projekt eine neue `id` geben. 403 `create`: darf keine anlegen |
 | `DELETE /projects/:id` | | nur mit `lead:true`; landet im Papierkorb des Admins |
 | `POST /projects/:id/sync` | siehe unten | siehe unten |

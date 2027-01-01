@@ -1,7 +1,7 @@
 {
-  "version": "2.4.0",
-  "code": 10,
-  "size": 45507640,
-  "sha256": "bab7a2a60b054b05382a9395979dca39dd6c5aa13ef7bd7373fcd091979f4d05",
-  "notes": "- Stromleitungen verlaufen jetzt Raum für Raum: eigene Zuleitung vom Sicherungskasten, an den Wänden entlang\n- Zu den Lampen geht es gerade über die Decke, nicht mehr frei durch den Raum\n- Neu: Stromleitungen automatisch verlegen, unter Elektro, Leitungen\n- In 3D sind Leitungen hinter Wänden nur noch schwach zu sehen"
+  "version": "2.5.0",
+  "code": 11,
+  "size": 45568212,
+  "sha256": "532fa4858359789d7ceaba5611cdcf7ba3d98d42cd280c0a91ba380ec160f6df",
+  "notes": "- Maße sehen: neue Wandansicht für jede Wand mit Höhe, Abstand zu Tür, Fenster und Ecke. Im Plan lassen sich die Maße ebenfalls einblenden\n- Leitungen, Höhen und Abstände nach DIN 18015-3, im Bad nach DIN VDE 0100-701. Die Normprüfung zeigt Abweichungen und rückt sie auf Wunsch zurecht\n- Steckdosenkreise mit NYM 3×1,5\n- Verteiler neu gezeichnet mit Phasenschienen, N- und PE-Schiene und Klemmblock für die Zuleitung\n- Zuleitung berechnen, Spannungsfall und Absicherung je Stromkreis prüfen\n- Beschriftungsstreifen, Stromkreisliste und Stromlaufplan drucken\n- Prüfprotokoll mit Messwerten als PDF\n- Fotos offener Wände speichern\n- Vollständige Materialliste mit Dosen, Rahmen, Draht, Aderendhülsen und Nagelschellen\n- Übersichtspläne drucken: Draufsicht und jede Wand einzeln"
 }

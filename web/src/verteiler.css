@@ -18,3 +18,4 @@
 /* Breitformat: Eigenschaften rechts */
 .side #vt{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr)}.side #vt .bar,.side .vtabs,.side .vfoto{grid-column:1/-1}.side .vmain{grid-area:3/1}.side .vsheet{grid-area:3/2;width:336px;max-height:none;border-top:0;border-left:1px solid var(--line)}.side .vsheet .grid{grid-template-columns:1fr 1fr}.side .vall{grid-template-columns:1fr 1fr!important}.side .vfast{grid-template-columns:repeat(3,1fr)!important}.side .vfoto{display:flex}.side .vpic{flex:1;min-width:0}.side .vq{width:336px}.low .vpic svg{height:34vh}
 @media(max-height:520px){html:not(.side) .vsheet{max-height:62%}html:not(.side) .vpic svg{height:18vh}}
+.vres{background:#E6F0EE;border-radius:12px;padding:12px 14px;margin:6px 0 10px;line-height:1.35}.vres b{display:block;font-size:19px;font-weight:600}.vres p{margin:6px 0 0;font-size:15px}.vempty .vsv{padding:0;width:auto}

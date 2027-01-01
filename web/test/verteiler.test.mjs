@@ -68,3 +68,34 @@ test('Zeichnung, Bericht und Materialliste enthalten den Verteiler', async () =>
   const { panelSvg } = await import('../src/verteilerbild.js'), { report, csv } = await import('../src/export.js'), { p, f, d } = typical(); f.parts[2].text = '<b>Küche</b>'; f.parts[2].brand = 'Hager'; V.suggest(f.parts[2]); V.autoWire(f, d);
   for (const o of [{}, { wires: true, tap: true, from: '@:L1' }]) assert.ok(!/NaN|undefined|<b>/.test(panelSvg(f, d, o))); const h = report(p); assert.match(h, /Stromkreise/); assert.ok(!h.includes('<b>Küche')); assert.match(csv(p), /LS-Schalter 1-polig B16, Hager, MBN116/);
 });
+
+const withBlock = () => { const s = setup(), a = (t, o, r = 0) => V.addPart(s.f, s.d, t, o, r); s.d.rows = 3; a('zuleit'); a('haupt', { poles: '3N' }); a('uess'); a('fi', {}, 1); for (let i = 0; i < 5; i++) a('ls', V.cableFor('ls'), 1); a('fi', {}, 2); a('ls', {}, 2); a('ls', { poles: '3' }, 2); V.autoWire(s.f, s.d); return s; };
+test('Klemmblock speist den Verteiler, ohne Kurzschluss, und ersetzt die lose Zuleitung', () => {
+  const { p, f, d } = withBlock(), F = V.feeds(f, d.id); for (const q of V.circuits(f, d.id)) assert.ok(V.feedOf(q, F)?.fi, q.name); assert.deepEqual(V.shorts(f, d.id), []); assert.ok(!V.shownRails(f, d.id).some(k => k[0] === 'L'));
+  const n = f.wires.filter(w => w.ader === 'N'), g = new Map(), root = x => { while (g.has(x)) x = g.get(x); return x; }; for (const w of n) { const a = root(w.a.p + w.a.k), b = root(w.b.p + w.b.k); assert.notEqual(a, b, 'N-Ring'); g.set(a, b); }
+  for (const w of f.wires) assert.ok(clean('wire', w)); for (const q of f.parts) assert.ok(clean('part', q)); assert.deepEqual(M.parseProject(JSON.stringify(p)), JSON.parse(JSON.stringify(p)));
+  for (const poles of ['1N', '3N']) for (const h of ['1', '1N', '3', '3N']) { const s = setup(); V.addPart(s.f, s.d, 'zuleit', { poles }); V.addPart(s.f, s.d, 'haupt', { poles: h }); V.addPart(s.f, s.d, 'fi'); V.addPart(s.f, s.d, 'ls'); V.autoWire(s.f, s.d); assert.deepEqual(V.shorts(s.f, s.d.id), []); assert.ok(V.feedOf(V.circuits(s.f, s.d.id)[0], V.feeds(s.f, s.d.id)), poles + h); }
+});
+test('Je Reihe eine Phasenschiene, N-Klemmen richtig aufgeteilt', () => {
+  const { f, d } = withBlock(), b = V.bars(f, d.id), ps = V.partsOf(f, d.id); for (const q of V.circuits(f, d.id)) assert.ok(b.some(x => x.row === q.row && x.pins.some(i => i.p === q)) || !b.some(x => x.row === q.row), q.name);
+  assert.ok(f.wires.filter(w => w.kind === 'sch').every(w => V.isBar(f, w))); const l = V.railLoad(f, d.id); assert.equal(l.N1.length, 5); assert.equal(l.N2.length, 2); assert.deepEqual(l.N.slice(0, 2), ['Zul.', 'FA1']); assert.equal(l.PE.length, 2 + V.circuits(f, d.id).length); assert.ok(ps.length);
+});
+test('Neuer LS-Schalter neben einem FI kommt auf die Phasenschiene, mit wechselndem Außenleiter', () => {
+  const { f, d } = setup(); V.addPart(f, d, 'fi'); const add = (t, o) => { const p = V.addPart(f, d, t, o); V.joinBar(f, d, p); return f.wires.filter(w => w.b.p === p.id && w.kind === 'sch').map(w => w.ader).join(); };
+  assert.deepEqual([add('ls'), add('ls'), add('ls', { poles: '3' }), add('ls'), add('ls')], ['L1', 'L2', 'L1,L2,L3', 'L1', 'L2']); const b = V.bars(f, d.id); assert.equal(b.length, 1); assert.equal(b[0].pins.length, 10); assert.deepEqual(V.shorts(f, d.id), []); assert.equal(add('uess'), '');
+});
+test('Zuleitung: Vorsicherung, Querschnitt, Spannungsfall', () => {
+  const s = o => V.supply({ kva: 14.5, m: 10, wohnung: true, ...o }); assert.deepEqual([s().amp, s().mm, s().iz, s().by], [35, 10, 63, 'wohnung']); assert.ok(Math.abs(s().ib - 20.93) < .01);
+  assert.deepEqual([s({ kva: 34 }).amp, s({ kva: 34 }).mm], [50, 10]); assert.equal(s({ kva: 34, art: 'B2' }).mm, 16); assert.equal(s({ kva: 34, art: 'A2' }).mm, 25);
+  assert.equal(s({ kva: 40, geraet: 'gG' }).amp, 63); assert.equal(s({ kva: 40, geraet: 'gG' }).mm, 16); assert.equal(s({ kva: 34, m: 40 }).by, 'drop'); assert.ok(Math.abs(s({ kva: 34, m: 40 }).u - Math.sqrt(3) * 40 * 50 / (56 * 16) / 4) < .01);
+  assert.deepEqual([s({ kva: 7, poles: '1N', wohnung: false }).amp, s({ kva: 7, poles: '1N', wohnung: false }).cable], [35, 'NYM-J 3×6']); assert.ok(s({ kva: 69.9 }).error); assert.ok(s({ kva: 60, m: 200, drop: .5 }).error); for (const k of Object.keys(V.LAY)) assert.ok(V.izOf(16, k) > V.izOf(10, k));
+  const t = V.writeSupply({ m: 200, kva: 68.9, geraet: 'SLS', drop: 1.5 }, 'NYM-J 5×35'); assert.ok(t.length <= 40); const r = V.readSupply({ cable: t, char: 'B2', poles: '3N' }); assert.deepEqual(r, { m: 200, kva: 68.9, drop: 1.5, geraet: 'SLS', art: 'B2', poles: '3N', mm: 35 });
+});
+test('Prüfung kennt die Zuleitung', () => {
+  const { p, f, d } = withBlock(), z = V.blockOf(f, d.id), t = () => V.check(p, f, d).map(c => c.text).join('\n'); assert.match(t(), /noch nicht berechnet/); Object.assign(z, { amp: 80, char: 'C', cable: 'NYM-J 5×10, 12 m, 14,5 kVA, SLS, 1 %' }); assert.match(t(), /Zuleitung: 80 A/); assert.match(t(), /Q1 ist für 63 A/); assert.match(t(), /FI1, FI2/); z.amp = 35; assert.ok(!/Zuleitung|Vorsicherung/.test(t()));
+  V.removePart(f, z); assert.match(t(), /Kein Klemmblock/); assert.deepEqual(V.cableFor('ls'), { cable: 'NYM-J 3×1,5' }); assert.deepEqual(V.cableFor('ls', { amp: 25 }), {}); assert.deepEqual(V.cableFor('fi'), {});
+});
+test('Zeichnung mit Klemmblock, Schienen und PDF', async () => {
+  const { panelSvg } = await import('../src/verteilerbild.js'), { report, csv } = await import('../src/export.js'), { p, f, d } = withBlock(); Object.assign(V.blockOf(f, d.id), { amp: 50, cable: 'NYM-J 5×16, 12 m, 34 kVA, SLS, 1 %' });
+  for (const o of [{}, { wires: true, tap: true }]) { const s = panelSvg(f, d, o); assert.ok(!/NaN|undefined/.test(s)); assert.ok(s.includes('>N1<') || s.includes('N-Schiene 1')); } assert.match(report(p), /Vorsicherung 50 A/); assert.match(csv(p), /Phasenschiene 3-polig/); assert.match(csv(p), /Klemmblock Zuleitung 5-polig/);
+});

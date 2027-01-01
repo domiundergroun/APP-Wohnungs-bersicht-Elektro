@@ -3,7 +3,7 @@ import { area, edge } from './geom.js';
 import { materials, byId, lineLength } from './model.js';
 import { floorSvg, symbolSvg, CSS } from './plan2d.js';
 import { esc, fmt, m2 } from './util.js';
-import { isPanel, partsOf, wiresOf, longName, rating, circuits, feeds, feedOf, panelName, loads } from './verteiler.js';
+import { isPanel, partsOf, wiresOf, longName, rating, circuits, feeds, feedOf, panelName, loads, bars, blockOf } from './verteiler.js';
 import { panelSvg } from './verteilerbild.js';
 export const fileName = s => (s.normalize('NFC').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '') || 'Projekt').slice(0, 60);
 const reserve = m => Math.ceil(m * 1.1);
@@ -16,12 +16,14 @@ export async function planPng(f, W = 2400) {
 }
 /** Alle Verteiler mit Inhalt, dazu die gleichen Bauteile zusammengezählt. */
 const panels = p => p.floors.flatMap(f => f.devices.filter(d => isPanel(d) && partsOf(f, d.id).length).map(d => ({ f, d })));
-function panelParts(p) { const m = new Map(); for (const { f, d } of panels(p)) for (const q of partsOf(f, d.id)) { const n = longName(q), k = [n, q.brand, q.art].join('|'), e = m.get(k) ?? { n, brand: q.brand ?? '', art: q.art ?? '', count: 0 }; e.count++; m.set(k, e); } return [...m.values()].sort((a, b) => a.n.localeCompare(b.n, 'de')); }
+function panelParts(p) { const m = new Map(); for (const { f, d } of panels(p)) for (const q of partsOf(f, d.id)) { const n = longName(q), k = [n, q.brand, q.art].join('|'), e = m.get(k) ?? { n, brand: q.brand ?? '', art: q.art ?? '', count: 0 }; e.count++; m.set(k, e); }
+  for (const { f, d } of panels(p)) for (const b of bars(f, d.id)) { const n = `Phasenschiene ${new Set(b.pins.map(q => q.ader)).size}-polig, ${Math.ceil(b.x1 - b.x0)} TE`, e = m.get(n) ?? { n, brand: '', art: '', count: 0 }; e.count++; m.set(n, e); }
+  return [...m.values()].sort((a, b) => a.n.localeCompare(b.n, 'de')); }
 function panelPages(p) {
   const td = (...c) => `<tr>${c.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`;
-  return panels(p).map(({ f, d }) => { const F = feeds(f, d.id), room = byId(f.rooms, d.room)?.name;
+  return panels(p).map(({ f, d }) => { const F = feeds(f, d.id), room = byId(f.rooms, d.room)?.name, zu = blockOf(f, d.id);
     const list = circuits(f, d.id).map(q => { const v = feedOf(q, F), l = loads(p, q.name); return td(q.name, q.text, [rating(q), q.poles?.startsWith('3') ? '3-polig' : ''].filter(Boolean).join(', '), q.cable, v?.ph.join(' ') ?? '', v?.rcd ? (v.rcd === q ? 'eingebaut' : v.rcd.name) : '', l.length ? String(l.length) : ''); }).join('');
-    return `<section class="pg"><h1>${esc(panelName(d))} <small>${esc([f.name, room].filter(Boolean).join(', '))}</small></h1><div class="vert">${panelSvg(f, d)}</div>${list ? `<h2>Stromkreise</h2><table><tr><th>Nr.</th><th>Beschriftung</th><th>Absicherung</th><th>Leitung</th><th>Außenleiter</th><th>FI</th><th>Im Plan</th></tr>${list}</table>` : ''}</section>${wiresOf(f, d.id).length ? `<section class="pg"><h1>${esc(panelName(d))} <small>Verdrahtung</small></h1><div class="vert">${panelSvg(f, d, { wires: true })}</div></section>` : ''}`; }).join('');
+    return `<section class="pg"><h1>${esc(panelName(d))} <small>${esc([f.name, room].filter(Boolean).join(', '))}</small></h1><div class="vert">${panelSvg(f, d)}</div>${zu?.amp ? `<p>Zuleitung: ${esc(zu.cable)}, Vorsicherung ${zu.amp} A</p>` : ''}${list ? `<h2>Stromkreise</h2><table><tr><th>Nr.</th><th>Beschriftung</th><th>Absicherung</th><th>Leitung</th><th>Außenleiter</th><th>FI</th><th>Im Plan</th></tr>${list}</table>` : ''}</section>${wiresOf(f, d.id).length ? `<section class="pg"><h1>${esc(panelName(d))} <small>Verdrahtung</small></h1><div class="vert">${panelSvg(f, d, { wires: true })}</div></section>` : ''}`; }).join('');
 }
 export function csv(p) {
   const m = materials(p), q = s => { s = String(s ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replaceAll('"', '""')}"`; }, L = [['Art', 'Bezeichnung', 'Menge', 'Einheit']];

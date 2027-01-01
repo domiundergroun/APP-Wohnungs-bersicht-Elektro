@@ -45,6 +45,7 @@ add('melder', 'strom', 'Bewegungsmelder', 'wall', 9, 6, 9, 220, box('PIR', 22), 
 add('dose', 'strom', 'Abzweigdose', 'wall', 10, 1, 10, 225, '<circle cx="0" cy="-8" r="20"/><circle cx="0" cy="-8" r="5" class="f"/><path d="M0 -28V-50"/>', 'plate');
 add('verteiler', 'strom', 'Sicherungskasten', 'wall', 36, 10, 60, 120, '<rect x="-46" y="-50" width="92" height="44"/><path d="M-46 -6L46 -50V-6Z" class="f"/>', 'panel', { real: 1 });
 add('zaehler', 'strom', 'Zählerschrank', 'wall', 55, 21, 110, 70, '<rect x="-46" y="-50" width="92" height="60"/><text x="0" y="-18" font-size="26">kWh</text>', 'panel', { real: 1 });
+add('steig', 'strom', 'Deckendurchbruch Elektro', 'floor', 8, 8, 1, 0, '<circle cx="0" cy="0" r="30"/><path d="M0 24V-24M-13 -9L0 -24L13 -9"/>', 'riser', { riser: 1 });
 add('erdung', 'strom', 'Potentialausgleich', 'wall', 12, 3, 5, 30, '<path d="M0 -50V-6M-30 -6H30M-19 6H19M-8 18H8"/>', 'plate');
 add('rauch', 'strom', 'Rauchmelder', 'ceiling', 11, 11, 4, 0, '<circle cx="0" cy="0" r="32"/><text x="0" y="1" font-size="24">RM</text>', 'smoke');
 add('thermostat', 'strom', 'Raumthermostat', 'wall', 8, 2, 8, 150, box('ϑ', 34), 'thermostat');
@@ -82,6 +83,7 @@ add('bodenablauf', 'wasser', 'Bodenablauf', 'floor', 15, 15, 1, 0, '<rect x="-30
 add('wmanschluss', 'wasser', 'Waschmaschinenanschluss', 'wall', 10, 8, 10, 90, tap('', 'WM'), 'valve', { tint: '#2F86D6' });
 add('aussenhahn', 'wasser', 'Wasserhahn', 'wall', 6, 12, 8, 60, tap('', 'H'), 'valve', { tint: '#9AA3AD' });
 add('haupthahn', 'wasser', 'Hauptwasserhahn / Zähler', 'wall', 30, 12, 16, 80, box('m³', 26), 'meter');
+add('steigw', 'wasser', 'Deckendurchbruch Wasser und Heizung', 'floor', 12, 12, 1, 0, '<circle cx="0" cy="0" r="30"/><path d="M0 24V-24M-13 -9L0 -24L13 -9"/>', 'riser', { riser: 1 });
 add('waschbecken', 'wasser', 'Waschbecken', 'wall', 60, 46, 16, 70, '<rect x="-50" y="-50" width="100" height="100" rx="18"/><ellipse cx="0" cy="8" rx="34" ry="28"/><circle cx="0" cy="-32" r="5"/>', 'basin', { real: 1 });
 add('wc', 'wasser', 'WC', 'wall', 38, 56, 42, 0, '<rect x="-46" y="-50" width="92" height="20"/><ellipse cx="0" cy="10" rx="44" ry="39"/>', 'wc', { real: 1 });
 add('dusche', 'wasser', 'Dusche', 'wall', 90, 90, 210, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M-50 -50L50 50M50 -50L-50 50" opacity=".4"/><circle cx="0" cy="0" r="6"/>', 'shower', { real: 1 });
@@ -169,7 +171,7 @@ M('klavier', 'Klavier', 'floor', 150, 60, 125, 0, full + ln('M-46 10H46V44H-46Z'
 M('auto', 'Auto', 'floor', 185, 450, 150, 0, rc(-50, -50, 100, 100, 18) + ln('M-40 -22Q0 -34 40 -22L34 -8H-34ZM-34 26H34L38 38Q0 44 -38 38ZM-34 -8V26M34 -8V26'), 'car', { farbe: '#5C7C94' });
 export const DEV = D;
 // Ohne Strom: kein Stromkreis, weder im Eigenschaftenfeld noch im Verteiler. Merkmal ohneStrom im Katalog, Wasseranschlüsse gehören von sich aus dazu.
-for (const id of ['treppe', 'heizkoerper', 'fbh', 'erdung', 'lan', 'lan2', 'tae', 'sat', 'lautsprecher']) D[id].ohneStrom = 1;
+for (const id of ['treppe', 'steig', 'heizkoerper', 'fbh', 'erdung', 'lan', 'lan2', 'tae', 'sat', 'lautsprecher']) D[id].ohneStrom = 1;
 for (const t of Object.values(D)) if (t.cat === 'wasser' && t.id !== 'boiler') t.ohneStrom = 1;
 export const hasCircuit = type => !!D[type] && !D[type].ohneStrom;
 /** Stromkreis eines Bauteils. Was in älteren Projekten an einem Teil ohne Strom eingetragen war, zählt nicht. */

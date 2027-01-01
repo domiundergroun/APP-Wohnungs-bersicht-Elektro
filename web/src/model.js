@@ -6,6 +6,7 @@ import { saubereFelder } from './moebel.js';
 import { spec, pack } from './treppe.js';
 import { sane, isPanel, removePanel, copyPanel } from './verteiler.js';
 
+export const SLAB = 30; // Decke zwischen zwei Stockwerken, cm
 export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
 // Weltweit eindeutige Kennungen, damit später mehrere Geräte dasselbe Projekt abgleichen können
 export const uid = () => (globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('')).replaceAll('-', '').slice(0, 20);
@@ -55,6 +56,7 @@ export function devPos(f, d) { // Grundpunkt + Richtung in den Raum
 export const devZ = (f, d) => {
   const t = DEV[d.type];
   if (t.mount === 'ceiling') return (byId(f.rooms, d.room)?.height ?? floorHeight(f)) - (d.type === 'pendel' ? 0 : 1);
+  if (t.riser) return d.z; // Deckendurchbruch, siehe etagen.js
   return t.mount === 'floor' ? 0 : t.real ? d.z + (d.h ?? t.h) / 2 : d.z;
 };
 export function nearestWall(f, p, max = Infinity) {
@@ -293,7 +295,7 @@ export function linePath3(f, l, holes) { // {x,y,z} inklusive der senkrechten St
   const wall = pts.map((p, i) => (cable ? inWall(f, p, stub(i)) : null)), at = pts.map((p, i) => (wall[i] ? { x: wall[i].x, y: wall[i].y } : { x: p.x, y: p.y }));
   const top = t.top != null && (l.z == null || l.z > H / 2), base = i => { // mehrere Leitungen liegen übereinander, aber nie außerhalb der Zone
     if (!top || l.z != null || !wall[i]) return z; const r = wall[i].r; if (!r) return H - t.top; const b = topZ(r, holes ??= wallHoles(f)), u = wall[i].up; return b + 15 <= r.height - NORM.oben[0] + .1 ? b + u : b - u * .6; };
-  const low = d => d && DEV[d.type].mount === 'floor', onWall = p => p.dev && p.dev.edge != null;
+  const low = d => d && DEV[d.type].mount === 'floor' && !DEV[d.type].riser, onWall = p => p.dev && p.dev.edge != null;
   // An der Wand verläuft eine Stromleitung waagerecht in einer Installationszone, quer durch den Raum dagegen in der Decke
   const runs = pts.slice(1).map((q, i) => {
     const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
@@ -427,7 +429,7 @@ export function parseProject(text) {
   if (!ID.test(p.id)) p.id = uid();
   p.name = str(p.name) || 'Import'; p.updated = Number.isFinite(p.updated) ? p.updated : Date.now();
   p.floors = p.floors.filter(f => f && Array.isArray(f.rooms)).map(f => {
-    const g = { id: ID.test(f.id) ? once(f.id) : uid(), name: str(f.name) || 'Etage' };
+    const g = { id: ID.test(f.id) ? once(f.id) : uid(), name: str(f.name) || 'Etage', ...(Number.isInteger(f.ord) && f.ord >= 0 && f.ord < 1000 ? { ord: f.ord } : {}) };
     g.rooms = f.rooms.filter(r => ID.test(r?.id) && Array.isArray(r.pts) && r.pts.length > 2 && r.pts.every(q => num(q?.x) && num(q?.y)))
       .map(r => ({ id: once(r.id), name: str(r.name), pts: clockwise(r.pts.map(q => ({ x: q.x, y: q.y }))), height: num(r.height) ? clamp(r.height, 100, 1000) : 250, floor: str(r.floor) || 'parkett', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#F6F3EC' }));
     const okWall = o => { const r = byId(g.rooms, o.room); return r && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < r.pts.length && num(o.off); };
@@ -439,12 +441,13 @@ export function parseProject(text) {
       for (const k of ['w', 'd', 'h']) if (num(d[k]) && d[k] > 0) o[k] = d[k]; Object.assign(o, saubereFelder(d));
       if (d.type === 'treppe' && d.stair && typeof d.stair === 'object') o.stair = pack(spec({ h: o.h, stair: d.stair }));
       if (isPanel(d)) for (const [k, a, b] of [['rows', 1, 20], ['te', 4, 60]]) if (Number.isInteger(d[k])) o[k] = clamp(d[k], a, b);
+      if (DEV[d.type].riser && ID.test(d.steig)) o.steig = d.steig;
       // Dateien aus Version 1.0 kennen die Höhenart noch nicht
       const hz = p.std ? d.hz : Object.keys(HZ).find(k => STD[k] === o.z); if (o.edge != null && hzOf(o.type) && typeof hz === 'string' && Object.hasOwn(HZ, hz)) o.hz = hz;
       return o;
     });
     g.lines = arr(f.lines).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
-      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...bau(l), ...(num(l.z) ? { z: l.z } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
+      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...bau(l), ...(num(l.z) ? { z: l.z } : {}), ...(ID.test(l.kabel) ? { kabel: l.kabel } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
     g.photos = arr(f.photos).filter(o => ID.test(o?.id) && !seen.has(o.id) && byId(g.rooms, o.room) && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < byId(g.rooms, o.room).pts.length && [o.at, o.w, o.h].every(v => Number.isSafeInteger(v) && v >= 0) && o.w > 0 && o.h > 0 && Math.max(o.w, o.h) <= 20000 && !!seen.add(o.id))
       .map(o => ({ id: o.id, room: o.room, edge: o.edge, note: str(o.note), at: o.at, w: o.w, h: o.h }));
     return Object.assign(g, sane({ ...f, devices: g.devices }, clean, once));

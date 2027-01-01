@@ -2,16 +2,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { edge, onEdge, cutWall, wallArea, outerRings, bbox, inside, labelPoint, project, clamp, area, segDist } from './geom.js';
+import { edge, onEdge, cutWall, wallArea, outerRings, outerDepth, bbox, inside, labelPoint, project, clamp, area, segDist } from './geom.js';
 import { DEV, OPEN, LINES } from './catalog.js';
-import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER } from './model.js';
+import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER, SLAB } from './model.js';
 import { viewOf } from './umbau.js';
 import { wells, without } from './treppe.js';
 import { GLOW } from './verbund.js';
 import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js';
 import { floorMat } from './textures.js';
 
-const SLAB = 30, V = (x, y, z) => new THREE.Vector3(x / 100, y / 100, z / 100);
+const V = (x, y, z) => new THREE.Vector3(x / 100, y / 100, z / 100);
 
 class Quads { // sammelt Rechtecke; Ecken im Umlauf, Seite nach Normale
   p = []; n = []; u = []; i = []; c = null;
@@ -137,7 +137,7 @@ export class View3D {
     for (const d of f.devices) {
       const t = DEV[d.type]; if (L[t.cat] === false) continue;
       const glow = active && this.app.glow?.has(d.id), lm = t.light ? this.lampOff.clone() : null, o = buildDevice(d, lm), p = devPos(f, d), rm = byId(f.rooms, d.room), h = rm?.height ?? H;
-      o.position.copy(V(p.x, t.mount === 'ceiling' ? h : t.mount === 'floor' ? 0 : d.z, p.y)); o.rotation.y = -p.rot; o.userData.pick = { kind: 'devices', id: d.id }; g.add(o);
+      o.position.copy(V(p.x, t.mount === 'ceiling' ? h : t.riser ? (d.z > 0 ? h - .8 : 0) : t.mount === 'floor' ? 0 : d.z, p.y)); o.rotation.y = -p.rot; o.userData.pick = { kind: 'devices', id: d.id }; g.add(o);
       if (t.light) this.lamps.push({ glow, room: d.room, floor: active, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
       if (glow) this.mark(o, g, GLOW); else if (active && this.app.sel?.id === d.id) this.mark(o, g);
     }
@@ -149,18 +149,18 @@ export class View3D {
     const Q = new Quads();
     for (const ring of outerRings(f.rooms, OUTER)) ring.forEach((_, i) => {
       const e = edge(ring, i), hs = [];
-      for (const o of f.openings) { const r = byId(f.rooms, o.room), w = edge(r.pts, o.edge); if (w.n.x * e.n.x + w.n.y * e.n.y < .99 || neighbor(f, o)) continue; const q = project(onEdge(w, o.off), e); if (Math.abs(q.dn - OUTER) < 3 && q.off > 0 && q.off < e.len) hs.push({ x0: q.off - o.w / 2, x1: q.off + o.w / 2, z0: o.sill, z1: o.type === 'wand' ? H : o.sill + o.h }); }
+      for (const o of f.openings) { const r = byId(f.rooms, o.room), w = edge(r.pts, o.edge); if (w.n.x * e.n.x + w.n.y * e.n.y < .99 || neighbor(f, o)) continue; const q = project(onEdge(w, o.off), e); if (q.dn > OUTER - 3 && q.dn < outerDepth(f.rooms, w, o.off, OUTER) + 3 && q.off > 0 && q.off < e.len) hs.push({ x0: q.off - o.w / 2, x1: q.off + o.w / 2, z0: o.sill, z1: o.type === 'wand' ? H : o.sill + o.h }); }
       for (const c of cutWall(e.len, H, hs)) wallQuad(Q, e, c, 0, { x: -e.n.x, y: -e.n.y });
     });
     if (Q.i.length) this.own(Q.geo(), this.shellMat ??= new THREE.MeshStandardMaterial({ color: '#E8E2D4', roughness: .95 }), g);
   }
   /** Grundfläche eines fehlenden Wandstücks. */
-  gap(f, o) { const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge % r.pts.length), D = Math.max(neighbor(f, o)?.gap ?? OUTER, 1), a = o.off - o.w / 2, b = o.off + o.w / 2; return [onEdge(e, a), onEdge(e, b), onEdge(e, b, -D), onEdge(e, a, -D)]; }
+  gap(f, o) { const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge % r.pts.length), D = Math.max(neighbor(f, o)?.gap ?? outerDepth(f.rooms, e, o.off, OUTER), 1), a = o.off - o.w / 2, b = o.off + o.w / 2; return [onEdge(e, a), onEdge(e, b), onEdge(e, b, -D), onEdge(e, a, -D)]; }
   opening(f, o, g, rev) {
     if (o.type === 'wand') { // Boden und Decke laufen durch, an den Enden bleibt die Stirnseite der Wand
       const r = byId(f.rooms, o.room), q = this.gap(f, o), m = this.roomMats[r.id], fl = new Quads(), ce = new Quads(), e = edge(r.pts, o.edge % r.pts.length), up = z => p => V(p.x, z, p.y), n = new THREE.Vector3(e.d.x, 0, e.d.y); fl.poly(q, [], 0, true); this.own(fl.geo(), m.floor, g);
       for (const [a, b, s] of [[q[0], q[3], 1], [q[1], q[2], -1]]) rev.add([up(0)(a), up(0)(b), up(r.height)(b), up(r.height)(a)], n.clone().multiplyScalar(s)); if (this.mode === 'walk') { ce.poly(q, [], r.height, false); this.own(ce.geo(), m.ceil, g); } return; }
-    const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge), nb = neighbor(f, o), D = Math.max(nb ? nb.gap : OUTER, 1), T = OPEN[o.type], a = o.off - o.w / 2, b = o.off + o.w / 2, z0 = o.sill, z1 = o.sill + o.h;
+    const r = byId(f.rooms, o.room), e = edge(r.pts, o.edge), nb = neighbor(f, o), D = Math.max(nb ? nb.gap : outerDepth(f.rooms, e, o.off, OUTER), 1), T = OPEN[o.type], a = o.off - o.w / 2, b = o.off + o.w / 2, z0 = o.sill, z1 = o.sill + o.h;
     const at = (off, dn, z) => { const p = onEdge(e, off, dn); return V(p.x, z, p.y); }, d3 = new THREE.Vector3(e.d.x, 0, e.d.y), up = new THREE.Vector3(0, 1, 0);
     rev.add([at(a, 0, z0), at(a, -D, z0), at(a, -D, z1), at(a, 0, z1)], d3); rev.add([at(b, 0, z0), at(b, -D, z0), at(b, -D, z1), at(b, 0, z1)], d3.clone().negate());
     rev.add([at(a, 0, z1), at(b, 0, z1), at(b, -D, z1), at(a, -D, z1)], up.clone().negate()); if (z0 > 0) rev.add([at(a, 0, z0), at(b, 0, z0), at(b, -D, z0), at(a, -D, z0)], up);

@@ -2,6 +2,7 @@
 import { LINES } from './catalog.js';
 import { lineLength, wallHoles } from './model.js';
 import { unknown } from './umbau.js';
+import { graph } from './etagen.js';
 import { circuits, loads, key, cableMm, blockOf, readSupply, supplyDrop } from './verteiler.js';
 
 const KAPPA = 56, MAX = 3; // Leitfähigkeit von Kupfer bei 20 °C in m/(Ω·mm²); empfohlener Spannungsfall vom Zähler bis zum Verbraucher in % (DIN 18015-1)
@@ -12,14 +13,12 @@ export const cableLen = c => { const m = /,\s+([\d,]+) m$/.exec(c ?? ''); return
 export const joinCable = (type, m) => (type && m ? `${type}, ${de(m)} m` : type || '');
 const cores = c => { const m = /(\d+)\s*[×x]/.exec(c ?? ''); return m ? +m[1] : null; };
 
-/** Entfernung aller Bauteile vom Verteiler entlang der gezeichneten Stromleitungen: id → { m: Länge, r: Summe aus Länge durch Querschnitt, mm: kleinster Querschnitt }. */
-function reach(f, d) {
-  const holes = wallHoles(f), adj = new Map(), add = (a, b, e) => (adj.get(a) ?? adj.set(a, []).get(a)).push({ to: b, ...e });
-  for (const l of f.lines) { const mm = cableMm(LINES[l.type]?.name); if (!l.type.startsWith('nym') || !mm || l.bau === 'weg') continue; let a = -1;
-    l.pts.forEach((p, i) => { if (!p.dev) return; if (a >= 0 && l.pts[a].dev !== p.dev) { const m = lineLength(f, { ...l, pts: l.pts.slice(a, i + 1) }, holes) / 100; add(l.pts[a].dev, p.dev, { m, mm }); add(p.dev, l.pts[a].dev, { m, mm }); } a = i; }); }
+/** Entfernung aller Bauteile vom Verteiler entlang der gezeichneten Stromleitungen, auch auf anderen Stockwerken: id → { m: Länge, r: Summe aus Länge durch Querschnitt, mm: kleinster Querschnitt }. */
+function reach(floors, d) {
+  const holes = new Map(), at = f => holes.get(f) ?? holes.set(f, wallHoles(f)).get(f), mmOf = l => cableMm(LINES[l.type]?.name), adj = graph(floors, l => l.type.startsWith('nym') && !!mmOf(l) && l.bau !== 'weg');
   const out = new Map([[d.id, { m: 0, r: 0, mm: Infinity }]]), open = new Set([d.id]);
   while (open.size) { let n = null; for (const k of open) if (n == null || out.get(k).m < out.get(n).m) n = k; open.delete(n); const v = out.get(n);
-    for (const e of adj.get(n) ?? []) { const m = v.m + e.m; if (!out.has(e.to) || m < out.get(e.to).m - 1e-6) { out.set(e.to, { m, r: v.r + e.m / e.mm, mm: Math.min(v.mm, e.mm) }); open.add(e.to); } } }
+    for (const e of adj.get(n) ?? []) { const len = e.l ? lineLength(e.f, { ...e.l, pts: e.l.pts.slice(e.a, e.b + 1) }, at(e.f)) / 100 : 0, mm = e.l ? mmOf(e.l) : Infinity, m = v.m + len; if (!out.has(e.to) || m < out.get(e.to).m - 1e-6) { out.set(e.to, { m, r: v.r + (e.l ? len / mm : 0), mm: Math.min(v.mm, mm) }); open.add(e.to); } } }
   return out;
 }
 /** Spannungsfall in % bei Nennstrom. r: Länge durch Querschnitt. */
@@ -27,9 +26,9 @@ const fall = (r, amp, three) => ((three ? Math.sqrt(3) : 2) * r * amp) / KAPPA /
 
 /** Je Abgang: m Länge bis zum entferntesten Bauteil, u Spannungsfall ab Verteiler, sum ab Zähler, mm, hand, off (zugeordnet, aber ohne Leitung im Plan), better (kleinster ausreichender Querschnitt). */
 export function circuitLines(project, f, d) {
-  const dark = new Map(project.floors.map(g => [g, unknown(g)])), R = reach(f, d), zu = blockOf(f, d.id), u0 = zu ? supplyDrop(readSupply(zu), zu.amp) : 0, out = new Map();
+  const dark = new Map(project.floors.map(g => [g, unknown(g)])), R = reach(project.floors, d), zu = blockOf(f, d.id), u0 = zu ? supplyDrop(readSupply(zu), zu.amp) : 0, out = new Map();
   for (const p of circuits(f, d.id)) {
-    const three = p.poles?.startsWith('3'), type = cableType(p.cable), own = cableMm(type), hand = cableLen(p.cable), l = loads(project, p.name), hits = l.filter(x => x.f === f && R.has(x.d.id) && x.d.id !== d.id).map(x => R.get(x.d.id)), far = hits.sort((a, b) => b.r - a.r)[0], v = { off: l.length - hits.length, blind: l.filter(x => dark.get(x.f)?.has(x.d.id)).length, hand: hand != null, three, type };
+    const three = p.poles?.startsWith('3'), type = cableType(p.cable), own = cableMm(type), hand = cableLen(p.cable), l = loads(project, p.name), hits = l.filter(x => R.has(x.d.id) && x.d.id !== d.id).map(x => R.get(x.d.id)), far = hits.sort((a, b) => b.r - a.r)[0], v = { off: l.length - hits.length, blind: l.filter(x => dark.get(x.f)?.has(x.d.id)).length, hand: hand != null, three, type };
     if (hand != null && own) Object.assign(v, { m: hand, r: hand / own, mm: own }); else if (far) Object.assign(v, { m: Math.max(...hits.map(h => h.m)), r: far.r, mm: Math.min(...hits.map(h => h.mm)) });
     if (v.m != null && p.amp) { v.u = fall(v.r, p.amp, three); v.sum = v.u + u0; if (v.sum > MAX) v.better = [1.5, 2.5, 4, 6, 10].find(q => q > v.mm && fall(v.m / q, p.amp, three) + u0 <= MAX); }
     out.set(p.id, v);

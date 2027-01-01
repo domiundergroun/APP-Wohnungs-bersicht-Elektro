@@ -29,7 +29,7 @@ const USE = {
 const SOCKETS = ['steckdose', 'steckdose2', 'steckdose3', 'steckdose4', 'steckdose_usb', 'steckdose_fr', 'bodendose', 'herd400', 'festanschluss'];
 const SWITCHES = ['aus', 'wechsel', 'serie', 'kreuz', 'taster', 'dimmer', 'jalousie', 'schluessel', 'thermostat'];
 // Nur Installationsmaterial: keine Geräte, Lampen, Wallboxen, Möbel, Sanitärobjekte, Heizkörper, Türen und Fenster. Fest angeschlossene Teile aus diesen Bereichen stehen hier als Ausnahme.
-const KEEP = ['sonstiges', 'netzschrank', 'hkv', 'lampenauslass'], DROP = ['router', 'wallbox', 'ap_stecker'], isCee = t => /^cee/.test(t);
+const KEEP = ['sonstiges', 'netzschrank', 'hkv', 'lampenauslass'], DROP = ['router', 'wallbox', 'ap_stecker', 'steig', 'steigw'], isCee = t => /^cee/.test(t);
 export const isMaterial = t => KEEP.includes(t) || (!DEV[t].real && !['geraet', 'licht'].includes(DEV[t].cat) && !DROP.includes(t));
 const RASTER = 7.1, MAX = 5; // Abstand der Dosen unter einem gemeinsamen Rahmen in cm (71 mm), größter üblicher Rahmen
 

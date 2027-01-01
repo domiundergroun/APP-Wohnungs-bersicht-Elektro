@@ -188,10 +188,10 @@ export class Cloud {
           rec.again = false; const { sent, body } = prepare(rec.state, this.full(rec)); body.ops = rec.fresh ? [] : body.ops.filter(o => own(rec.state, o));
           ms = limit(); rec.sent = t0 = Date.now(); const res = await this.api('POST', `/projects/${rec.project.id}/sync`, body, { ms, signal: stop.signal }); rec.sent = 0; rec.wait = Math.min((Date.now() - t0) * 4, this.patience * 12);
           if (rec === this.current) await this.on.idle(); // nicht mitten in eine Ziehbewegung oder Eingabe hinein
-          const now = this.full(rec), had = rec.state.can?.length, before = toFlat(now), next = finish(rec.state, sent, now, res), ops = rec.fresh ? [] : diff(before, toFlat(next));
+          const now = this.full(rec), had = rec.state.can?.length ?? 0, before = toFlat(now), next = finish(rec.state, sent, now, res), ops = rec.fresh ? [] : diff(before, toFlat(next));
           if (rec.fresh || ops.length) { rec.hidden = takeHidden(next); if (ops.length) next.updated = Date.now(); rec.project = next; }
           Object.assign(rec, { fresh: false, lead: res.lead, online: res.online || [], at: Date.now(), dead: undefined, photos: !!res.kinds?.includes('photo') });
-          if (!had && rec.state.can.length && !rec.fresh && sent) rec.again = true; // der Server kann jetzt mehr: Zurückgehaltenes gleich hinterherschicken
+          if (rec.state.can.length > had && !rec.fresh && sent) rec.again = true; // der Server kann jetzt mehr: Zurückgehaltenes gleich hinterherschicken
           if (this.recs.get(next.id) === rec) this.store(rec);
           if (ops.length) this.on.foreign(rec, ops);
           const say = [...new Set((res.results || []).map(r => r.message).filter(Boolean))]; if (say.length) this.on.note(say.slice(0, 2).join(' ') + (say.length > 2 ? ` (${say.length - 2} weitere Hinweise)` : ''));

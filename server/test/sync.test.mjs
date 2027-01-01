@@ -245,7 +245,7 @@ test('Messwerte: Server ohne diese Art nimmt sie der App nicht weg, ausgenommen 
 // ---- Bestand und Umbau ----
 // RS_ALT=<Ordner mit Stand 2.7.2> nimmt für die ältere Seite den echten alten Code, sonst einen Nachbau mit denselben Regeln.
 const ALT = process.env.RS_ALT, oldSync = ALT ? (await import(ALT + '/server/src/sync.js')).runSync : (db, who, body, t) => {
-  const LATE = ['bau', 'blind', 'umbau'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
+  const LATE = ['bau', 'blind', 'umbau', 'teile', 'farbe', 'platte', 'griff', 'stair'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
   return { ...res, results: [...res.results, ...body.ops.filter(bad).map(o => ({ id: o.id, k: o.k, r: 'invalid', message: 'Eine Änderung war ungültig und wurde verworfen.' }))] };
 };
 const wand = (id, more = {}) => ({ id, type: 'wand', room: 'bad', edge: 1, off: 150, w: 300, h: 250, sill: 0, hinge: 0, side: 0, ...more });
@@ -283,4 +283,26 @@ test('App-Update: bisher unbekannte Bauarten erscheinen, statt als gelöscht zu 
   rm(o.f, 'devices', 'w1'); A.stamp(o.state, o.p, w.tick(1)); for (const k of ['sig', 'hid', 'can']) delete o.state[k]; rm(o.f, 'openings', 'wa'); rm(o.f, 'devices', 'c1');
   o.edit(f => (f.devices[0].off = 77)); o.sync().sync(); a.sync(); for (const c of [a, o]) { assert.ok(c.f.openings.some(q => q.id === 'wa')); assert.ok(c.f.devices.some(q => q.id === 'c1')); assert.ok(!c.f.devices.some(q => q.id === 'w1')); assert.equal(c.f.devices[0].off, 77); }
   o.edit(f => rm(f, 'openings', 'wa')).sync(); a.sync(); assert.ok(!a.f.openings.some(q => q.id === 'wa'));
+});
+
+// ---- Möbel und Küchenzeilen ----
+// Server 2.4.0: kennt den Umbau, aber noch keine Möbelfelder
+const sync24 = (db, who, body, t) => { const M = ['teile', 'farbe', 'platte', 'griff'], r = runSync(db, who, { ...body, ops: body.ops.map(o => (o.g ? { ...o, g: o.g.filter(g => !M.includes(g)) } : o)) }, t); return { ...r, can: ['umbau'] }; };
+const kitchen = { teile: [{ k: 'spuele', w: 60 }, { k: 'u3', w: 80 }], farbe: '#AABBCC', platte: 'eiche', griff: 'neu-und-unbekannt' }, look = c => (({ teile, farbe, platte, griff }) => ({ teile, farbe, platte, griff }))(c.f.devices.find(d => d.id === 's1'));
+test('Möbel: Felder kommen an, getrennte Änderungen bleiben, Unsinn wird verworfen', () => {
+  const w = world(), a = phone(w, 'anna').sync(), b = phone(w, 'ben').sync(); a.edit(f => Object.assign(f.devices[0], structuredClone(kitchen))).sync(); b.sync(); assert.deepEqual(look(b), kitchen);
+  a.edit(f => (f.devices[0].farbe = '#000000')); b.edit(f => f.devices[0].teile.push({ k: 'herd', w: 60 })); a.sync(); b.sync(); a.sync(); for (const c of [a, b]) { assert.equal(look(c).farbe, '#000000'); assert.equal(look(c).teile.length, 3); }
+  for (const t of [[], [{ k: 'X y', w: 60 }], [{ k: 'a', w: 4 }], Array(25).fill({ k: 'a', w: 60 })]) assert.equal(A.clean('device', { type: 'sofa', x: 1, y: 1, teile: t }), null); assert.deepEqual(A.clean('device', { type: 'sofa', x: 1, y: 1, teile: [{ k: 'a', w: 60, z: 1 }] }).teile, [{ k: 'a', w: 60 }]);
+});
+test('Möbel: Server 2.4.0 nimmt Umbau an, Möbelfelder warten auf dem Handy bis zu seinem Update', () => {
+  const w = world(), a = phone(w, 'anna'), b = phone(w, 'ben'); a.server = b.server = sync24; a.sync(); b.sync(); a.edit((f, p) => { mark(f, p); Object.assign(f.devices[0], structuredClone(kitchen)); }).sync(); assert.equal(a.last.results.length, 0); b.sync(); assert.deepEqual(marks(b), FULL); assert.equal(look(b).teile, undefined); assert.deepEqual(look(a), kitchen);
+  b.edit(f => { delete f.devices[0].bau; rm(f, 'openings', 'wa'); }).sync(); a.sync(); assert.equal(a.f.devices[0].bau, undefined); assert.ok(!a.f.openings.some(o => o.id === 'wa')); assert.deepEqual(look(a), kitchen);
+  a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.deepEqual(look(b), kitchen); assert.equal(A.stamp(a.state, a.p), 0);
+});
+
+test('Treppe: Form kommt als Ganzes an, wartet bei älterem Server, Unsinn wird verworfen', () => {
+  const w = world(), a = phone(w, 'anna'), b = phone(w, 'ben'), st = { art: 'viertel', n: 16, a: 27, dir: 'r', offen: 0 }, get = c => c.f.devices.find(d => d.id === 't1')?.stair; a.server = b.server = oldSync; a.sync(); b.sync();
+  a.edit(f => f.devices.push({ id: 't1', type: 'treppe', room: 'bad', x: 200, y: 150, rot: 0, z: 0, w: 90, d: 300, h: 250, circuit: '', note: '', stair: { ...st } })).sync(); b.sync(); assert.equal(a.last.results.length, 0); assert.deepEqual(get(a), st); assert.equal(get(b), undefined); assert.equal(b.f.devices.at(-1).w, 90);
+  a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.deepEqual(get(b), st); b.edit(f => (f.devices.at(-1).stair = { art: 'gerade', n: 15 })).sync(); a.sync(); assert.deepEqual(get(a), { art: 'gerade', n: 15 });
+  for (const x of [[], {}, { A: 1 }, { a: -1 }, { a: 5001 }, { a: { b: 1 } }, { a: 'x'.repeat(21) }, JSON.parse('{"__proto__":1}')]) assert.equal(A.clean('device', { type: 'treppe', x: 1, y: 1, stair: x }), null);
 });

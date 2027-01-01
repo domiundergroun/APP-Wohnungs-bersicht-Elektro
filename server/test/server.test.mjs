@@ -41,6 +41,15 @@ test('Freischaltung, Zuteilung, Rechte und Entzug', async () => {
   const chef = (await w.call('GET', '/me', undefined, a)).j.user.id; for (const x of [{ role: 'user' }, { status: 'blocked' }]) assert.equal((await w.call('PATCH', '/admin/users/' + chef, x, a)).s, 409); assert.equal((await w.call('DELETE', '/admin/users/' + chef, undefined, a)).s, 409);
   await w.app.close();
 });
+test('Projektliste: Admins sehen alle, mine nennt die eigenen; neue Bauteile gehören zu Strom', async () => {
+  const w = await boot(), a = await ready(w), mine = async t => (await w.call('GET', '/projects', undefined, t)).j.projects.map(p => p.mine);
+  const id = (await w.call('POST', '/admin/users', { user: 'eva', password: PW }, a)).j.id, e = (await w.call('POST', '/login', { user: 'eva', password: PW })).j.token; await w.call('POST', '/password', { old: PW, password: PW + 'x' }, e);
+  await w.call('POST', '/projects', { project }, e); assert.deepEqual(await mine(e), [true]); assert.deepEqual(await mine(a), [false]);
+  const chef = (await w.call('GET', '/me', undefined, a)).j.user.id; await w.call('PUT', `/admin/projects/projekt-eins/members/${chef}`, { areas: fullPerms(1) }, a); assert.deepEqual(await mine(a), [true]);
+  await w.call('PUT', `/admin/projects/projekt-eins/members/${id}`, { areas: { ...fullPerms(0), strom: 2 } }, a);
+  const ops = [...['cee16', 'cee32', 'wallbox'].map(t => ({ id: t, k: 'device', f: 'eg', neu: 1, g: ['type', 'pos'], set: { type: t, room: 'bad', edge: 0, off: 50 } })), { id: 'z', k: 'line', f: 'eg', neu: 1, g: ['type', 'pts'], set: { type: 'nym56', pts: [{ x: 1, y: 1 }, { x: 9, y: 1 }] } }];
+  assert.deepEqual((await w.call('POST', '/projects/projekt-eins/sync', { kinds: KINDS, ops }, e)).j.results, []); await w.app.close();
+});
 test('Durchprobieren wird gebremst, fremde Pfade sind zu', async () => {
   const w = await boot(); await ready(w); let last; for (let i = 0; i < 9; i++) last = await w.call('POST', '/login', { user: 'chef', password: 'falsch-falsch' }); assert.equal(last.s, 429);
   const w2 = await boot(), a = await ready(w2);

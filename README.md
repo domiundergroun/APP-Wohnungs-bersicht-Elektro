@@ -37,6 +37,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
   - `verteiler.js`: Bauteile, Hersteller, Verdrahtung und Prüfung des Verteilers, ohne Oberfläche. `verteilerui.js` und `verteilerbild.js`: Oberfläche und Zeichnung dazu. `verteilerfoto.js`: macht aus gelesenen Aufdrucken eine Anordnung
   - `pruefprotokoll.js`: Messwerte, Grenzwerte und Druckfassung des Prüfprotokolls, ohne Oberfläche. `pruefprotokollui.js`: Ansicht dazu
   - `verlegen.js`: verlegt Stromleitungen Raum für Raum an den Wänden und über die Decke, ohne Oberfläche. Wie hoch eine Leitung in 3D liegt, entscheidet `linePath3` in `model.js`
+  - `wand.js`: eine Wand von innen gesehen mit Bauteilen, Öffnungen, Leitungen und Maßen, als Daten (`wallData`) und Zeichnung (`wallSvg`, für Papier und Bildschirm). `druck.js`: Übersichtspläne zum Drucken, Draufsicht und jede Wand einzeln im üblichen Maßstab
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
 - APK: `gradle :app:testDebugUnitTest :app:assembleRelease` (Gradle 8.14, JDK 21, Android SDK 36, Pfad in `local.properties`). Vorher `npm run build`

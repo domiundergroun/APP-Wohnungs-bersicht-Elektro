@@ -73,7 +73,7 @@ function checkZones(f) {
   const holes = M.wallHoles(f), seen = { unten: 0, oben: 0, mitte: 0, decke: 0 };
   for (const l of f.lines.filter(isPower)) { const p = M.linePath3(f, l, holes);
     for (let i = 1; i < p.length; i++) { const a = p[i - 1], b = p[i], r = f.rooms.find(r => inside(a, r.pts)) ?? f.rooms.find(r => inside(b, r.pts)), H = r?.height ?? 250, flat = Math.hypot(a.x - b.x, a.y - b.y);
-      if (flat > 30) { assert.ok(Math.abs(a.z - b.z) <= 16, `${l.note}: schräg von ${a.z} nach ${b.z}`); const z = a.z, k = z >= H - 2 ? 'decke' : z >= 15 && z <= 45 ? 'unten' : z >= H - 45.1 && z <= H - 14.9 ? 'oben' : z >= 100 && z <= 130 ? 'mitte' : null; assert.ok(k, `${l.note}: waagerecht auf ${z} cm`); seen[k]++; }
+      if (flat > 30) { assert.ok(Math.abs(a.z - b.z) < 1.1, `${l.note}: schräg von ${a.z} nach ${b.z}`); const z = a.z, k = z >= H - 2 ? 'decke' : z >= 15 && z <= 45 ? 'unten' : z >= H - 45.1 && z <= H - 14.9 ? 'oben' : z >= 100 && z <= 130 ? 'mitte' : null; assert.ok(k, `${l.note}: waagerecht auf ${z} cm`); seen[k]++; }
       if (flat < 1 && Math.abs(a.z - b.z) > 40 && Math.max(a.z, b.z) < H - 2) { const near = f.devices.some(d => d.edge != null && Math.hypot(M.devPos(f, d).x - a.x, M.devPos(f, d).y - a.y) < 4), ok = near || r.pts.some((_, e) => { const E = edge(r.pts, e), q = project(a, E); return Math.abs(q.dn - 2) < 1.5 && bands(E.len, holes[`${r.id}:${e}`]).some(z => q.off >= z.a - 1 && q.off <= z.b + 1); }); assert.ok(ok, `${l.note}: senkrecht außerhalb der Zonen bei ${Math.round(a.x)},${Math.round(a.y)}`); }
     } }
   return seen;

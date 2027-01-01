@@ -3,7 +3,10 @@ import * as V from './verteiler.js';
 import * as M from './model.js';
 import * as Br from './bridge.js';
 import { DEV } from './catalog.js';
+import { setupProtocol } from './pruefprotokollui.js';
 import { panelSvg } from './verteilerbild.js';
+import { circuitLines, checkLines, cableType, cableLen, joinCable, lineText } from './leitungen.js';
+import { labelPages, listPage, schematicPages, printable } from './verteilerplan.js';
 import { readPanel } from './verteilerfoto.js';
 import { $, esc, parseNum } from './util.js';
 
@@ -13,6 +16,7 @@ const TABS = [['bau', 'Aufbau'], ['draht', 'Verdrahtung'], ['kreis', 'Stromkreis
 export function setupPanel(app, ui) {
   const { dialog, closeDialog, field, toast, ic, root, edit, travel, setFloor, inUse } = ui;
   let S = null; // { id, tab, sel, wsel, from, slot, zoom, draft, photo, marks }
+  const proto = setupProtocol(app, ui);
   const el = () => $('#vt'), may = () => S?.draft || !app.rec || app.mayNew('part');
   const F = () => (S.draft ? S.draft.f : app.floor), D = () => M.byId(F().devices, S.id), sel = () => M.byId(F().parts ?? [], S.sel);
   const change = fn => { if (S.draft) { fn(F()); draw(); } else edit(fn); };
@@ -33,13 +37,13 @@ export function setupPanel(app, ui) {
       const rows = parseNum(g.elements.rows.value), te = parseNum(g.elements.te.value); const bad = sizeError(rows, te); if (bad) return bad;
       let d; edit(f => { const r = M.byId(f.rooms, g.elements.room?.value), o = { note: g.elements.name.value.trim(), rows, te, w: Math.max(36, Math.round(te * 1.75 + 12)), h: Math.max(40, rows * 15 + 15) };
         if (r) { const a = r.pts[0], b = r.pts[1]; d = M.addDevice(f, 'verteiler', { x: a.x, y: a.y }, { room: r.id, edge: 0, off: M.fitOff(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(b.x - a.x, b.y - a.y) / 2, o.w), ...o }); }
-        else { d = { id: M.uid(), type: 'verteiler', z: DEV.verteiler.z, circuit: '', ...o, room: null, x: 0, y: 0, rot: 0 }; f.devices.push(d); } });
+        else { d = { id: M.uid(), type: 'verteiler', z: DEV.verteiler.z, circuit: '', ...o, room: null, x: 0, y: 0, rot: 0 }; f.devices.push(d); } V.addPart(f, d, 'zuleit'); });
       closeDialog(); open(d.id);
     }, 'Anlegen');
   }
   const sizeError = (r, t) => (!Number.isInteger(r) || r < 1 || r > 20 ? 'Bitte 1 bis 20 Reihen eingeben.' : !Number.isInteger(t) || t < 4 || t > 60 ? 'Bitte 4 bis 60 Plätze je Reihe eingeben.' : null);
   function open(id) { S = { id, tab: 'bau', zoom: 0, brand: V.partsOf(app.floor, id).findLast(p => V.BRANDS.includes(p.brand))?.brand ?? '' }; app.sel = null; app.tray = null; inUse(true); draw(true); }
-  function close() { S = null; el()?.remove(); inUse(false); }
+  function close() { proto.close(); S = null; el()?.remove(); inUse(false); }
 
   // ---------- Zeichnen ----------
   function draw(fresh) {
@@ -58,7 +62,8 @@ export function setupPanel(app, ui) {
   function show(sc) { const id = S.sel ?? S.slot; if (!id || id === S.shown) return void (S.shown = id); S.shown = id; const g = sc.querySelector(`[data-part="${S.sel}"] rect,[data-slot="${S.slot}"] rect`); if (!g) return; const a = g.getBoundingClientRect(), b = sc.getBoundingClientRect(); if (a.top < b.top + 8 || a.bottom > b.bottom - 8) sc.scrollTop += a.top - b.top - Math.max(8, (b.height - a.height) / 2); if (a.left < b.left || a.right > b.right) sc.scrollLeft += a.left - b.left - 20; }
   /** Grafik auf die Breite bringen; Bauteile bleiben dabei immer mit dem Finger treffbar. */
   function size(sc) { const g = $('svg.vsvg', sc); if (!g) return; const fitW = sc.clientWidth - 20, k = (S.zoom ? 1.7 : 1) * Math.max(fitW / +g.dataset.w, (S.tab === 'draht' && !S.draft ? 30 : 24) / 40), kk = Math.min(k, S.zoom ? 2.2 : 1.5); g.setAttribute('width', +g.dataset.w * kk); g.setAttribute('height', g.viewBox.baseVal.height * kk); }
-  const badge = () => { const n = V.check(app.project, F(), D()).filter(c => c.lv === 'warn').length; return n ? `<em>${n}</em>` : ''; };
+  const findings = () => [...V.check(app.project, F(), D()), ...checkLines(app.project, F(), D())].sort((a, b) => (a.lv === 'info') - (b.lv === 'info'));
+  const badge = () => { const n = findings().filter(c => c.lv === 'warn').length; return n ? `<em>${n}</em>` : ''; };
   /** Ausschnitt des Fotos, in dem Geräte erkannt wurden. */
   function view() { const { w, h, box } = S.photo, l = [...box.values()].flat(); if (!l.length) return `0 0 ${w} ${h}`; const xs = l.map(c => c[0]), ys = l.map(c => c[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), m = (x1 - x0) * .06, n = (y1 - y0) * .35; const X = Math.max(0, x0 - m), Y = Math.max(0, y0 - n); return [X, Y, Math.min(w, x1 + m) - X, Math.min(h, y1 + n) - Y].map(Math.round).join(' '); }
   function banner(ps) {
@@ -68,17 +73,20 @@ export function setupPanel(app, ui) {
   }
   function board(ps) {
     const d = D(), wires = S.tab === 'draht' && !S.draft;
-    if (!ps.length && !S.slot && !S.draft) return `<div class="vempty">${may() ? `<div class="big"><button data-v="cam">${ic('camera')}<b>Mit Kamera aufnehmen</b><small>Foto machen, die App erkennt Anordnung und Bauteile</small></button><button data-v="add">${ic('plus')}<b>Von Hand aufbauen</b><small>Bauteile von Hager, Siemens, ABB, AEG einsetzen</small></button><button data-v="sample">${ic('panelbox')}<b>Mit Vorlage beginnen</b><small>Üblicher Aufbau für eine Wohnung, danach frei änderbar</small></button></div>` : '<p>Dieser Verteiler ist noch leer.</p>'}</div>`;
-    return `${wires && may() ? `<div class="vhelp"><span>${S.from ? 'Jetzt die zweite Klemme antippen' : 'Zwei Klemmen nacheinander antippen, um eine Ader zu ziehen'}</span><button class="btn sm" data-v="auto">${ic('wand')}Automatisch</button></div>` : ''}<div class="vsv">${panelSvg(F(), d, { wires, sel: S.sel, wsel: S.wsel, from: S.from, marks: S.marks, tap: !wires && may(), slot: S.slot })}</div>${wires ? legend() : ''}`;
+    if (ps.every(p => p.type === 'zuleit') && !S.slot && !S.sel && !S.draft) return `<div class="vempty">${may() ? `<div class="big"><button data-v="cam">${ic('camera')}<b>Mit Kamera aufnehmen</b><small>Foto machen, die App erkennt Anordnung und Bauteile</small></button><button data-v="add">${ic('plus')}<b>Von Hand aufbauen</b><small>Bauteile von Hager, Siemens, ABB, AEG einsetzen</small></button><button data-v="sample">${ic('panelbox')}<b>Mit Vorlage beginnen</b><small>Üblicher Aufbau für eine Wohnung, danach frei änderbar</small></button></div>${ps.length ? `<p>${ic('okc')} Der Klemmblock für die Zuleitung ist schon angelegt.</p><div class="vsv">${panelSvg(F(), d, {})}</div>` : ''}` : '<p>Dieser Verteiler ist noch leer.</p>'}</div>`;
+    const bare = !wires && !S.draft && may() && V.circuits(F(), d.id).length && !V.wiresOf(F(), d.id).length;
+    return `${bare ? `<div class="vhelp"><span>Noch ohne Stromschiene und Adern</span><button class="btn sm" data-v="auto">${ic('wand')}Anschließen</button></div>` : ''}${wires && may() ? `<div class="vhelp"><span>${S.from ? 'Jetzt die zweite Klemme antippen' : 'Zwei Klemmen nacheinander antippen, um eine Ader zu ziehen'}</span><button class="btn sm" data-v="auto">${ic('wand')}Automatisch</button></div>` : ''}<div class="vsv">${panelSvg(F(), d, { wires, sel: S.sel, wsel: S.wsel, from: S.from, marks: S.marks, tap: !wires && may(), slot: S.slot })}</div>${wires ? legend() : ''}`;
   }
   const legend = () => { const u = new Set(V.wiresOf(F(), S.id).map(w => w.ader)), b = V.balance(F(), D()); return u.size ? `<div class="vleg">${Object.entries(V.ADER).filter(([k]) => u.has(k)).map(([, [n, c]]) => `<span><i style="background:${c}"></i>${n}</span>`).join('')}</div><p class="hint vbal">Abgänge je Außenleiter: L1 ${b.L1}, L2 ${b.L2}, L3 ${b.L3}</p>` : ''; };
   function table() {
-    const f = F(), l = V.circuits(f, S.id), G = V.feeds(f, S.id); if (!l.length) return '<div class="vempty"><p>Noch keine Abgänge. Setze zuerst im Aufbau LS-Schalter ein.</p></div>';
-    return `<div class="vlist">${l.map(p => { const v = V.feedOf(p, G), n = V.loads(app.project, p.name).length; return `<button data-row="${p.id}" aria-pressed="${S.sel === p.id}"><b class="vn">${esc(p.name || '–')}</b><span class="t"><b>${esc(p.text || 'Ohne Beschriftung')}</b><small>${[V.rating(p) + (p.poles?.startsWith('3') ? ' 3-polig' : ''), p.cable && esc(p.cable), v && v.ph.join(' '), v?.rcd && v.rcd !== p && esc(v.rcd.name), n ? `${n} im Plan` : ''].filter(Boolean).join(' · ')}</small></span>${ic('next')}</button>`; }).join('')}</div>`;
+    const f = F(), l = V.circuits(f, S.id), G = V.feeds(f, S.id), zu = V.blockOf(f, S.id), card = zu || may() ? `<button ${zu ? `data-row="${zu.id}"` : 'data-v="block"'} aria-pressed="${!!zu && S.sel === zu.id}"><b class="vn">Zul.</b><span class="t"><b>Zuleitung</b><small>${zu?.amp && zu.cable ? esc(`Vorsicherung ${zu.amp} A · ${zu.cable}`) : zu ? 'Noch nicht berechnet' : 'Klemmblock einsetzen und berechnen'}</small></span>${ic('next')}</button>` : '';
+    if (!l.length) return (card ? `<div class="vlist">${card}</div>` : '') + '<div class="vempty"><p>Noch keine Abgänge. Setze zuerst im Aufbau LS-Schalter ein.</p></div>';
+    const C = circuitLines(app.project, f, D());
+    return `<div class="vprint"><button class="btn sm" data-v="print">${ic('share')}Drucken: Beschriftung, Liste, Stromlaufplan</button></div><div class="vlist">${card}${l.map(p => { const v = V.feedOf(p, G), n = V.loads(app.project, p.name).length; return `<button data-row="${p.id}" aria-pressed="${S.sel === p.id}"><b class="vn">${esc(p.name || '–')}</b><span class="t"><b>${esc(p.text || 'Ohne Beschriftung')}</b><small>${[V.rating(p) + (p.poles?.startsWith('3') ? ' 3-polig' : ''), p.cable && esc(cableType(p.cable)), lineText(C.get(p.id)), v && v.ph.join(' '), v?.rcd && v.rcd !== p && esc(v.rcd.name), n ? `${n} im Plan` : ''].filter(Boolean).join(' · ')}</small></span>${ic('next')}</button>`; }).join('')}</div>`;
   }
   function checks() {
-    const l = V.check(app.project, F(), D()); if (!V.partsOf(F(), S.id).length) return '<div class="vempty"><p>Noch nichts zu prüfen.</p></div>';
-    return `<div class="vlist chk">${l.length ? l.map(c => `<${c.id ? `button data-row="${c.id}"` : 'div'} class="${c.lv}">${ic(c.lv === 'warn' ? 'alert' : 'info')}<span class="t">${esc(c.text)}</span></${c.id ? 'button' : 'div'}>`).join('') : `<div class="ok">${ic('okc')}<span class="t">Nichts Auffälliges gefunden.</span></div>`}</div><p class="hint vnote">Die Prüfung ist eine Planungshilfe und ersetzt keine Fachkraft. Arbeiten im Verteiler dürfen nur eingetragene Elektrofachbetriebe ausführen.</p>`;
+    const l = findings(); if (!V.partsOf(F(), S.id).length) return '<div class="vempty"><p>Noch nichts zu prüfen.</p></div>';
+    return `<div class="vlist"><button data-v="proto">${ic('list')}<span class="t"><b>Prüfprotokoll</b><small>Messwerte je Stromkreis eintragen und als PDF ausgeben</small></span>${ic('next')}</button></div><div class="vlist chk">${l.length ? l.map(c => `<${c.id ? `button data-row="${c.id}"` : 'div'} class="${c.lv}">${ic(c.lv === 'warn' ? 'alert' : 'info')}<span class="t">${esc(c.text)}</span></${c.id ? 'button' : 'div'}>`).join('') : `<div class="ok">${ic('okc')}<span class="t">Nichts Auffälliges gefunden.</span></div>`}</div><p class="hint vnote">Die Prüfung ist eine Planungshilfe und ersetzt keine Fachkraft. Arbeiten im Verteiler dürfen nur eingetragene Elektrofachbetriebe ausführen.</p>`;
   }
 
   // ---------- Eigenschaften ----------
@@ -94,13 +102,15 @@ export function setupPanel(app, ui) {
   }
   const ends = e => { if (e.p === '@') return e.k === 'PE' ? 'PE-Schiene' : /^N\d/.test(e.k) ? `N-Schiene ${e.k.slice(1)}` : `Zuleitung ${e.k}`; const p = M.byId(F().parts, e.p); return `${p.name || V.ptype(p).name} Klemme ${V.pins(p).find(i => i.k === e.k)?.label ?? e.k}`; };
   function props(p) {
-    const t = V.ptype(p), num = l => l.map(v => [v, String(v)]), n = V.loads(app.project, p.name), sug = V.artFor(p.brand, p), why = S.marks?.get(p.id);
+    const zu = p.type === 'zuleit', t = V.ptype(p), num = l => l.map(v => [v, String(v)]), n = V.loads(app.project, p.name), sug = V.artFor(p.brand, p), why = S.marks?.get(p.id), run = t.out && !S.draft ? circuitLines(app.project, F(), D()).get(p.id) : null;
     return head(esc(p.name ? `${p.name}: ${V.longName(p)}` : V.longName(p)), `Reihe ${p.row + 1}, ${String(p.w).replace('.', ',')} TE breit`, may() ? b('dup', 'copy', 'Daneben noch einmal einsetzen') + b('del', 'trash', 'Löschen', 'red') : '')
       + (why ? `<p class="vwhy">${ic('alert')}<span>${esc(why)}. Bitte prüfen.</span><button class="btn sm" data-v="good">Stimmt so</button></p>` : '')
       + (may() ? `<div class="vmove" role="group" aria-label="Verschieben">${b('left', 'back', 'Nach links')}${b('right', 'fwd', 'Nach rechts')}${b('up', 'up', 'Eine Reihe höher')}${b('down', 'dn', 'Eine Reihe tiefer')}<span>Verschieben</span></div>` : '')
-      + `<div class="grid">${pick('type', 'Bauteil', p.type, Object.entries(V.PT).map(([k, x]) => [k, x.name]))}${t.poles ? pick('poles', p.type === 'aktor' ? 'Kanäle' : 'Pole', p.poles, t.poles.map(q => [q, V.poleName({ ...p, poles: q })])) : ''}${t.char ? pick('char', p.type === 'uess' ? 'Typ' : 'Kennlinie', p.char, num(t.char)) : ''}${t.amp ? pick('amp', 'Nennstrom', p.amp, t.amp.map(a => [a, `${a} A`]), p.amp ? null : 'unbekannt') : ''}${t.ma ? pick('ma', 'Fehlerstrom', p.ma, t.ma.map(a => [a, `${a} mA`])) : ''}${t.rcd ? pick('rcd', 'FI-Typ', p.rcd, num(t.rcd)) : ''}
-      ${txt('name', 'Bezeichnung', p.name, 'z. B. F3')}${txt('text', 'Beschriftung', p.text, 'z. B. Küche Steckdosen')}${t.out ? pick('cable', 'Abgehende Leitung', p.cable, V.CABLES.map(c => [c, c]), 'keine Angabe') : ''}${pick('brand', 'Hersteller', p.brand, V.BRANDS.map(x => [x, x]), 'keine Angabe')}${txt('art', 'Artikelnummer', p.art, sug || 'frei')}${txt('w', 'Breite in TE', String(p.w).replace('.', ','))}${txt('note', 'Notiz', p.note, 'frei')}</div>`
+      + (zu && !S.draft && may() ? `<button class="btn pri wide vopen" data-v="calc">${ic('wand')}Zuleitung berechnen</button>` : '')
+      + `<div class="grid">${pick('type', 'Bauteil', p.type, Object.entries(V.PT).map(([k, x]) => [k, x.name]))}${t.poles ? pick('poles', p.type === 'aktor' ? 'Kanäle' : 'Pole', p.poles, t.poles.map(q => [q, V.poleName({ ...p, poles: q })])) : ''}${t.char ? pick('char', p.type === 'uess' ? 'Typ' : zu ? 'Verlegeart' : 'Kennlinie', p.char, zu ? t.char.map(k => [k, `${k}: ${V.LAY[k]}`]) : num(t.char), zu ? 'keine Angabe' : null) : ''}${t.amp ? pick('amp', zu ? 'Vorsicherung' : 'Nennstrom', p.amp, t.amp.map(a => [a, `${a} A`]), p.amp && !zu ? null : 'unbekannt') : ''}${t.ma ? pick('ma', 'Fehlerstrom', p.ma, t.ma.map(a => [a, `${a} mA`])) : ''}${t.rcd ? pick('rcd', 'FI-Typ', p.rcd, num(t.rcd)) : ''}
+      ${txt('name', 'Bezeichnung', p.name, 'z. B. F3')}${txt('text', 'Beschriftung', p.text, 'z. B. Küche Steckdosen')}${t.out ? pick('cable', 'Abgehende Leitung', cableType(p.cable), V.CABLES.map(c => [c, c]), 'keine Angabe') + (p.cable ? txt('len', 'Länge in m', String(cableLen(p.cable) ?? '').replace('.', ','), run?.m != null && !run.hand ? `${Math.ceil(run.m)} aus dem Plan` : 'aus dem Plan') : '') : zu ? `<label class="f"><span>Leitung</span><span class="in"><input value="${esc(p.cable || 'noch nicht berechnet')}" disabled></span></label>` : ''}${pick('brand', 'Hersteller', p.brand, V.BRANDS.map(x => [x, x]), 'keine Angabe')}${txt('art', 'Artikelnummer', p.art, sug || 'frei')}${txt('w', 'Breite in TE', String(p.w).replace('.', ','))}${txt('note', 'Notiz', p.note, 'frei')}</div>`
       + (sug && p.art === sug ? '<p class="hint">Artikelnummer aus Hersteller und Werten vorgeschlagen. Vor dem Bestellen bitte prüfen.</p>' : '')
+      + (run?.u != null ? `<p class="hint">${Math.ceil(run.m)} m ${run.hand ? 'von Hand eingetragen' : 'nach dem Plan'}, Spannungsfall ${String(Math.round(run.sum * 10) / 10).replace('.', ',')} % ab dem Zähler${run.better ? `. Mit ${String(run.better).replace('.', ',')} mm² bliebe er unter 3 %` : ''}.</p>` : '')
       + (t.out && !S.draft ? `<h3>Im Plan an diesem Stromkreis</h3><p class="hint">${n.length ? esc(n.slice(0, 8).map(({ f, d }) => `${DEV[d.type].name}${M.byId(f.rooms, d.room) ? ` (${M.byId(f.rooms, d.room).name})` : ''}`).join(', ')) + (n.length > 8 ? ` und ${n.length - 8} weitere` : '') : 'Noch nichts zugeordnet.'}</p>${may() ? `<button class="btn wide" data-v="assign">${ic('plug')}Bauteile aus dem Plan zuordnen</button>` : ''}` : '');
   }
   function palette() {
@@ -111,6 +121,8 @@ export function setupPanel(app, ui) {
     const k = i.dataset.f, v = i.value.trim();
     if (k.startsWith('w.')) { const g = k.slice(2); return change(f => { const w = M.byId(f.wires, S.wsel); if (g === 'mm') w.mm = +v; else if (v) w[g] = v; else delete w[g]; }); }
     if (k === 'w') { const w = parseNum(v), p = sel(); if (w == null || w < .5 || w > V.teOf(D()) || !Number.isInteger(w * 2)) { toast('Bitte eine Breite in halben TE eingeben, z. B. 1 oder 4,5.'); return draw(); } if (!V.free(F(), D(), p.row, p.x, w, p)) { toast('Daneben ist kein Platz für diese Breite.'); return draw(); } return change(f => (M.byId(f.parts, S.sel).w = w)); }
+    if (k === 'len') { const m = v ? parseNum(v) : null; if (v && !(m > 0 && m <= 500)) { toast('Bitte eine Länge bis 500 m eingeben.'); return draw(); } return change(f => { const p = M.byId(f.parts, S.sel); p.cable = joinCable(cableType(p.cable), m); }); }
+    if (k === 'cable') return change(f => { const p = M.byId(f.parts, S.sel); p.cable = joinCable(v, cableLen(p.cable)); });
     let full = false;
     change(f => {
       const p = M.byId(f.parts, S.sel), d = M.byId(f.devices, S.id), sug = V.artFor(p.brand, p), auto = !p.art || p.art === sug, was = p.name;
@@ -134,6 +146,20 @@ export function setupPanel(app, ui) {
       const on = new Set([...g.querySelectorAll('input:checked')].map(i => i.name)); edit(() => { for (const { d } of app.project.floors.flatMap(f => f.devices.map(d => ({ d })))) if (list.some(x => x.d.id === d.id)) { if (on.has(d.id)) d.circuit = p.name; else if (V.key(d.circuit) === V.key(p.name)) d.circuit = ''; } });
     }, 'Übernehmen');
   }
+  function print() {
+    const f = F(), d = D(), n = V.panelName(d), L = { label: ['Beschriftungsstreifen', 'In Originalgröße zum Ausschneiden', () => labelPages(f, d)], list: ['Stromkreisliste', 'Für die Innenseite der Tür', () => listPage(app.project, f, d)], plan: ['Stromlaufplan', 'Einspeisung, FI-Schalter und alle Abgänge', () => schematicPages(app.project, f, d)] };
+    const dl = dialog('Drucken oder als PDF speichern', `<div class="menu">${Object.entries(L).map(([k, [t, s]]) => `<button type="button" data-p="${k}">${ic('file')}<span>${t}<br><small>${s}</small></span></button>`).join('')}</div>`); dl.onclick = e => { const k = e.target.closest('[data-p]')?.dataset.p; if (!k) return; closeDialog(); Br.printHtml(`${n} ${L[k][0]}`, printable(`${n} ${L[k][0]}`, L[k][2]())); };
+  }
+  // ---------- Zuleitung ----------
+  function calc() {
+    const p = V.blockOf(F(), S.id), z = V.readSupply(p), kind = z.kva == null ? 'ohne' : Object.keys(V.DEMAND).find(k => V.DEMAND[k] === z.kva) ?? 'eigen', c = n => String(n).replace('.', ','), opt = (l, v) => l.map(([k, n]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${n}`).join(''), sl = (k, n, l, v) => `<label class="f"><span>${n}</span><span class="in"><select name="${k}">${opt(l, v)}</select></span></label>`;
+    const g = dialog('Zuleitung berechnen', `${sl('kind', 'Was wird versorgt?', [['ohne', 'Wohnung, Warmwasser ohne Strom (14,5 kVA)'], ['mit', 'Wohnung mit Durchlauferhitzer (34 kVA)'], ['eigen', 'Eigene Leistung, z. B. Garage']], kind)}<div data-own>${field('kva', 'Leistung, die gleichzeitig läuft', c(z.kva ?? 11), 'kVA')}</div><div class="two">${field('m', 'Länge', c(z.m ?? 10), 'm')}${sl('poles', 'Anschluss', [['3N', 'Drehstrom'], ['1N', 'Wechselstrom']], p.poles)}</div>${sl('art', 'So liegt die Leitung', Object.entries(V.LAY).map(([k, n]) => [k, `${n} (${k})`]), z.art)}${sl('geraet', 'Vorsicherung im Zählerschrank', [['SLS', 'SLS-Schalter'], ['gG', 'Schmelzsicherung (D02, NH)']], z.geraet)}${sl('drop', 'Erlaubter Spannungsfall', [[.5, '0,5 %'], [1, '1 %'], [1.5, '1,5 %'], [2, '2 %']], z.drop ?? 1)}<div class="vres" role="status"></div><p class="hint">Gerechnet für NYM-J mit Kupfer bei 25 °C, ohne weitere Leitungen direkt daneben. Werte nach DIN VDE 0298-4 und DIN 18015-1. Abschaltbedingung und Kurzschluss muss eine Elektrofachkraft prüfen, die Vorsicherung legt sie mit dem Netzbetreiber fest.</p>`, () => {
+      const r = res(); if (r.error) return r.error; change(f => { const q = M.byId(f.parts, p.id); if (r.in.poles !== q.poles) { const w = V.stdWidth('zuleit', r.in.poles), d = M.byId(f.devices, S.id); if (V.free(f, d, q.row, q.x, w, q)) { q.w = w; } else { const s = V.findSpot({ ...f, parts: f.parts.filter(x => x !== q) }, d, w, q.row, 0); if (s) Object.assign(q, s, { w }); } q.poles = r.in.poles; const ok = new Set(V.pins(q).map(x => x.k)); f.wires = f.wires.filter(x => [x.a, x.b].every(e => e.p !== q.id || ok.has(e.k))); } q.amp = r.amp; q.char = r.in.art; q.cable = V.writeSupply(r.in, r.cable); S.sel = q.id; });
+    }, 'Übernehmen'), E = g.elements;
+    const res = () => { const k = E.kind.value, i = { kva: k === 'eigen' ? parseNum(E.kva.value) : V.DEMAND[k], m: parseNum(E.m.value), poles: E.poles.value, art: E.art.value, geraet: E.geraet.value, drop: +E.drop.value, wohnung: k !== 'eigen' }; if (!(i.kva >= .1 && i.kva <= 69)) return { error: 'Bitte eine Leistung bis 69 kVA eingeben.' }; if (!(i.m >= 1 && i.m <= 200)) return { error: 'Bitte eine Länge von 1 bis 200 m eingeben.' }; i.m = Math.ceil(i.m); i.kva = Math.round(i.kva * 10) / 10; return { in: i, ...V.supply(i) }; };
+    const upd = () => { $('[data-own]', g).hidden = E.kind.value !== 'eigen'; const r = res(); $('.vres', g).innerHTML = r.error ? `<p>${esc(r.error)}</p>` : `<b>${r.in.geraet === 'gG' ? 'Schmelzsicherung' : 'SLS-Schalter'} ${r.amp} A${r.in.poles === '3N' ? ', 3-polig' : ''}</b><b>${r.cable} mm²</b><p>Betriebsstrom ${c(Math.round(r.ib * 10) / 10)} A, Leitung belastbar bis ${r.iz} A, Spannungsfall ${c(Math.round(r.u * 100) / 100)} %.${{ drop: ' Der Querschnitt ist wegen der Länge größer.', wohnung: ' Die Leitung zum ersten Verteiler einer Wohnung muss 63 A tragen.', amp: '' }[r.by]}</p>${r.in.geraet === 'gG' ? '<p>Bei einem Kurzschluss kann die Schmelzsicherung zusammen mit dem LS-Schalter auslösen. Ein SLS-Schalter lässt ihm den Vortritt.</p>' : ''}`; };
+    g.addEventListener('input', upd); g.addEventListener('change', upd); upd();
+  }
   function sizeDialog() {
     const d = D(); dialog('Verteiler einstellen', (S.draft ? '' : field('name', 'Name', d.note ?? '', '', 'placeholder="z. B. Unterverteilung Wohnung"')) + `<div class="two">${field('rows', 'Reihen', V.rowsOf(d), 'Reihen')}${field('te', 'Plätze je Reihe', V.teOf(d), 'TE')}</div><p class="hint">1 TE ist so breit wie ein einpoliger LS-Schalter (17,5 mm). Belegte Reihen und Plätze bleiben immer erhalten.</p>`, g => {
       const r = parseNum(g.elements.rows.value), t = parseNum(g.elements.te.value), bad = sizeError(r, t); if (bad) return bad;
@@ -141,7 +167,7 @@ export function setupPanel(app, ui) {
     }, 'Speichern');
   }
   function sample() {
-    change(f => { const d = M.byId(f.devices, S.id); V.resize(f, d, Math.max(3, V.rowsOf(d)), Math.max(12, V.teOf(d))); const a = (t, r, o = {}) => { const p = V.addPart(f, d, t, { ...(S.brand ? { brand: S.brand } : {}), ...o }, r); if (p) V.suggest(p); };
+    change(f => { const d = M.byId(f.devices, S.id); V.resize(f, d, Math.max(3, V.rowsOf(d)), Math.max(12, V.teOf(d))); for (const p of V.partsOf(f, d.id)) if (p.type === 'zuleit') Object.assign(p, { row: 0, x: 0 }); else return; if (!V.blockOf(f, d.id)) V.addPart(f, d, 'zuleit'); const a = (t, r, o = {}) => { const p = V.addPart(f, d, t, { ...(S.brand ? { brand: S.brand } : {}), ...o }, r); if (p) V.suggest(p); };
       a('haupt', 0); a('uess', 0); const g = (r, l) => { a('fi', r); for (const [text, o] of l) a('ls', r, { text, cable: 'NYM-J 3×1,5', ...o }); };
       g(1, [['Herd', { poles: '3', cable: 'NYM-J 5×2,5' }], ['Küche Steckdosen'], ['Geschirrspüler'], ['Wohnen'], ['Licht 1', { amp: 10 }], ['Reserve', { cable: '' }]]); g(2, [['Bad'], ['Waschmaschine'], ['Schlafen'], ['Kind'], ['Flur'], ['Licht 2', { amp: 10 }], ['Reserve', { cable: '' }]]); V.autoWire(f, d); });
     toast('Vorlage eingesetzt. Passe sie an deine Wohnung an.');
@@ -163,10 +189,11 @@ export function setupPanel(app, ui) {
     S.draft = { f }; S.photo = { img: m.img, w: m.w, h: m.h, box }; S.sel = S.wsel = S.from = S.slot = null; draw(true);
   }
   function take() {
-    const n = S.draft.f, ps = V.partsOf(n, S.id), nd = n.devices[0], old = V.partsOf(app.floor, S.id); if (!ps.length) return toast('Es ist kein Bauteil mehr da.');
+    const n = S.draft.f, ps = V.partsOf(n, S.id), nd = n.devices[0], block = V.blockOf(app.floor, S.id), old = V.partsOf(app.floor, S.id).filter(p => p !== block); if (!ps.length) return toast('Es ist kein Bauteil mehr da.');
     const put = keep => { closeDialog(); leave(); edit(f => {
       const d = M.byId(f.devices, S.id); if (!keep) V.removePanel(f, S.id); const base = keep ? Math.max(0, ...V.partsOf(f, S.id).map(p => p.row + 1)) : 0;
-      d.rows = base + V.rowsOf(nd); d.te = keep ? Math.max(V.teOf(d), V.teOf(nd)) : V.teOf(nd); for (const p of ps) { const q = { ...p, row: p.row + base }; if (keep) q.name = V.nextName(f, S.id, q.type); f.parts.push(q); } }); toast(`${ps.length} Bauteile übernommen`); };
+      d.rows = base + V.rowsOf(nd); d.te = keep ? Math.max(V.teOf(d), V.teOf(nd)) : V.teOf(nd); for (const p of ps) { const q = { ...p, row: p.row + base }; if (keep) q.name = V.nextName(f, S.id, q.type); f.parts.push(q); }
+      if (!keep && block && !ps.some(p => p.type === 'zuleit')) { const { id, panel, row, x, type, ...r } = block; void [id, panel, row, x]; V.addPart(f, d, type, r); } }); toast(`${ps.length} Bauteile übernommen`); };
     if (!old.length) return put(false); const over = Math.max(...old.map(p => p.row + 1)) + V.rowsOf(nd) > 20;
     const g = dialog('Aufnahme übernehmen', `<p>In diesem Verteiler sind schon ${old.length} Bauteile.</p>${over ? '' : '<button type="button" class="btn wide" data-k>Als weitere Reihen darunter setzen</button>'}`, () => put(false), 'Alles ersetzen', true); if (!over) $('[data-k]', g).onclick = () => put(true);
   }
@@ -177,7 +204,7 @@ export function setupPanel(app, ui) {
     e.stopPropagation(); const q = s => e.target.closest(s), bt = q('button'), d = bt?.dataset ?? {};
     if (d.tab) { S.tab = d.tab; S.sel = S.wsel = S.from = S.slot = null; return draw(true); }
     if (d.br != null) { S.brand = d.br; return keepSheet(); }
-    if (d.add) { const [t, o] = JSON.parse(d.add), [r, x] = S.slot.split(':').map(Number); let p; change(f => { const dv = M.byId(f.devices, S.id); p = V.addPart(f, dv, t, { ...o, ...(S.brand && t !== 'blind' ? { brand: S.brand } : {}) }, r, x); if (!p) return; V.suggest(p); const s = V.findSpot(f, dv, 1, p.row, Math.ceil(p.x + p.w)); S.slot = s ? `${s.row}:${Math.floor(s.x)}` : null; }); if (!p) toast('Im Verteiler ist kein Platz mehr.'); return keepSheet(); }
+    if (d.add) { const [t, o] = JSON.parse(d.add), [r, x] = S.slot.split(':').map(Number); let p; change(f => { const dv = M.byId(f.devices, S.id); p = V.addPart(f, dv, t, { ...V.cableFor(t, o), ...o, ...(S.brand && !['blind', 'zuleit'].includes(t) ? { brand: S.brand } : {}) }, r, x); if (!p) return; V.suggest(p); if (!S.draft) V.joinBar(f, dv, p); const s = V.findSpot(f, dv, 1, p.row, Math.ceil(p.x + p.w)); S.slot = s ? `${s.row}:${Math.floor(s.x)}` : null; }); if (!p) toast('Im Verteiler ist kein Platz mehr.'); return keepSheet(); }
     if (d.row) { S.sel = d.row; S.slot = null; if (S.tab === 'check') S.tab = 'bau'; return draw(); }
     if (d.v) return act(d.v);
     const pin = q('[data-pin]')?.dataset.pin, wire = q('[data-wire]')?.dataset.wire, part = q('[data-part]')?.dataset.part, slot = q('[data-slot]')?.dataset.slot;
@@ -193,20 +220,21 @@ export function setupPanel(app, ui) {
     const move = (dx, dr) => { let ok; change(f => { const p = M.byId(f.parts, S.sel), d = M.byId(f.devices, S.id); ok = V.shift(f, d, p, dx, dr); }); if (!ok) toast('Dort ist kein Platz.'); };
     const step = () => (Number.isInteger(sel().x) && Number.isInteger(sel().w) ? 1 : .5);
     switch (v) {
-      case 'back': return back(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'size': return sizeDialog(); case 'cam': case 'more': return camera(); case 'take': return take(); case 'sample': return sample();
-      case 'zoom': S.zoom = S.zoom ? 0 : 1; return draw(); case 'add': S.slot = '0:0'; return draw(); case 'unsel': S.sel = S.wsel = S.from = S.slot = null; return draw(); case 'good': S.marks.delete(S.sel); return draw();
+      case 'back': return back(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'size': return sizeDialog(); case 'proto': return proto.open(S.id); case 'cam': case 'more': return camera(); case 'take': return take(); case 'sample': return sample();
+      case 'zoom': S.zoom = S.zoom ? 0 : 1; return draw(); case 'add': { const s = V.findSpot(F(), D(), 1) ?? { row: 0, x: 0 }; S.slot = `${s.row}:${Math.floor(s.x)}`; return draw(); }
+      case 'print': return print(); case 'calc': return calc(); case 'block': { change(f => { S.sel = V.addPart(f, M.byId(f.devices, S.id), 'zuleit')?.id ?? null; }); return S.sel ? calc() : toast('Im Verteiler ist kein Platz mehr.'); } case 'unsel': S.sel = S.wsel = S.from = S.slot = null; return draw(); case 'good': S.marks.delete(S.sel); return draw();
       case 'left': return move(-step(), 0); case 'right': return move(step(), 0); case 'up': return move(0, -1); case 'down': return move(0, 1);
       case 'del': return change(f => { const p = M.byId(f.parts, S.sel); S.sel = null; V.removePart(f, p); }); case 'wdel': return change(f => { const id = S.wsel; S.wsel = null; f.wires = f.wires.filter(w => w.id !== id); });
-      case 'dup': { let p; change(f => { const o = M.byId(f.parts, S.sel), { id, panel, row, x, name, type, ...r } = o; void [id, panel, name]; p = V.addPart(f, M.byId(f.devices, S.id), type, { ...r, text: '' }, row, x); if (p) S.sel = p.id; }); if (!p) toast('Im Verteiler ist kein Platz mehr.'); return; }
+      case 'dup': { let p; change(f => { const o = M.byId(f.parts, S.sel), { id, panel, row, x, name, type, ...r } = o; void [id, panel, name]; p = V.addPart(f, M.byId(f.devices, S.id), type, { ...r, text: '' }, row, x); if (p) { S.sel = p.id; if (!S.draft) V.joinBar(f, M.byId(f.devices, S.id), p); } }); if (!p) toast('Im Verteiler ist kein Platz mehr.'); return; }
       case 'assign': return assign(sel());
       case 'auto': { const go = () => { let n; closeDialog(); change(f => { n = V.autoWire(f, M.byId(f.devices, S.id)); }); toast(n ? 'Verdrahtung vorgeschlagen. Jede Ader lässt sich antippen und ändern.' : 'Setze zuerst im Aufbau Bauteile ein.'); }; return V.wiresOf(F(), S.id).length ? dialog('Neu verdrahten?', '<p>Alle Adern dieses Verteilers werden durch den üblichen Aufbau ersetzt: Hauptschalter, FI-Schalter, Phasenschiene, Abgänge.</p>', go, 'Neu verdrahten') : go(); }
     }
   }
   function back() {
-    if (!S) return false; if (S.sel || S.wsel || S.from || S.slot) { S.sel = S.wsel = S.from = S.slot = null; draw(); return true; }
+    if (!S) return false; if (proto.back()) return true; if (S.sel || S.wsel || S.from || S.slot) { S.sel = S.wsel = S.from = S.slot = null; draw(); return true; }
     if (S.draft) { dialog('Aufnahme verwerfen?', '<p>Die erkannten Bauteile gehen verloren.</p>', () => { closeDialog(); leave(); draw(true); }, 'Verwerfen', true); return true; }
     close(); return true;
   }
   addEventListener('resize', () => { const s = S && el() && $('.vscroll', el()); if (s) size(s); });
-  return { start, open, close, draw: () => draw(), back, isOpen: () => !!S, all };
+  return { start, open, close, draw: () => { draw(); proto.draw(); }, back, isOpen: () => !!S, all };
 }

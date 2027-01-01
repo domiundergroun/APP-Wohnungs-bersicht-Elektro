@@ -35,6 +35,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
   - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Reiter der unteren Leiste. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
   - `verteiler.js`: Bauteile, Hersteller, Verdrahtung und Prüfung des Verteilers, ohne Oberfläche. `verteilerui.js` und `verteilerbild.js`: Oberfläche und Zeichnung dazu. `verteilerfoto.js`: macht aus gelesenen Aufdrucken eine Anordnung
+  - `pruefprotokoll.js`: Messwerte, Grenzwerte und Druckfassung des Prüfprotokolls, ohne Oberfläche. `pruefprotokollui.js`: Ansicht dazu
   - `verlegen.js`: verlegt Stromleitungen Raum für Raum an den Wänden und über die Decke, ohne Oberfläche. Wie hoch eine Leitung in 3D liegt, entscheidet `linePath3` in `model.js`
 - `app/`: Android-Hülle (Kotlin), Speicher, Verbindung zum Server (`Http.kt`), Teilen, Drucken, Updates (`Updater.kt`), Raum-Scan mit ARCore
 - `server/`: Docker-Server mit Benutzern, Rechten und Backup, [Anleitung](server/README.md)
@@ -55,9 +56,25 @@ Beim Scan-Schritt „Wände abfilmen“ läuft alles auf dem Gerät:
 ## Verteiler
 Zu jedem Bauteil „Verteiler“ gehören Bauteile auf Hutschienen (`parts`: Reihe, Platz und Breite in TE, Pole, Charakteristik, Strom, Hersteller, Artikelnummer) und Adern (`wires`, von Klemme zu Klemme). Die Phasenschiene ist ein eigenes Bauteil. Stromkreise hängen über ihren Namen am Feld „Stromkreis“ der Bauteile im Plan.
 
+Der Klemmblock (`zuleit`) nimmt die Zuleitung auf. Seine Felder: `amp` Vorsicherung, `char` Verlegeart, `cable` Leitung, Länge, Leistung und Schutzgerät als lesbarer Text. N- und PE-Schienen ergeben sich aus dem Inhalt und werden nicht gespeichert. `supply` bemisst die Zuleitung nach DIN VDE 0298-4 (Kupfer, 25 °C, drei belastete Adern) und DIN 18015-1.
+
+`leitungen.js` prüft die Stromkreise: Länge aus den Leitungen im Plan oder von Hand (steht hinter dem Leitungstyp in `cable`), Querschnitt, Absicherung und Spannungsfall ab dem Zähler. `verteilerplan.js` druckt Beschriftungsstreifen, Stromkreisliste und Stromlaufplan. Schleifenimpedanz und Kurzschluss rechnet die App nicht.
+
 Artikelnummern schlägt die App nur für Hager, Siemens und ABB vor, und nur dort, wo das Nummernschema aus Unterlagen der Hersteller bekannt ist. Die Prüfung findet typische Fehler wie fehlende FI-Schalter oder Kurzschlüsse in der Zeichnung. Eine Prüfung durch eine Elektrofachkraft ersetzt sie nicht.
 
 Schnellaufnahme: `Photo` lädt das Foto aufrecht, `PanelReader` liest die Aufdrucke (PP-OCRv5 mobile, Apache 2.0, aus `PaddlePaddle/PP-OCRv5_mobile_det_onnx` und `PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx`, umgebaut mit `tools/ocr_umbauen.py`), `verteilerfoto.js` leitet daraus Reihen, Reihenfolge und Werte ab. Unsicheres wird zum Nachsehen markiert, übernommen wird erst nach Bestätigung. `PanelReaderTest` wertet mit gesetztem `RS_VERTEILER` eigene Fotos aus. Solche Fotos gehören nicht ins Repository.
+
+## Materialliste
+`material.js` leitet die Liste aus Plan und Verteilern ab: Unterputzdosen, Einsätze, Wippen und Rahmen je Bauteil, Leitungen, Nagelschellen und Klemmen, dazu Verdrahtungsdraht, Aderendhülsen und Phasenschienen im Verteiler. Bauteile im Dosenraster (71 mm) auf gleicher Höhe teilen sich einen Rahmen. Nagelschellen zählen alle 30 cm, senkrecht alle 40 cm (Richtwerte nach VdS 2025). Drahtlängen sind aus der Lage im Verteiler geschätzt, ohne eingetragene Verdrahtung gilt der Vorschlag der App. Die Liste steht unter „Exportieren“ zum Ansehen, als CSV und im PDF.
+
+## Prüfprotokoll
+Im Verteiler unter „Prüfung“. Messwerte liegen je Stromkreis und FI in `tests`, die Angaben zur Prüfung in einem Eintrag mit `part: "@"`. Die App vergleicht mit diesen Grenzwerten:
+- Isolationswiderstand: 1 MΩ (DIN VDE 0100-600), bei Wiederholungsprüfungen 1000 Ω/V, mit angeschlossenen Verbrauchern 300 Ω/V (DIN VDE 0105-100)
+- Schleifenimpedanz: 230 V geteilt durch den Sofortauslösestrom (B 5-fach, C 10-fach, D 20-fach, K 14-fach, Z 3-fach), ab zwei Dritteln davon ein Hinweis. Mit FI davor ist ein zu hoher Wert nur ein Hinweis, im TT-System ist der FI Pflicht
+- FI: höchstens Nennfehlerstrom, 300 ms und 50 V. Zeitverzögerte FI (Typ S) kennt die App nicht
+- Schutzleiter: ohne festen Grenzwert, über 1 Ω ein Hinweis
+
+Das Ergebnis ist nur ohne Lücken und ohne Mangel „in Ordnung“. Bestätigen muss es eine Elektrofachkraft.
 
 ## Projektdatei
 JSON mit `format: "raumstrom"` und `v: 1`, Maße in cm. Jeder Raum, jedes Bauteil und jede Leitung hat eine eindeutige `id`, damit der Server Änderungen mehrerer Geräte zusammenführen kann. `std` enthält die Standardmaße des Projekts, `hz` an einem Bauteil die gewählte Höhenart (fehlt bei eigenem Maß). Prüfung beim Import: `parseProject` in `web/src/model.js`.

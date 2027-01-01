@@ -1,6 +1,7 @@
 import { area, clockwise, edge, onEdge, project, dist, bbox, centroid, clamp, inside, segDist, r1 } from './geom.js';
 import { DEV, OPEN, LINES, floorFor } from './catalog.js';
 import { clean } from './abgleich.js';
+import { NORM, risers, workRoom, lockDir } from './norm.js';
 import { sane, isPanel, removePanel, copyPanel } from './verteiler.js';
 
 export const OUTER = 24, INNER = 11.5, FORMAT = 'raumstrom', VERSION = 1;
@@ -18,7 +19,7 @@ export const hzOf = type => { const t = DEV[type]; return t?.mount === 'wall' &&
 // Bei Mehrfachdosen zählt das Maß bis zur Mitte der ersten Dose
 export const halfGang = type => (hzOf(type) ? (DEV[type].w - 8) / 2 : 0);
 
-export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [] });
+export const newFloor = name => ({ id: uid(), name, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [] });
 export const newProject = name => ({ format: FORMAT, v: VERSION, id: uid(), name, created: Date.now(), updated: Date.now(), std: { ...STD }, floors: [newFloor('Erdgeschoss')] });
 
 export const byId = (a, id) => a.find(o => o.id === id);
@@ -77,7 +78,7 @@ export function addDevice(f, type, p, opts = {}) {
     const r = roomAt(f, p);
     Object.assign(d, { room: r?.id ?? null, x: r1(p.x), y: r1(p.y), rot: 0 });
   }
-  if (hzOf(type)) d.hz = hzOf(type);
+  if (hzOf(type)) d.hz = opts.z == null || 'hz' in opts ? hzOf(type) : ['dose', 'schalter', 'arbeit'].find(k => STD[k] === opts.z); // ein vorgegebenes Maß soll beim Ändern der Standardhöhe nicht verrutschen
   Object.assign(d, opts); if (!d.hz) delete d.hz;
   f.devices.push(d);
   return d;
@@ -88,7 +89,7 @@ export const fitOff = (len, off, w) => (w >= len ? len / 2 : clamp(off, w / 2, l
 export function stdSpots(f, room, i, type, z, std = STD) {
   const len = edge(room.pts, i).len, half = halfGang(type), W = DEV[type].w, holes = (wallHoles(f)[`${room.id}:${i}`] || []).filter(h => z > h.z0 - 8 && z < h.z1 + 8), out = [];
   const put = (off, dir, by, ref) => { if (off - W / 2 >= 0 && off + W / 2 <= len && !holes.some(h => off + W / 2 > h.x0 && off - W / 2 < h.x1)) out.push({ off: r2(off), dir, by, ref }); };
-  for (const h of holes) { const by = OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster'; put(h.x0 - std.tuer - half, -1, by, h.x0); put(h.x1 + std.tuer + half, 1, by, h.x1); }
+  for (const h of holes) { const by = OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster'; const d = hzOf(type) === 'schalter' ? lockDir(h) : 0; if (d <= 0) put(h.x0 - std.tuer - half, -1, by, h.x0); if (d >= 0) put(h.x1 + std.tuer + half, 1, by, h.x1); } // Schalter an einflügeligen Türen nur an die Schlossseite
   put(std.ecke + half, 1, 'ecke', 0); put(len - std.ecke - half, -1, 'ecke', len);
   return Object.assign(out, { holes, len });
 }
@@ -106,6 +107,19 @@ export function openDist(f, d) {
   const r = byId(f.rooms, d.room), half = halfGang(d.type); let best = null; if (!r || d.edge == null) return null;
   for (const h of wallHoles(f)[`${r.id}:${d.edge}`] || []) for (const [ref, dir] of [[h.x0, -1], [h.x1, 1]]) { const v = (d.off - ref) * dir - half; if (v > 0 && (!best || v < best.dist)) best = { dist: r1(v), ref, dir, by: OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster' }; }
   return best;
+}
+/** Alle Maße eines Bauteils an der Wand, bis zur Mitte der äußeren Dose: nächste Kante links und rechts (Tür, Fenster, Ecke) und beide Ecken. */
+export function measure(f, d, holes = wallHoles(f)) {
+  const r = byId(f.rooms, d.room); if (!r || d.edge == null) return null; const e = d.edge % r.pts.length, len = edge(r.pts, e).len, half = halfGang(d.type), a = d.off - half, b = d.off + half;
+  const refs = [{ at: 0, by: 'ecke' }, { at: len, by: 'ecke' }, ...(holes[`${r.id}:${e}`] ?? []).flatMap(h => [h.x0, h.x1].map(at => ({ at, by: OPEN[h.o.type].kind === 'door' || h.z0 < 1 ? 'tuer' : 'fenster' })))];
+  const left = refs.filter(q => q.at <= a + .5).sort((x, y) => y.at - x.at)[0], right = refs.filter(q => q.at >= b - .5).sort((x, y) => x.at - y.at)[0];
+  return { room: r, e, len, z: d.z, a, b, left: left && { ...left, dist: r1(a - left.at) }, right: right && { ...right, dist: r1(right.at - b) }, fromLeft: r1(a), fromRight: r1(len - b) };
+}
+/** Bauteil an seiner Wand verschieben und die Leitungspunkte daneben mitnehmen. */
+export function shiftDevice(f, d, fn) {
+  const r = byId(f.rooms, d.room), e0 = d.edge, off0 = d.off; fn(); if (!r || e0 == null || d.edge !== e0 || d.room !== r.id || Math.abs(d.off - off0) < .05) return;
+  const E = edge(r.pts, e0 % r.pts.length), k = d.off - off0;
+  for (const l of f.lines) l.pts.forEach((q, i) => { if (q.dev !== d.id) return; for (const s of [-1, 1]) for (let j = i + s; l.pts[j] && !l.pts[j].dev; j += s) { const p = project(l.pts[j], E); if (Math.abs(p.off - off0) > 1 || Math.abs(p.dn) > 70) break; l.pts[j].x = r1(l.pts[j].x + E.d.x * k); l.pts[j].y = r1(l.pts[j].y + E.d.y * k); } });
 }
 export function applyStd(p, std) {
   p.std = { ...std };
@@ -235,34 +249,67 @@ export const linePts = (f, l) => l.pts.map(p => {
 });
 // Wand, in der ein Leitungspunkt liegt: bis 18 cm davor (so weit liegen mehrere Leitungen im Plan nebeneinander) oder im Mauerwerk. Ergebnis: Ort direkt an der Wand und Höhenversatz; null = frei im Raum
 const NEAR = 18;
-function inWall(f, p) {
-  const r = f.rooms.findLast(r => inside(p, r.pts)); let hit = null;
+function inWall(f, p, d) { // d: Bauteil an diesem Punkt, dann zählt nur dessen Wand, auch wenn es dicht an einer Ecke sitzt
+  const own = d && byId(f.rooms, d.room), r = own ?? f.rooms.findLast(r => inside(p, r.pts)); let hit = null;
   if (!r) return f.rooms.some(r => r.pts.some((a, i) => segDist(p, a, r.pts[(i + 1) % r.pts.length]) <= OUTER + 1)) ? { x: p.x, y: p.y, up: 0, r: null } : null;
   r.pts.forEach((_, i) => {
-    const e = edge(r.pts, i), q = project(p, e); if (q.dn > NEAR + .5 || q.off < -NEAR - 1 || q.off > e.len + NEAR + 1) return;
+    if (own && i !== d.edge % r.pts.length) return; const e = edge(r.pts, i), q = project(p, e); if (q.dn > NEAR + .5 || q.off < -NEAR - 1 || q.off > e.len + NEAR + 1) return;
     hit ??= { x: p.x, y: p.y, up: Math.max(0, q.dn - 3), r }; const k = Math.min(0, 2 - q.dn); hit.x += e.n.x * k; hit.y += e.n.y * k;
   });
   return hit;
 }
-export function linePath3(f, l) { // {x,y,z} inklusive der senkrechten Stücke an den Anschlüssen
+/** Weg einer Stromleitung an den Wänden eines Raums zwischen zwei Bauteilen, nach DIN 18015-3: Steckdosen in der unteren Zone, um Türen herum über die obere, senkrecht nur neben Ecken, Türen und Fenstern oder direkt am Bauteil.
+ * runs: [{e: Wand, a, b: Abstände vom Wandanfang}]. Ergebnis: {len, at: [[t, z], …]} mit t = Weglänge ab A, oder null, wenn die Leitung ganz in der oberen Zone bleibt. */
+export function wallLeg(f, r, runs, A, B, holes = wallHoles(f)) {
+  const lowly = d => d.z <= 60, mid = d => !DEV[d.type].sw && d.z > 60 && d.z <= NORM.mitte[1], inZone = (z, [a, b]) => z >= a && z <= b;
+  const kind = lowly(A) || lowly(B) ? NORM.unten : (mid(A) || mid(B)) && workRoom(r, f.devices) ? NORM.mitte : null; if (!kind) return null;
+  const fit = [A, B].map(d => d.z).find(z => inZone(z, kind)), Z = fit ?? (kind === NORM.unten ? STD.dose : STD.arbeit), top = r.height - 30;
+  let T = 0; const rise = [], block = [];
+  for (const q of runs) { const E = edge(r.pts, q.e), hs = holes[`${r.id}:${q.e}`] ?? [], s = q.b >= q.a ? 1 : -1, lo = Math.min(q.a, q.b), hi = Math.max(q.a, q.b), t0 = T, t = o => t0 + (o - q.a) * s;
+    for (const o of risers(E.len, hs)) if (o >= lo && o <= hi) rise.push(t(o));
+    for (const h of hs) if (h.z0 < Z + 5 && h.z1 > Z - 5 && h.x1 > lo + 1 && h.x0 < hi - 1) block.push([t(Math.max(lo, Math.min(hi, s > 0 ? h.x0 : h.x1))), t(Math.max(lo, Math.min(hi, s > 0 ? h.x1 : h.x0)))]);
+    T += hi - lo; }
+  const over = []; for (const [a, b] of block.sort((x, y) => x[0] - y[0])) { const u = Math.max(0, ...rise.filter(t => t <= a)), d = Math.min(T, ...rise.filter(t => t >= b)), last = over.at(-1); if (last && u <= last[1] + 1) last[1] = Math.max(last[1], d); else over.push([u, d]); }
+  if (over.length === 1 && over[0][0] <= 0 && over[0][1] >= T) return null;
+  const at = [[0, Z]]; for (const [u, d] of over) { if (u > 0) at.push([u, Z]); else at.length = 0; at.push([u, top], [d, top]); if (d < T) at.push([d, Z]); }
+  if (at.at(-1)[1] === Z) at.push([T, Z]); return { at, T, len: [...at.map(q => q[1]), B.z].reduce((q, z) => [z, q[1] + Math.abs(z - q[0])], [A.z, T])[1] };
+}
+export function linePath3(f, l, holes) { // {x,y,z} inklusive der senkrechten Stücke an den Anschlüssen
   const pts = linePts(f, l), out = [], t = LINES[l.type], z = lineZ(f, l), cable = t.cat === 'strom' || t.cat === 'daten', H = floorHeight(f);
-  const wall = pts.map(p => (cable ? inWall(f, p) : null)), at = pts.map((p, i) => (wall[i] ? { x: wall[i].x, y: wall[i].y } : { x: p.x, y: p.y }));
+  const stub = i => [pts[i], pts[i - 1], pts[i + 1]].find((q, n) => q?.dev && q.dev.edge != null && (!n || (!pts[i].dev && Math.abs((q.x - pts[i].x) * q.n.y - (q.y - pts[i].y) * q.n.x) < 1 && dist(q, pts[i]) <= NEAR + 1)))?.dev;
+  const wall = pts.map((p, i) => (cable ? inWall(f, p, stub(i)) : null)), at = pts.map((p, i) => (wall[i] ? { x: wall[i].x, y: wall[i].y } : { x: p.x, y: p.y }));
   const top = t.top != null && (l.z == null || l.z > H / 2), base = i => (top && l.z == null && wall[i] ? (wall[i].r?.height ?? H) - t.top + wall[i].up : z);
   const low = d => d && DEV[d.type].mount === 'floor', onWall = p => p.dev && p.dev.edge != null;
-  // An der Wand verläuft eine Stromleitung waagerecht in der Zone unter der Decke, quer durch den Raum dagegen in der Decke
+  // An der Wand verläuft eine Stromleitung waagerecht in einer Installationszone, quer durch den Raum dagegen in der Decke
   const runs = pts.slice(1).map((q, i) => {
     const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
-    if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c]; }
+    if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c, true]; }
     const a = base(i), b = base(i + 1); return onWall(p) && !onWall(q) ? [b, b] : onWall(q) && !onWall(p) ? [a, a] : [a, b];
   });
-  pts.forEach((p, i) => {
-    const q = !wall[i] && onWall(p) && p.n ? { x: p.x + p.n.x * 2, y: p.y + p.n.y * 2 } : at[i], dz = p.dev ? devZ(f, p.dev) : null, hs = [runs[i - 1]?.[1], dz, runs[i]?.[0]].filter(v => v != null); let last = null;
-    for (const h of hs) if (last == null || Math.abs(h - last) > 1) { out.push({ ...q, z: h }); last = h; }
-  });
+  const put = (q, h) => { const o = out.at(-1); if (!o || Math.hypot(o.x - q.x, o.y - q.y) > .05 || Math.abs(o.z - h) > 1) out.push({ x: q.x, y: q.y, z: h }); };
+  // Abschnitt zwischen zwei Bauteilen an der Wand desselben Raums: Weg in der unteren Zone suchen
+  const leg = i => {
+    const A = pts[i].dev, r = onWall(pts[i]) && byId(f.rooms, A.room); if (!top || l.z != null || !r) return null; let j = i + 1; while (j < pts.length && !pts[j].dev) j++;
+    if (!(j < pts.length && onWall(pts[j]) && pts[j].dev.room === A.room)) return null; const way = [];
+    for (let k = i; k < j; k++) { if (runs[k][2]) return null; const d = dist(pts[k], pts[k + 1]); if (d < .6 || (d <= NEAR + 1 && (k === i || k === j - 1) && !(onWall(pts[k]) && onWall(pts[k + 1])))) continue;
+      const e = r.pts.findIndex((_, e) => { const E = edge(r.pts, e), p = project(pts[k], E), q = project(pts[k + 1], E); return Math.abs(p.dn - q.dn) < 1.5 && p.dn > -2 && p.dn < NEAR + 1 && p.off > -NEAR - 1 && p.off < E.len + NEAR + 1 && q.off > -NEAR - 1 && q.off < E.len + NEAR + 1; }); if (e < 0) return null;
+      const E = edge(r.pts, e), fit = o => clamp(o, 0, E.len); way.push({ e, a: fit(project(pts[k], E).off), b: fit(project(pts[k + 1], E).off), dn: project(pts[k], E).dn }); }
+    const w = way.length && wallLeg(f, r, way, A, pts[j].dev, holes ??= wallHoles(f)); if (!w) return null;
+    const up = Math.min(15, Math.max(0, way[0].dn - 3)), marks = [], here = T => { let t = 0; for (const q of way) { const L = Math.abs(q.b - q.a); if (T <= t + L + .01) { const p = onEdge(edge(r.pts, q.e), q.a + Math.sign(q.b - q.a) * (T - t), 2); return p; } t += L; } const q = way.at(-1); return onEdge(edge(r.pts, q.e), q.b, 2); };
+    let t = 0; const corners = way.slice(0, -1).map(q => (t += Math.abs(q.b - q.a)));
+    w.at.forEach(([T, h], n) => { const p = w.at[n - 1]; if (p && Math.abs(p[1] - h) < 1) for (const c of corners) if (c > p[0] + .5 && c < T - .5) { const k = corners.indexOf(c), a = edge(r.pts, way[k].e), b = edge(r.pts, way[k + 1].e), q = onEdge(a, way[k].b, 2); marks.push({ x: q.x + b.n.x * 2, y: q.y + b.n.y * 2, z: h + up }); } marks.push({ ...here(T), z: h + up }); });
+    return { end: j, marks };
+  };
+  let zin = null;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = !wall[i] && onWall(p) && p.n ? { x: p.x + p.n.x * 2, y: p.y + p.n.y * 2 } : at[i], dz = p.dev ? devZ(f, p.dev) : null, L = leg(i);
+    const hs = [zin, dz, L ? null : runs[i]?.[0]].filter(v => v != null); let last = null; for (const h of hs) if (last == null || Math.abs(h - last) > 1) { put(q, h); last = h; }
+    if (L) { for (const m of L.marks) put(m, m.z); zin = L.marks.at(-1).z; i = L.end - 1; } else zin = runs[i]?.[1];
+  }
   return out;
 }
-export function lineLength(f, l) {
-  const p = linePath3(f, l); let s = 0;
+export function lineLength(f, l, holes) {
+  const p = linePath3(f, l, holes); let s = 0;
   for (let i = 1; i < p.length; i++) s += Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y, p[i].z - p[i - 1].z);
   return s;
 }
@@ -340,6 +387,7 @@ export function takeHidden(p) {
     cut('lines', l => Object.hasOwn(LINES, l.type) && l.pts.length > 1);
     f.parts ??= []; f.wires ??= []; cut('parts', p => isPanel(byId(f.devices, p.panel)));
     const end = (e, w) => e.p === '@' || byId(f.parts, e.p)?.panel === w.panel; cut('wires', w => isPanel(byId(f.devices, w.panel)) && end(w.a, w) && end(w.b, w));
+    f.tests ??= []; cut('tests', t => isPanel(byId(f.devices, t.panel)) && (t.part === '@' || byId(f.parts, t.part)?.panel === t.panel));
     for (const r of f.rooms) { r.color ??= '#F6F3EC'; r.floor ??= 'parkett'; } for (const d of f.devices) d.z ??= DEV[d.type].z;
   }
   if (!p.floors.length) p.floors.push({ ...newFloor('Erdgeschoss'), id: 'eg-' + p.id.slice(0, 30) });
@@ -357,7 +405,7 @@ export function parseProject(text) {
   if (p.v > VERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Bitte die App aktualisieren.');
   const num = v => Number.isFinite(v) && Math.abs(v) < 1e6, str = v => (typeof v === 'string' ? v.slice(0, 500) : ''), arr = v => (Array.isArray(v) ? v : []);
   const ID = { test: v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) }, seen = new Set(), once = id => (seen.has(id) ? uid() : (seen.add(id), id)); // doppelte Kennungen bekommen eine neue
-  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
+  let size = p.floors.length; for (const f of p.floors) for (const k of ['rooms', 'openings', 'devices', 'lines', 'parts', 'wires', 'tests']) for (const o of arr(f?.[k])) size += 1 + arr(o?.pts).length / 8;
   if (size > 40000) throw new Error('Die Datei ist zu groß für die App.');
   if (!ID.test(p.id)) p.id = uid();
   p.name = str(p.name) || 'Import'; p.updated = Number.isFinite(p.updated) ? p.updated : Date.now();

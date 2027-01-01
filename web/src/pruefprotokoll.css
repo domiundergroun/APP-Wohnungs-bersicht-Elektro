@@ -1,0 +1,8 @@
+/* Prüfprotokoll: eigene Ansicht über dem Verteiler */
+#mp{position:absolute;inset:0;z-index:6;background:var(--bg);display:flex;flex-direction:column;min-height:0}#mp~#toast{top:calc(116px + var(--st))}
+#mp .vlist sub,#mp .f sub{font-size:.72em;line-height:0}#mp .vlist .tag{white-space:nowrap}#mp .in.no{border-color:var(--red)}
+.mm{display:flex;gap:9px;align-items:flex-start;margin-top:10px;font-size:15px;line-height:1.3}.mm .ic svg{width:20px;height:20px}.mm.bad{color:var(--red);font-weight:500}.mm.hint .ic{color:var(--petrol)}.mm.ok .ic{color:#1B6B43}
+.mform{max-width:760px;margin:0 auto;padding:12px 14px calc(24px + var(--sb))}.mform h3{font-size:15px;font-weight:600;color:var(--mut);margin:14px 0 8px}.mform h3:first-child{margin-top:0}.mform>.hint:first-child{margin-bottom:10px}
+.mk{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px}.mk>span{display:block;line-height:1.3;margin-bottom:8px}.mk .seg{display:flex}.mk .seg button{flex:1;padding:0 4px;min-height:42px}.mk [data-a=ok][aria-pressed=true]{background:#1B6B43}.mk [data-a=nein][aria-pressed=true]{background:var(--red)}
+.wide .mk{display:flex;align-items:center;gap:14px}.wide .mk>span{flex:1;margin:0}.wide .mk .seg{width:300px;flex:none}
+.side #mp{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr)}.side #mp .bar,.side #mp .vtabs{grid-column:1/-1}

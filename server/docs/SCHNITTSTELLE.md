@@ -85,6 +85,7 @@ Alles gehört zum Bereich `strom`. Das Bauteil (`verteiler`, `zaehler`) hat zus�
 - Unbekannte `type` werden gespeichert und weitergegeben, nie verworfen.
 - Wird der Verteiler gelöscht, löscht der Server den Inhalt mit, bei einem Bauteil die Verdrahtung daran. Hat jemand anders inzwischen darin gearbeitet, bleibt alles (`kept`) oder kommt vollständig zurück (`restored`).
 - `kinds` nennt die Arten, die die App kennt. Fehlt `part`, schickt der Server Verteilerinhalte nicht, damit eine ältere App sie nicht für gelöscht hält. Nach dem App-Update kommt von selbst einmal der ganze Stand.
+- Messwerte des Prüfprotokolls sind die Art `test` in `floors[].tests` (ab der Serverversion nach 2.1.0): `panel` nennt den Verteiler, `part` das Bauteil oder `@` für die Angaben zur Prüfung. Die `id` ist `t-` plus Kennung des Bauteils, damit zwei Geräte offline im selben Eintrag landen. Löscht jemand das Bauteil, gehen die Messwerte mit. Ein Server ohne `test` in `kinds` lässt sie auf dem Handy, sie gehen nach seinem Update hinüber.
 - Fehlt `kinds` in der Antwort, ist der Server älter: `finish` behält den Verteilerinhalt in der App und überträgt ihn später.
 
 ### Rechte in der Oberfläche

@@ -1,7 +1,7 @@
 {
-  "version": "2.3.0",
-  "code": 9,
-  "size": 45502836,
-  "sha256": "83259ee1fdf6580d23689b1771ad9c75ffb064ec9c31d90686a45a1526d02d62",
-  "notes": "- Neu: Verteiler (Sicherungskasten) planen, unter Elektro. Sicherungen, FI-Schalter und mehr einsetzen, mit Hersteller (Siemens, AEG, Hager, ABB)\n- Neu: Schnellaufnahme. Verteiler fotografieren, Raumader liest die Aufdrucke und setzt die Bauteile an ihren Platz\n- Neu: Verdrahtung zeichnen oder automatisch vorschlagen lassen\n- Neu: Stromkreise den Steckdosen und Lampen zuordnen, mit Prüfung auf typische Fehler\n- PDF und Materialliste enthalten jetzt auch den Verteiler"
+  "version": "2.4.0",
+  "code": 10,
+  "size": 45507640,
+  "sha256": "bab7a2a60b054b05382a9395979dca39dd6c5aa13ef7bd7373fcd091979f4d05",
+  "notes": "- Stromleitungen verlaufen jetzt Raum für Raum: eigene Zuleitung vom Sicherungskasten, an den Wänden entlang\n- Zu den Lampen geht es gerade über die Decke, nicht mehr frei durch den Raum\n- Neu: Stromleitungen automatisch verlegen, unter Elektro, Leitungen\n- In 3D sind Leitungen hinter Wänden nur noch schwach zu sehen"
 }

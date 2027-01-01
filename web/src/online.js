@@ -2,7 +2,7 @@
 import * as Br from './bridge.js';
 import * as M from './model.js';
 import { Cloud, applyOps } from './cloud.js';
-import { HOME, codeOf, invitation } from './vertrauen.js';
+import { HOME, SERVER, codeOf, invitation } from './vertrauen.js';
 import { setupAdmin } from './verwaltung.js';
 import { AREAS, canEdit } from './abgleich.js';
 import { $, esc } from './util.js';
@@ -111,7 +111,7 @@ export function setupOnline(app, ui) {
     publishItem: p => `<button type="button" data-m="pub">${ic(later.has(p.id) ? 'cloudoff' : 'cloud')}${later.has(p.id) ? 'Doch nicht online stellen' : 'Online stellen'}</button>`,
     publish(p) {
       if (later.has(p.id)) { setLater(p.id, false); closeDialog(); ui.home(); return toast(`„${p.name}“ bleibt nur auf diesem Handy.`); } if (!cloud.account.user.canCreate) return toast('Dein Konto darf keine Projekte online stellen. Frag einen Admin.');
-      const f = dialog('Online stellen', `<p>„${esc(p.name)}“ wird auf ${esc(host())} gespeichert. Wer mitarbeiten darf, legt ein Admin fest. Eine Kopie bleibt auf dem Handy.</p>`, () => {
+      const f = dialog('Online stellen', `<p>„${esc(p.name)}“ wird auf dem Server gespeichert. Wer mitarbeiten darf, legt ein Admin fest. Eine Kopie bleibt auf dem Handy.</p>`, () => {
         const er = $('.err', f), end = t => { closeDialog(); ui.home(); toast(t); }; goOnline(p).then(() => end(`„${p.name}“ ist jetzt online.`), e => { if (later.has(p.id)) { return end(`Gerade keine Verbindung. „${p.name}“ geht online, sobald der Server erreichbar ist.`); } er.isConnected ? (er.textContent = trouble(e)) : toast(trouble(e)); }); return 'Wird hochgeladen …';
       }, 'Online stellen');
     },
@@ -119,14 +119,13 @@ export function setupOnline(app, ui) {
     account: () => (cloud.locked ? passwort() : cloud.net === 'pin' ? login() : cloud.loggedIn ? account() : login()),
     /** Nach dem Start: Wer sein eigenes Passwort noch nicht festgelegt hat, wird gleich danach gefragt. */
     resume() { if (cloud.locked) passwort(); },
-    settings: () => `${cloud.isAdmin ? `<h3>Verwaltung</h3>${admin.entries()}` : ''}<h3>Konto</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)} auf ${esc(host())}` : HOME ? 'Anmelden' : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte von selbst auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}${cloud.loggedIn && !cloud.locked && Object.values(aside()).some(a => a.length) ? '<button type="button" class="btn ghost wide" data-rest>Projekte, die nicht auf der Startseite stehen</button>' : ''}`,
+    settings: () => `${cloud.isAdmin ? `<h3>Verwaltung</h3>${admin.entries()}` : ''}<h3>Konto</h3><button type="button" class="btn wide" data-acc>${ic('user')}${cloud.loggedIn ? `${esc(cloud.account.user.name)}` : HOME ? 'Anmelden' : 'Mit Server verbinden'}</button>${cloud.account ? `<label class="tg"><span>Online-Projekte von selbst auf dem Handy speichern</span><input type="checkbox" name="keep" ${keepNew() ? 'checked' : ''}></label>` : ''}${cloud.loggedIn && !cloud.locked && Object.values(aside()).some(a => a.length) ? '<button type="button" class="btn ghost wide" data-rest>Projekte, die nicht auf der Startseite stehen</button>' : ''}`,
     setKeep: v => { note(KEEP, v ? '1' : '0'); if (v) cloud.fill(); },
     leave() { cloud.leave(); app.rec = null; setTimeout(() => cloud.refresh().catch(() => {}), 1500); },
     rebase: (p, n) => (n < app.log.length ? applyOps(p, app.log.slice(n)) : p),
     start(account, wraps) { cloud.restore(account, wraps); cloud.refresh().catch(() => {}); setInterval(() => !app.project && !document.hidden && cloud.refresh().catch(() => {}), 60000); },
     dialog: team
   };
-  const host = () => (cloud.account?.server || '').replace(/^https:\/\//, '');
 
   // ---- Anzeige im Editor ----
   function badge() {
@@ -149,10 +148,10 @@ export function setupOnline(app, ui) {
   };
   const plain = a => (a?.server || '').replace(/^https:\/\//, ''), bare = s => s.trim().replace(/#.*$/, '').toLowerCase();
 
-  /** v: { srv, us, pass, name, neu } vorausgefüllt; hit: schon erkannter Server; go: gleich absenden. Der voreingestellte Server steht nur als Zeile da, das Adressfeld erscheint auf Wunsch. */
+  /** v: { srv, us, pass, name, neu } vorausgefüllt; hit: schon erkannter Server; go: gleich absenden. Der voreingestellte Server steht nur als Zeile ohne Adresse da, das leere Adressfeld erscheint auf Wunsch. */
   function login(then, v = {}, hit = null, go = false) {
     const a = cloud.account; let neu = !!v.neu, busy = false;
-    const title = HOME ? 'Anmelden' : 'Mit Server verbinden', f = dialog(title, `<div class="ro2" data-home hidden><span class="t"><b>Server</b><small>${esc(bare(HOME))}</small></span><button type="button" class="btn sm">Ändern</button></div><div class="sv">${field('srv', 'Adresse des Servers oder Einladung', v.srv ?? (plain(a) || HOME), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}${HOME ? '<button type="button" class="btn ghost wide" data-std>Voreingestellten Server nehmen</button>' : ''}</div><div class="nm" hidden>${field('nm', 'Dein Name', v.name || '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', v.us ?? a?.user?.user ?? '', '', 'placeholder="oder ganze Einladung einfügen" autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div>${a ? '' : '<p class="hint st">Neu eingerichteter Server? Melde dich mit dem Benutzernamen und dem Startpasswort aus der Compose-Datei an.</p>'}<button type="button" class="btn ghost wide" data-neu></button>`, g => {
+    const title = HOME ? 'Anmelden' : 'Mit Server verbinden', f = dialog(title, `<div class="ro2" data-home hidden><span class="t"><b>${SERVER}</b><small>Voreingestellt</small></span><button type="button" class="btn sm">Ändern</button></div><div class="sv">${field('srv', 'Adresse des Servers oder Einladung', v.srv ?? (plain(a) || HOME), '', 'placeholder="IP-Adresse oder Name" inputmode="url" autocapitalize="off" spellcheck="false"')}${HOME ? '<button type="button" class="btn ghost wide" data-std>Voreingestellten Server nehmen</button>' : ''}</div><div class="nm" hidden>${field('nm', 'Dein Name', v.name || '', '', 'placeholder="So sehen dich die anderen"')}</div>${field('us', 'Benutzername', v.us ?? a?.user?.user ?? '', '', 'placeholder="oder ganze Einladung einfügen" autocapitalize="off" spellcheck="false"')}${pw('pw', 'Passwort')}<div class="ot" hidden>${field('otp', 'Sechsstelliger Code aus deiner Code-App', '', '', 'inputmode="numeric" maxlength="10"')}</div>${a ? '' : '<p class="hint st">Neu eingerichteter Server? Melde dich mit dem Benutzernamen und dem Startpasswort aus der Compose-Datei an.</p>'}<button type="button" class="btn ghost wide" data-neu></button>`, g => {
       if (busy) return 'Einen Moment …'; const E = g.elements, val = n => E[n].value.trim(), er = $('.err', g), now = { srv: val('srv'), us: val('us'), pass: E.pw.value, name: val('nm'), neu };
       if (!now.srv) return 'Bitte die Adresse des Servers eintragen, z. B. die IP-Adresse.'; if (!now.us || !now.pass || (neu && !now.name)) return 'Bitte alle Felder ausfüllen.'; if (neu && now.pass.length < 10) return 'Das Passwort braucht mindestens 10 Zeichen.';
       busy = true; (async () => {
@@ -167,7 +166,7 @@ export function setupOnline(app, ui) {
       })(); return 'Verbindung wird aufgebaut …';
     }, 'Anmelden'), E = f.elements;
     const std = on => { $('[data-home]', f).hidden = !on; $('.sv', f).hidden = on; }, isHome = () => !!HOME && bare(E.srv.value) === bare(HOME); std(isHome());
-    $('[data-home] button', f).onclick = () => { std(false); E.srv.select(); }; if (HOME) $('[data-std]', f).onclick = () => { hit = null; E.srv.value = HOME; std(true); };
+    $('[data-home] button', f).onclick = () => { hit = null; E.srv.value = ''; std(false); E.srv.focus(); }; if (HOME) $('[data-std]', f).onclick = () => { hit = null; E.srv.value = HOME; std(true); };
     // Eine ganze Einladung füllt alle Felder, egal in welchem der beiden sie landet
     const take = el => { const i = invitation(el.value); if (!i) return; hit = null; E.us.value = i.user; if (i.server) { E.srv.value = i.server; std(isHome()); } if (i.password) E.pw.value = i.password; };
     E.srv.oninput = () => { hit = null; take(E.srv); }; E.us.oninput = () => take(E.us);
@@ -196,7 +195,7 @@ export function setupOnline(app, ui) {
     }), 'Weiter');
   }
   function account() {
-    const a = cloud.account, f = dialog(a.user.name, `<p class="hint">Angemeldet als ${esc(a.user.user)} auf ${esc(host())}</p><div class="menu"><button type="button" data-k="pw">${ic('key')}Passwort ändern</button><button type="button" data-k="otp">${ic('lock')}Anmeldung in zwei Schritten<small>${a.user.otp ? 'an' : 'aus'}</small></button><button type="button" data-k="out" class="red">${ic('x')}Abmelden</button></div>`); $('[data-x]', f).textContent = 'Fertig';
+    const a = cloud.account, f = dialog(a.user.name, `<p class="hint">Angemeldet als ${esc(a.user.user)}</p><div class="menu"><button type="button" data-k="pw">${ic('key')}Passwort ändern</button><button type="button" data-k="otp">${ic('lock')}Anmeldung in zwei Schritten<small>${a.user.otp ? 'an' : 'aus'}</small></button><button type="button" data-k="out" class="red">${ic('x')}Abmelden</button></div>`); $('[data-x]', f).textContent = 'Fertig';
     f.onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
       if (k === 'pw') passwort(); if (k === 'otp') otp(admin.on ? admin.load : undefined);
       if (k === 'out') { const n = [...cloud.recs.values()].reduce((s, r) => s + (r.pending || 0), 0); dialog('Abmelden?', `<p>Ohne Anmeldung lässt sich die App nicht nutzen, und für die nächste brauchst du eine Verbindung zum Server.${cloud.net === 'online' ? '' : ' <b>Die fehlt gerade.</b>'}</p><p>Alle Projekte bleiben auf dem Handy.${n ? ` <b>${changes(n)}.</b> Sie werden nach der nächsten Anmeldung übertragen.` : ''}</p>`, () => { cloud.logout().then(() => { ui.home(); toast('Abgemeldet'); }); }, 'Abmelden', true); }

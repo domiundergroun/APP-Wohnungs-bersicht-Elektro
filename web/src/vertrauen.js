@@ -21,13 +21,16 @@ export function address(text) {
 export const codeOf = pin => pin.slice(0, 32).replace(/.{4}(?=.)/g, '$&-');
 /** Zum Weitergeben: 192.0.2.7:8443#a1b2-…; bei einem allgemein anerkannten Zertifikat reicht die Adresse. */
 export const inviteOf = (server, pin) => server.replace(/^https:\/\//, '') + (pin ? '#' + codeOf(pin) : '');
-/** Eingefügte Einladung (Text aus verwaltung.js) → { server, user, password }, sonst null. Beim Einfügen in ein einzeiliges Feld können die Zeilenumbrüche fehlen. */
-export function invitation(text) {
-  const t = String(text).replace(/Adresse:|Benutzername:|Startpasswort:|Beim ersten|Danach/g, ' $&'), get = k => new RegExp(`${k}:\\s*(\\S+)`).exec(t)?.[1] || '', r = { server: get('Adresse'), user: get('Benutzername'), password: get('Startpasswort') };
+/** Eingefügte Einladung (Text aus verwaltung.js) → { server, user, password }, sonst null. Zum voreingestellten Server (home) steht statt der Adresse nur sein Prüfcode darin. Beim Einfügen in ein einzeiliges Feld können die Zeilenumbrüche fehlen. */
+export function invitation(text, home = HOME) {
+  const t = String(text).replace(/Adresse:|Prüfcode:|Benutzername:|Startpasswort:|Beim ersten|Danach/g, ' $&'), get = k => new RegExp(`${k}:\\s*(\\S+)`).exec(t)?.[1] || '', code = get('Prüfcode'), r = { server: get('Adresse') || (home && code ? `${home.replace(/#.*$/, '')}#${code}` : ''), user: get('Benutzername'), password: get('Startpasswort') };
   return r.server || r.user ? r : null;
 }
 /** Beim Bauen hinterlegter Server aus server.properties, '' ohne. Er steht absichtlich nicht im Quellcode. */
 export const HOME = typeof __SERVER__ === 'string' ? __SERVER__ : '';
+/** Gehört das Konto zum voreingestellten Server? Dessen Adresse zeigt die App nur Admins, und nur in der Verwaltung. */
+export const isPreset = (server, home = HOME) => !!home && address(home)?.servers[0] === server;
+export const SERVER = 'Raumader-Server';
 
 export const nonce = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 /** Damit weist der Server nach, dass er das Startpasswort kennt und der gesehene Schlüssel wirklich seiner ist. */

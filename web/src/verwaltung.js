@@ -2,7 +2,7 @@
 // Die Liste der Seiten steht in den Einstellungen der App. Aufgeklappt und Tablet: dieselbe Liste auch links (einklappbar), Seite rechts.
 import * as Br from './bridge.js';
 import { fileName } from './export.js';
-import { codeOf, inviteOf, startPassword } from './vertrauen.js';
+import { SERVER, codeOf, inviteOf, isPreset, startPassword } from './vertrauen.js';
 import { BASE } from './update.js';
 import { $, esc } from './util.js';
 
@@ -55,7 +55,7 @@ export function setupAdmin(cloud, ui, konto) {
   function frame() {
     let mini = false; try { mini = localStorage[MINI] === '1'; } catch { /* egal */ }
     root.className = 'adm'; root.onclick = click;
-    root.innerHTML = `<header class="bar"><button class="ib" data-d="back" aria-label="Zurück">${ic('back')}</button><div class="ttl"><b></b><small>${esc(host())}</small></div><button class="ib" data-d="reload" aria-label="Neu laden">${ic('refresh')}</button></header><div class="ad ${mini ? 'mini' : ''}"><nav class="an"></nav><main class="ap"><div class="pg"></div></main></div><div id="toast" role="status"></div>`;
+    root.innerHTML = `<header class="bar"><button class="ib" data-d="back" aria-label="Zurück">${ic('back')}</button><div class="ttl"><b></b><small>${SERVER}</small></div><button class="ib" data-d="reload" aria-label="Neu laden">${ic('refresh')}</button></header><div class="ad ${mini ? 'mini' : ''}"><nav class="an"></nav><main class="ap"><div class="pg"></div></main></div><div id="toast" role="status"></div>`;
     root.onchange = change; root.ontoggle = null; $('.ap').addEventListener('toggle', e => { const k = e.target.dataset?.k; if (k) S.open[e.target.open ? 'add' : 'delete'](k); }, true); draw();
   }
   const close = (then = null) => { S.on = false; root.onchange = null; ui.home(); then?.(); };
@@ -135,7 +135,7 @@ export function setupAdmin(cloud, ui, konto) {
   }
   /** Alles, was die Person zum Anmelden braucht. Die App liest den Text beim Einfügen in das Adressfeld wieder aus. */
   function invite(u, pw) {
-    const a = cloud.account, text = `Zugang zu Raumader\n\nApp laden: ${APP}\n\nIn der App „Anmelden“ antippen und diese ganze Nachricht in das Feld „Benutzername“ einfügen.\n\nAdresse: ${inviteOf(a.server, a.pin)}${u ? `\nBenutzername: ${u.user}\nStartpasswort: ${pw}\n\nBeim ersten Anmelden legst du ein eigenes Passwort fest.` : '\n\nDanach „Zugang beantragen“ antippen.'}`;
+    const a = cloud.account, preset = isPreset(a.server), paste = u || a.pin || !preset, text = `Zugang zu Raumader\n\nApp laden: ${APP}\n\n${paste ? 'In der App „Anmelden“ antippen und diese ganze Nachricht in das Feld „Benutzername“ einfügen.' : 'In der App „Anmelden“ antippen.'}\n${preset ? (a.pin ? `\nPrüfcode: ${codeOf(a.pin)}` : '') : `\nAdresse: ${inviteOf(a.server, a.pin)}`}${u ? `\nBenutzername: ${u.user}\nStartpasswort: ${pw}\n\nBeim ersten Anmelden legst du ein eigenes Passwort fest.` : '\n\nDanach „Zugang beantragen“ antippen.'}`;
     win(u ? `Einladung für ${u.name}` : 'Einladung', `<pre class="code">${esc(text)}</pre><p class="hint">${u ? 'Schick sie nur an diese Person. Das Startpasswort gilt bis zur ersten Anmeldung und wird danach nicht mehr angezeigt.' : 'Neue Konten musst du trotzdem erst freischalten.'}</p>`, () => { Br.shareText(text); return false; }, 'Teilen');
   }
 
@@ -184,7 +184,7 @@ export function setupAdmin(cloud, ui, konto) {
   const val = o => esc(Object.entries(o ?? {}).map(([k, v]) => (typeof v === 'object' ? (k === 'pts' ? 'andere Form oder Lage' : 'andere Werte') : k === 'room' ? '' : `${NAMES[k] ?? ''} ${v}`.trim())).filter(Boolean).join(', ') || 'leer');
   PAGES.log = ({ log, conflicts }) => `<div class="seg wide" role="group"><button data-lt="conflicts" aria-pressed="${S.logTab !== 'log'}">Überschneidungen</button><button data-lt="log" aria-pressed="${S.logTab === 'log'}">Verwaltung</button></div>` + (S.logTab === 'log' ? (log.length ? `<div class="cd">${log.map(l => row(esc(l.text), `${esc(l.who)}, ${date(l.at)}`)).join('')}</div>` : '<div class="empty">Noch nichts passiert.</div>')
     : `<p class="hint">Haben zwei Personen dieselbe Angabe geändert, gilt die spätere Änderung. Der andere Wert steht hier.</p>${conflicts.map(c => fold('c' + c.id, 'scroll', `${esc(c.label)}: ${esc(c.field)}`, `${esc(c.pname)}, ${date(c.at)}`, row('Gilt: ' + val(c.kept), 'von ' + esc(c.winner)) + row('Verworfen: ' + val(c.lost), 'von ' + esc(c.loser)))).join('') || '<div class="empty">Bisher keine Überschneidungen.</div>'}`);
-  PAGES.settings = s => { const a = cloud.account; return `<div class="cd">${row(esc(host()), a.pin ? `Prüfcode ${codeOf(a.pin)}` : 'Anerkanntes Zertifikat, kein Prüfcode nötig')}<div class="bs">${btn('invite', 'Einladung teilen', 'share', 'pri')}</div>${toggle('registration', 'Zugang in der App beantragen', s.registration, 'Neue Konten schaltet trotzdem erst ein Admin frei')}${toggle('defaultCreate', 'Neue Benutzer dürfen Projekte online stellen', s.defaultCreate, 'Lässt sich je Benutzer ändern')}</div>`; };
+  PAGES.settings = s => { const a = cloud.account; return `<div class="cd">${row('Serveradresse', `${esc(host())}<br>Nur Admins sehen sie.`)}${row('Prüfcode', a.pin ? codeOf(a.pin) : 'Nicht nötig, das Zertifikat ist anerkannt')}<div class="bs">${btn('invite', 'Einladung teilen', 'share', 'pri')}</div>${toggle('registration', 'Zugang in der App beantragen', s.registration, 'Neue Konten schaltet trotzdem erst ein Admin frei')}${toggle('defaultCreate', 'Neue Benutzer dürfen Projekte online stellen', s.defaultCreate, 'Lässt sich je Benutzer ändern')}</div>`; };
 
   // ---- Aktionen ----
   const A = {

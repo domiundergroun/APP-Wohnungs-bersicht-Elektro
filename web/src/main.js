@@ -15,7 +15,7 @@ import { WRAP } from './cloud.js';
 import { lock, lockedFile, unlock, MINPW } from './geheim.js';
 import { setupPanel } from './verteilerui.js';
 import { isPanel, copyPanel, partsOf } from './verteiler.js';
-import { setupNorm } from './normui.js';
+import { setupNorm } from './normui.js'; import { setupWall } from './wandui.js';
 import I from './icons.js';
 
 globalThis.RS = {};
@@ -44,9 +44,9 @@ addEventListener('visibilitychange', () => document.hidden && st && persist());
 const state = () => ({ s: JSON.stringify([app.project.floors, M.stdOf(app.project)]), n: app.log.length });
 function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
 function edit(fn) { snap(); const r = fn(app.floor); refresh(); return r; }
-function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); }
+function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); wall.draw(); }
 function redraw() { // Stand hat sich durch andere geändert
-  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw();
+  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw(); wall.draw();
 }
 function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const q = app[a].pop(), [floors, std] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std }, q.n); app.project.floors = r.floors; app.project.std = r.std; app.fi = Math.min(app.fi, app.project.floors.length - 1); if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
@@ -71,6 +71,7 @@ const online = setupOnline(app, { dialog, secret, closeDialog: () => closeDialog
   putLocal(p) { p = M.parseProject(JSON.stringify(p)); app.projects.set(p.id, p); Br.save(p.id, JSON.stringify(p)); }, dropLocal: id => app.projects.delete(id) });
 const panel = setupPanel(app, { dialog, closeDialog: () => closeDialog(), field, toast, ic, root, edit: fn => edit(fn), travel: (a, b) => travel(a, b), setFloor: i => setFloor(i), inUse(on) { if (on && app.tool) finishTool(); if (on) { drawSheet(); bar(); app.plan.render(); } } });
 const norm = setupNorm(app, { dialog, closeDialog: () => closeDialog(), toast, ic, edit: fn => edit(fn) });
+const wall = setupWall(app, { dialog, closeDialog: () => closeDialog(), toast, ic, root, travel: (a, b) => travel(a, b), props: () => props(), wire: s => wire(s), print: id => planDialog(app.project, id), photos: null, inUse(on) { if (on && app.tool) finishTool(); drawSheet(); bar(); app.plan.render(); } });
 
 // ---------- Startseite ----------
 const MARK = '<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 41V9H41V41H30M7 41H17" fill="none" stroke="#fff" stroke-width="4.5"/><path d="M23.5 45V33C23.5 26 16 28 16 20M23.5 33C23.5 25 32 27 32 18" fill="none" stroke="#FF8A45" stroke-width="3.6" stroke-linecap="round"/><circle cx="16" cy="18" r="3.7" fill="#6FC7E8"/><circle cx="32" cy="17" r="3.7" fill="#FF8A45"/></svg>';
@@ -82,7 +83,7 @@ function lists() {
 }
 function refreshHome() { const l = $('#lists'); if (l && !app.project) l.innerHTML = lists(); }
 function home() {
-  online.admin.left(); panel.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
+  online.admin.left(); panel.close(); wall.close(); if (st) persist(); if (app.rec) online.leave(); app.v3?.show(false); app.project = null; app.plan = app.v3 = null; app.sel = app.tool = null;
   root.className = 'home';
   root.innerHTML = `<header class="hero">${MARK}<div><h1>Raumader</h1><p>Elektro, Wasser und Heizung planen und aufnehmen</p></div><button class="ib gear" data-a="set" aria-label="Einstellungen">${ic('gear')}</button></header>
   <main>${updBanner()}<div class="acts"><button class="btn pri" data-a="new">${ic('plus')}Neues Projekt</button><button class="btn" data-a="imp">${ic('import')}Importieren</button></div>
@@ -180,8 +181,8 @@ function exportDialog(p) {
 }
 
 /** Übersichtspläne: Draufsicht und jede Wand einzeln. Der Druckdialog von Android kann auch als PDF speichern. */
-function planDialog(p) {
-  const fs = p.floors.filter(f => f.rooms.length), cur = app.project === p && app.floor.rooms.length ? app.floor : fs[0], sel = app.project === p && app.sel?.kind === 'rooms' ? app.sel.id : '';
+function planDialog(p, room) {
+  const fs = p.floors.filter(f => f.rooms.length), cur = app.project === p && app.floor.rooms.length ? app.floor : fs[0], sel = room ?? (app.project === p && app.sel?.kind === 'rooms' ? app.sel.id : '');
   const pick = (n, l, opts, v) => `<label class="f"><span>${l}</span><span class="in"><select name="${n}">${opts.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>`, tick = (n, l, on) => `<label class="tg"><span>${l}</span><input type="checkbox" name="${n}"${on ? ' checked' : ''}></label>`;
   const where = fs.flatMap(f => [[f.id, fs.length > 1 ? `${f.name}, alle Räume` : 'Alle Räume'], ...f.rooms.map(r => [`${f.id}:${r.id}`, fs.length > 1 ? `${f.name}, ${r.name || 'Raum'}` : r.name || 'Raum'])]); if (fs.length > 1) where.unshift(['', 'Ganzes Projekt']);
   const f = dialog('Übersichtspläne drucken', tick('plan', 'Draufsicht', true) + tick('walls', 'Einzelne Wände', true) + pick('where', 'Räume', where, sel ? `${cur.id}:${sel}` : cur.id) + pick('trade', 'Inhalt', Object.entries(TRADES).map(([k, t]) => [k, t.name]), 'alles') + tick('lines', 'Leitungen einzeichnen', true)
@@ -282,7 +283,7 @@ function startScan() {
 }
 
 app.selected = () => app.sel && M.byId(app.floor[app.sel.kind] || [], app.sel.id);
-app.select = s => { app.sel = s; app.tray = null; app.full = false; drawSheet(); bar(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
+app.select = s => { app.sel = s; app.tray = null; app.full = false; drawSheet(); bar(); app.plan.render(); wall.draw(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } };
 // In der Küche sitzen Steckdosen meist über der Arbeitsfläche
 const stdHz = (type, room) => (/^steckdose/.test(type) && /küche/i.test(room?.name) ? 'arbeit' : M.hzOf(type));
 app.tap = (p, hit) => {
@@ -338,17 +339,22 @@ function drawSheet() {
   if (k) {
     const c = DOCK.find(d => d.id === k), tabs = c.tabs.filter(mayTab), t = tabs.find(t => t.id === app.sub[k]) ?? tabs[0]; if (!t) return;
     h = `<div class="stk">${head(c.name, '', c.std && app.mayMeta('std') ? `<button class="btn sm" data-b="std">${ic('ruler')}Standardmaße</button>` : '')}${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="${c.name}">${tabs.map(x => `<button data-sub="${x.id}" aria-pressed="${x === t}">${x.name}</button>`).join('')}</div>` : ''}</div>` + (
-      t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>`
+      t.room ? `<div class="big"><button data-r="mass">${ic('ruler')}<b>Nach Maß</b><small>Länge und Breite eintippen</small></button><button data-r="scan">${ic('scan')}<b>Mit Kamera scannen</b><small>Ecken im Raum anvisieren</small></button><button data-r="frei">${ic('pen')}<b>Frei zeichnen</b><small>Ecken im Plan antippen</small></button></div>${quick(k)}`
       : quick(k) + `<div class="tiles${t.open ? ' w3' : ''}">${t.open ? t.open.map(i => tile('o', i, openIco(i), OPEN[i].name)).join('') : t.dev ? t.dev.filter(i => app.mayNew('device', i)).map(i => tile('t', i, symbolSvg(i, CATS[DEV[i].cat].color, 44), DEV[i].name)).join('') : t.line.filter(i => app.mayNew('line', i)).map(i => tile('l', i, lineIco(LINES[i]), LINES[i].name)).join('')}</div>`);
   }
   else if (app.sel) h = props();
   s.innerHTML = h; s.className = h ? 'on' + (app.sel && !k ? ' pr' : '') : ''; s.scrollTop = 0;
-  if (app.sel && !k) s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
-  if (h && app.sel && !k && !app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
+  if (h && app.sel && !k) wire(s);
+}
+/** Felder des Eigenschaftenfelds anschließen, ohne Recht zum Bearbeiten sperren. */
+function wire(s) {
+  s.querySelectorAll('[data-f]').forEach(i => (i.onchange = () => apply(i)));
+  if (!app.may(app.sel)) { s.classList.add('lock'); s.querySelectorAll('input,select,button:not([data-b=close],[data-b=popen],[data-b=wall])').forEach(i => (i.disabled = true)); $('.hd small', s)?.insertAdjacentText('beforeend', ' (nur ansehen)'); }
 }
 /** Schnellzugriffe über den Kacheln. */
 function quick(k) {
-  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true]].filter(Boolean);
+  if (!app.floor.rooms.length && k !== 'strom') return '';
+  const q = [k === 'strom' && app.sees('strom') && ['panel', 'panelbox', 'Verteiler'], k === 'strom' && app.mayNew('line', 'nym325') && ['lay', 'route', 'Leitungen verlegen'], k === 'strom' && ['norm', 'okc', 'Norm prüfen'], ['wall', 'wall', 'Wand&shy;ansicht'], ['masse', 'ruler', 'Maße im Plan', app.layers.masse === true]].filter(Boolean);
   return `<div class="qk">${q.map(([b, i, n, on]) => `<button data-b="${b}"${on == null ? '' : ` aria-pressed="${on}"`}>${ic(i)}<span>${n}</span></button>`).join('')}</div>`;
 }
 const head = (t, sub = '', act = '') => `<div class="hd"><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${act}<button class="ib" data-b="close" aria-label="Schließen">${ic('x')}</button></div>`;
@@ -356,15 +362,16 @@ const num = (k, l, v, u = 'cm') => `<label class="f"><span>${l}</span><span clas
 const txt = (k, l, v, ph = '') => `<label class="f"><span>${l}</span><span class="in"><input data-f="${k}" value="${esc(v)}" placeholder="${ph}"></span></label>`;
 function props() {
   const f = app.floor, o = app.selected(); if (!o) return ''; const k = app.sel.kind, room = M.byId(f.rooms, o.room);
+  const walls = t => (wall.on() ? '' : `<button class="btn wide" data-b="wall">${ic('wall')}${t}</button>`);
   const del = `<button class="ib red" data-p="del" aria-label="Löschen">${ic('trash')}</button>`, dup = `<button class="ib" data-p="dup" aria-label="Duplizieren">${ic('copy')}</button>`, rot = `<button class="ib" data-p="rot" aria-label="Um 90 Grad drehen">${ic('rotate')}</button>`;
-  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
-  if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>`; }
+  if (k === 'rooms') return head(esc(o.name), `${fmt(area(o.pts) / 1e4, 1)} m²${app.may(app.sel) ? '. Orange Maße antippen zum Ändern.' : ''}`, rot + dup + del) + walls('Wände mit Maßen ansehen') + `<div class="grid">${txt('name', 'Name', o.name)}${num('height', 'Raumhöhe', o.height, 'm')}<label class="f"><span>Boden</span><span class="in"><select data-f="floor">${Object.entries(FLOORS).map(([i, n]) => `<option value="${i}"${i === o.floor ? ' selected' : ''}>${n}`).join('')}</select></span></label><div class="f"><span>Wandfarbe</span><div class="sw">${WALLS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === o.color}"></button>`).join('')}</div></div></div>`;
+  if (k === 'openings') { const t = OPEN[o.type], len = edge(room.pts, o.edge).len; return head(t.name, esc(room.name), ((t.kind === 'door' && o.type !== 'durchgang') || o.type === 'balkon' ? `<button class="ib" data-p="hinge" aria-label="Anschlag wechseln">${ic('flipx')}</button>${o.type !== 'schiebe' && o.type !== 'balkon' ? `<button class="ib" data-p="side" aria-label="Öffnungsrichtung wechseln">${ic('flipy')}</button>` : ''}` : '') + del) + `<div class="grid"><label class="f wide"><span>Art</span><span class="in"><select data-f="type">${Object.entries(OPEN).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('w', 'Breite', o.w)}${num('h', 'Höhe', o.h)}${t.kind === 'window' ? num('sill', 'Brüstungshöhe', o.sill) : ''}${num('left', 'Von linker Ecke', o.off - o.w / 2)}${num('right', 'Von rechter Ecke', len - o.off - o.w / 2)}</div>` + walls('An der Wand ansehen'); }
   if (k === 'lines') { const t = LINES[o.type]; return head(t.name, `Länge ${m2(M.lineLength(f, o))} m inklusive senkrechter Stücke`, del) + `<div class="grid"><label class="f"><span>Art</span><span class="in"><select data-f="type">${Object.entries(LINES).map(([i, n]) => `<option value="${i}"${i === o.type ? ' selected' : ''}>${n.name}`).join('')}</select></span></label>${num('z', 'Verlegehöhe', M.lineZ(f, o))}${txt('note', 'Notiz', o.note)}</div>`; }
-  const t = DEV[o.type], wall = o.edge != null, len = wall ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall && M.hzOf(o.type), std = M.stdOf(app.project), od = wall && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
+  const t = DEV[o.type], wall_ = o.edge != null, len = wall_ ? edge(room.pts, o.edge).len : 0, W = o.w ?? t.w, half = M.halfGang(o.type), hz = wall_ && M.hzOf(o.type), std = M.stdOf(app.project), od = wall_ && M.openDist(f, o), odn = od?.by === 'tuer' ? 'Zur Tür' : 'Zum Fenster';
   const spots = hz ? M.stdSpots(f, room, o.edge, o.type, o.z, std) : [], near = by => spots.filter(c => (c.by === 'ecke') === (by === 'ecke')).sort((a, b) => Math.abs(a.off - o.off) - Math.abs(b.off - o.off))[0];
   const place = [near('tuer'), near('ecke')].filter(Boolean).map(c => `<button type="button" data-spot="${c.off}" aria-pressed="${Math.abs(c.off - o.off) < .2}"><b>${r1(std[c.by === 'ecke' ? 'ecke' : 'tuer'])} cm</b>${{ tuer: 'neben der Tür', fenster: 'neben dem Fenster', ecke: 'von der Ecke' }[c.by]}</button>`).join('');
   const box = isPanel(o) ? `<button class="btn pri wide vopen" data-b="popen">${ic('panelbox')}Verteiler öffnen${partsOf(f, o.id).length ? ` (${partsOf(f, o.id).length} Bauteile)` : ''}</button>` : '';
-  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall ? '' : rot) + dup + del) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>`;
+  return head(t.name, esc(room?.name ?? 'Außerhalb der Räume'), (wall_ ? '' : rot) + dup + del) + box + (hz ? hzChips(o.hz, o.z) + (place ? `<div class="hz two2" role="group" aria-label="Standardabstand">${place}</div>` : '') : '') + `<div class="grid">${wall_ ? num('z', t.real ? 'Unterkante über Boden' : 'Höhe über Boden', o.z) + (od ? num('do', odn, od.dist) : '') + num('dl', 'Von linker Ecke', o.off - half) + num('dr', 'Von rechter Ecke', len - o.off - half) : ''}${t.real ? num('dw', 'Breite', W) + num('dd', 'Tiefe', o.d ?? t.d) + (t.h > 3 ? num('dh', 'Höhe', o.h ?? t.h) : '') : ''}${['strom', 'licht', 'geraet', 'heizung', 'daten'].includes(t.cat) ? txt('circuit', 'Stromkreis', o.circuit, 'z. B. F3') : ''}${txt('note', 'Notiz', o.note, 'frei')}</div>` + (wall_ ? walls('Genaue Maße an der Wand ansehen') : '');
 }
 function apply(i) {
   const o = app.selected(), k = i.dataset.f, room = M.byId(app.floor.rooms, o.room), meters = k === 'height'; let v = i.value;
@@ -400,7 +407,7 @@ function click(e) {
     if (d.p === 'hinge' || d.p === 'side') return edit(() => (o[d.p] = o[d.p] ? 0 : 1));
     if (d.p === 'dup') { const n = edit(f => { if (k === 'rooms') return M.duplicateRoom(f, o); const c = { ...o, id: M.uid() }; if (c.edge != null) { const L = edge(M.byId(f.rooms, c.room).pts, c.edge).len, W = c.w ?? DEV[c.type].w, s = Math.max(W, 30); c.off = r1(M.fitOff(L, c.off + s + W / 2 > L ? c.off - s : c.off + s, W)); } else { c.x += 40; c.y += 40; } f.devices.push(c); if (isPanel(o)) copyPanel(f, o.id, f, c.id); return c; }); app.select({ kind: k, id: n.id }); if (k === 'rooms') app.plan.fit(); } return; }
   switch (d.b) {
-    case 'home': return home(); case 'panel': return panel.start(); case 'popen': return panel.open(app.sel.id); case 'lay': return layDialog(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
+    case 'home': return home(); case 'panel': return panel.start(); case 'popen': { const id = app.sel.id; wall.close(); return panel.open(id); } case 'lay': return layDialog(); case 'wall': return wall.start(); case 'norm': app.tray = null; drawSheet(); bar(); return norm.open(); case 'masse': return showDims(); case 'undo': return travel('undo', 'redo'); case 'redo': return travel('redo', 'undo'); case 'fit': return app.view === '3d' ? (app.v3.mode === 'walk' ? app.v3.enterWalk() : app.v3.frame(), app.v3.wake()) : app.plan.fit();
     case 'done': return finishTool(); case 'back1': app.tool.pts.pop(); hint(); return app.plan.render(); case 'close': app.tray = null; return app.select(null);
     case 'cloud': return online.dialog(); case 'std': return stdDialog(); case 'export': return exportDialog(app.project); case 'layers': return layersDialog(); case 'floors': return floorsDialog();
   }
@@ -436,7 +443,7 @@ function joystick() {
   j.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { j.setPointerCapture(id); } catch { /* egal */ } mv(e); }; j.onpointermove = e => { if (e.pointerId === id) mv(e); };
   j.onpointerup = j.onpointercancel = e => { if (e.pointerId !== id) return; id = null; n.style.transform = ''; app.v3.move = { x: 0, y: 0 }; };
 }
-RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (panel.back()) return true; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
+RS.onBack = () => { if ($('#dlg')) return closeDialog(), true; if (online.admin.back()) return true; if (!app.project) return false; if (panel.back() || wall.back()) return true; if (app.tool) return app.tool.pts?.length ? (app.tool.pts.pop(), hint(), app.plan.render()) : ((app.tool = null), bar()), true; if (app.tray || app.sel) return app.select(null), true; if (app.view === '3d') return setView('2d'), true; home(); return true; };
 RS.flush = () => { if (st) persist(); }; RS.app = app; RS.toast = toast; RS.openText = t => takeFile(t, true);
 
 let broken = 0;

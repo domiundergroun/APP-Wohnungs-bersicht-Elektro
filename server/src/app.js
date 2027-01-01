@@ -2,12 +2,14 @@ import http from 'node:http';
 import https from 'node:https';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { createBackup, hint, dueSlot } from './backup.js';
 import { openDb } from './db.js';
 import { rid, sha, hashPass, hashPassSync, checkPass, newOtp, checkOtp, proof } from './crypto.js';
 import { newIdentity, pinOf } from './tls.js';
+import { createPhotos } from './fotos.js';
 import { runSync, toProject, cleanPerms, samePerms } from './sync.js';
-import { AREAS, API, KINDS, fullPerms, toFlat, diff } from '../../web/src/abgleich.js';
+import { AREAS, API, KINDS, canEdit, fullPerms, toFlat, diff } from '../../web/src/abgleich.js';
 
 const HTTP = Symbol(), fail = (status, error, message) => Object.assign(new Error(message), { [HTTP]: { status, error } });
 const HOUR = 3600e3, DAY = 24 * HOUR, SESSION = 180 * DAY;
@@ -18,7 +20,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   if (!fs.existsSync(keyFile)) { if (fs.existsSync(dbFile)) throw new Error(`Der Hauptschlüssel fehlt: ${keyFile}`); fs.writeFileSync(keyFile, rid(32), { mode: 0o600 }); }
   const master = Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex'); if (master.length !== 32) throw new Error(`Der Hauptschlüssel in ${keyFile} ist ungültig.`);
   let db = openDb(dbFile); if (db.version() > 0 && db.setting('dek')) db.unlock(master);
-  const backup = createBackup({ db: () => db, dir: backups, data, reopen });
+  const photos = createPhotos({ db: () => db, data, backups }), backup = createBackup({ db: () => db, photos, dir: backups, data, reopen });
   // Vor einer neuen Version den alten Stand sichern
   if (db.version() > 0 && db.setting('dek') && db.setting('version') !== version) { const s = backup.snapshot('update'); log(`Neue Version ${version}, Backup ${s.file} angelegt`); }
   db.migrate(); if (!db.dek()) db.unlock(master); backup.key(); if (db.setting('version') !== version) { const old = db.setting('version'); db.set('version', version); db.log('System', old ? `Server von ${old} auf ${version} aktualisiert` : `Server ${version} eingerichtet`); }
@@ -80,7 +82,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   const dummy = hashPass('x'.repeat(12));
 
   const R = [];
-  const on = (m, p, fn, need = 'user') => R.push({ m, re: new RegExp('^' + p.replace(/:\w+/g, '([\\w.-]{1,80})') + '$'), fn, need });
+  const on = (m, p, fn, need = 'user', raw = 0) => R.push({ raw, m, re: new RegExp('^' + p.replace(/:\w+/g, '([\\w.-]{1,80})') + '$'), fn, need });
 
   // ---- Konto ----
   on('GET', '/info', c => ({ name: 'Raumader', version, api: API, registration: db.setting('registration', true), pin: ident.pin, ...startProof(c.query.get('n')) }), null);
@@ -147,6 +149,23 @@ export function createApp({ data, backups, control, version = '0', admin: first,
     c.res.on('close', () => { clearTimeout(t); waiters.get(id)?.delete(f); });
   }));
 
+  // ---- Fotos: das Objekt läuft über den Abgleich, die Bilddaten gehen einmal getrennt hinüber und ändern sich nie ----
+  const photo = c => db.get("SELECT 1 FROM obj WHERE project=? AND id=? AND k='photo' AND del=0", c.a[0], c.a[1]) ?? (() => { throw fail(404, 'gone', 'Dieses Foto gibt es nicht mehr.'); })();
+  on('GET', '/projects/:id/photos', c => ({ ids: photos.ids(access(c.user, c.a[0]).p.id) }));
+  on('GET', '/projects/:id/photos/:pid', c => {
+    const { p } = access(c.user, c.a[0]); photo(c); if (!photos.has(p.id, c.a[1])) throw fail(404, 'pending', 'Dieses Foto wurde noch nicht übertragen.');
+    const b = photos.get(p.id, c.a[1]); c.res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': b.length }); c.res.end(b);
+  });
+  on('PUT', '/projects/:id/photos/:pid', c => {
+    const { p, perms } = access(c.user, c.a[0]), id = c.a[1]; if (!canEdit(perms, 'photo')) throw fail(403, 'access', 'Du darfst in diesem Projekt keine Fotos hinzufügen.'); photo(c);
+    if (photos.has(p.id, id)) return { ok: true };
+    if (c.raw.length < 100 || c.raw.readUIntBE(0, 3) !== 0xffd8ff) throw fail(400, 'input', 'Das ist kein JPEG-Foto.');
+    if (photos.free() < 500e6) throw fail(507, 'full', 'Auf dem Server ist zu wenig Speicherplatz für weitere Fotos.');
+    // Neue Revision, damit die anderen Geräte erfahren, dass das Bild jetzt da ist
+    db.tx(() => { photos.put(p.id, id, c.raw); db.run('UPDATE projects SET rev=rev+1 WHERE id=?', p.id); db.run('UPDATE obj SET rev=(SELECT rev FROM projects WHERE id=?) WHERE project=? AND id=?', p.id, p.id, id); });
+    wake(p.id); return { ok: true };
+  }, 'user', 8e6);
+
   // ---- Admin ----
   const admin = (m, p, fn) => on(m, '/admin' + p, fn, 'admin');
   const theUser = id => db.get('SELECT * FROM users WHERE id=?', id) ?? (() => { throw fail(404, 'gone', 'Diesen Benutzer gibt es nicht mehr.'); })();
@@ -187,7 +206,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   admin('POST', '/projects/:id/restore', c => { const p = anyProject(c.a[0]); db.run('UPDATE projects SET deleted=NULL WHERE id=?', p.id); db.log(c.user.name, `Projekt „${p.name}“ wiederhergestellt`); return { ok: true }; });
   admin('DELETE', '/projects/:id/final', c => { const p = anyProject(c.a[0]); if (!p.deleted) throw fail(409, 'input', 'Das Projekt liegt nicht im Papierkorb.'); db.run('DELETE FROM projects WHERE id=?', p.id); db.log(c.user.name, `Projekt „${p.name}“ endgültig gelöscht`); return { ok: true }; });
   admin('GET', '/projects/:id/export', c => { const p = anyProject(c.a[0]); c.res.setHeader('Content-Disposition', `attachment; filename="projekt.raumstrom.json"; filename*=UTF-8''${encodeURIComponent(p.name)}.raumstrom.json`); return toProject(db, p); });
-  admin('GET', '/backup', () => ({ ...backup.publicCfg(), files: backup.files(), runs: db.all('SELECT * FROM backups ORDER BY id DESC LIMIT 15').map(r => ({ ...r, ok: !!r.ok, results: JSON.parse(r.results) })), next: nextRun() }));
+  admin('GET', '/backup', () => ({ ...backup.publicCfg(), files: backup.files(), photos: photos.total(), runs: db.all('SELECT * FROM backups ORDER BY id DESC LIMIT 15').map(r => ({ ...r, ok: !!r.ok, results: JSON.parse(r.results) })), next: nextRun() }));
   const nextRun = () => { const c = backup.cfg(); if (!c.on) return null; const cur = dueSlot(c); for (let i = 1; i <= 8 * 24 * 4; i++) { const t = Math.ceil(Date.now() / 900e3) * 900e3 + i * 900e3, s = dueSlot(c, t); if (s !== cur) return s; } return null; };
   admin('PUT', '/backup/schedule', c => { backup.setSchedule(c.body); db.log(c.user.name, 'Backup-Zeitplan geändert'); return { ok: true }; });
   admin('PUT', '/backup/password', c => { const p = c.body.password; password(p); backup.save({ pass: backup.hide(p), own: true, saved: true }); db.log(c.user.name, 'Eigenen Wiederherstellungsschlüssel festgelegt'); return { ok: true }; });
@@ -198,11 +217,12 @@ export function createApp({ data, backups, control, version = '0', admin: first,
   admin('POST', '/backup/pull', c => { db.log(c.user.name, 'Abholschlüssel für Backups erzeugt'); return { key: backup.newPullKey() }; });
   admin('DELETE', '/backup/pull', c => { backup.save({ pull: '' }); db.log(c.user.name, 'Abholschlüssel gelöscht'); return { ok: true }; });
   admin('POST', '/backup/run', async () => { if (backup.publicCfg().running) throw hint('Es läuft bereits ein Backup.'); return backup.make('manuell'); });
-  const sendFile = (c, f) => { const s = fs.statSync(f); c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': s.size, 'Content-Disposition': `attachment; filename="${path.basename(f)}"` }); return new Promise((ok, no) => fs.createReadStream(f).on('error', no).on('close', () => ok(undefined)).pipe(c.res)); };
+  // Zum Mitnehmen gehören die Fotos in die Datei, auf dem Server und den Zielen liegen sie nur einmal daneben
+  const sendFile = async (c, f) => { const s = backup.bundle(f) ?? { size: fs.statSync(f).size, parts: () => fs.createReadStream(f) }; c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': s.size, 'Content-Disposition': `attachment; filename="${path.basename(f)}"` }); await pipeline(s.parts(), c.res).catch(e => { if (!c.res.destroyed || e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e; }); };
   admin('GET', '/backup/files/:name', c => { const f = backup.file(c.a[0]); if (!f) throw fail(404, 'gone', 'Dieses Backup gibt es nicht mehr.'); db.log(c.user.name, `Backup ${c.a[0]} heruntergeladen`); return sendFile(c, f); });
   const restored = c => { db.log(c.user.name, 'Backup eingespielt'); return { ok: true, pin: ident.pin }; };
-  admin('POST', '/backup/restore', c => { const f = backup.file(String(c.body.name)); if (!f) throw fail(404, 'gone', 'Dieses Backup gibt es nicht mehr.'); backup.restore(fs.readFileSync(f), c.body.password); return restored(c); });
-  admin('POST', '/backup/upload', c => { backup.restore(c.raw, decodeURIComponent(String(c.req.headers['x-backup-password'] ?? ''))); return restored(c); });
+  admin('POST', '/backup/restore', c => { const f = backup.file(String(c.body.name)); if (!f) throw fail(404, 'gone', 'Dieses Backup gibt es nicht mehr.'); backup.restore(f, c.body.password); return restored(c); });
+  admin('POST', '/backup/upload', c => { backup.restore(c.file, decodeURIComponent(String(c.req.headers['x-backup-password'] ?? ''))); return restored(c); });
   on('GET', '/backup/latest', c => { check('pull' + c.ip, 20); const k = c.req.headers.authorization?.replace('Bearer ', '') ?? '', want = backup.cfg().pull; if (!want || sha(k) !== want) { miss('pull' + c.ip); throw fail(401, 'auth', 'Der Abholschlüssel stimmt nicht.'); } const f = backup.files().find(x => !/-(update|vorher)\./.test(x.name)); if (!f) throw fail(404, 'gone', 'Es gibt noch kein Backup.'); return sendFile(c, backup.file(f.name)); }, null);
   admin('GET', '/update', updates);
   admin('PUT', '/update', c => { db.set('autoUpdate', !!c.body.auto); writeControl('auto', c.body.auto ? '1' : '0'); db.log(c.user.name, `Automatische Updates ${c.body.auto ? 'ein' : 'aus'}geschaltet`); return { ok: true }; });
@@ -213,6 +233,7 @@ export function createApp({ data, backups, control, version = '0', admin: first,
 
   // ---- HTTP ----
   const read = (req, max) => new Promise((ok, no) => { const parts = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) { no(fail(413, 'size', 'Die Anfrage ist zu groß.')); req.resume(); parts.length = 0; } else parts.push(d); }); req.on('end', () => ok(Buffer.concat(parts))); req.on('error', no); });
+  const readFile = async (req, file, max) => { let n = 0; if (Number(req.headers['content-length']) > max) { req.resume(); throw fail(413, 'size', 'Die Datei ist zu groß.'); } await pipeline(req, async function* (src) { for await (const d of src) { if ((n += d.length) > max) throw fail(413, 'size', 'Die Datei ist zu groß.'); yield d; } }, fs.createWriteStream(file, { mode: 0o600 })); };
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
@@ -223,18 +244,18 @@ export function createApp({ data, backups, control, version = '0', admin: first,
     try {
       let hit; for (const r of R) { const m = r.m === req.method && r.re.exec(p.slice(4)); if (m) { hit = r; c.a = m.slice(1); break; } } if (!hit) throw fail(404, 'route', 'Diese Funktion gibt es nicht.');
       if (hit.need) auth(c, hit.need === 'early'); if (hit.need === 'admin' && c.user.role !== 'admin') throw fail(403, 'admin', 'Das dürfen nur Admins.');
-      if (req.method !== 'GET') { const up = p === '/api/admin/backup/upload'; c.raw = await read(req, up ? 1e9 : hit.need ? 20e6 : 1e4); if (!up && c.raw.length) { try { c.body = JSON.parse(c.raw); } catch { throw fail(400, 'input', 'Ungültige Anfrage.'); } if (!c.body || typeof c.body !== 'object' || Array.isArray(c.body)) throw fail(400, 'input', 'Ungültige Anfrage.'); } }
+      if (req.method !== 'GET') { const up = p === '/api/admin/backup/upload'; if (up) await readFile(req, (c.file = path.join(data, `upload-${rid(4)}.rmb`)), Math.min(20e9, photos.free() / 2)); else c.raw = await read(req, hit.raw || (hit.need ? 20e6 : 1e4)); if (!up && !hit.raw && c.raw.length) { try { c.body = JSON.parse(c.raw); } catch { throw fail(400, 'input', 'Ungültige Anfrage.'); } if (!c.body || typeof c.body !== 'object' || Array.isArray(c.body)) throw fail(400, 'input', 'Ungültige Anfrage.'); } }
       const out = await hit.fn(c); if (out === undefined || res.destroyed) return;
       res.writeHead(c.status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(out));
     } catch (e) {
       const h = e[HTTP] ?? (e.constructor === hint('').constructor ? { status: 400, error: 'input' } : { status: 500, error: 'server' }); if (h.status === 500) log(`Fehler bei ${req.method} ${p}:`, e);
       if (res.headersSent) return res.destroy(); res.writeHead(h.status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: h.error, message: h.status === 500 ? 'Auf dem Server ist ein Fehler aufgetreten.' : e.message }));
-    }
+    } finally { if (c.file) fs.rmSync(c.file, { force: true }); }
   }
   const answer = (q, s) => handle(q, s).catch(e => { log('Fehler:', e); if (!s.headersSent) s.writeHead(500); s.end(); });
   const server = tls ? https.createServer({ key: ident.key, cert: ident.cert, minVersion: 'TLSv1.2' }, answer) : http.createServer(answer);
-  server.requestTimeout = 10 * 60e3;
-  function clean() { const now = Date.now(); db.run('DELETE FROM sessions WHERE seen<?', now - SESSION); db.run('DELETE FROM projects WHERE deleted<?', now - 30 * DAY); db.run('DELETE FROM conflicts WHERE at<?', now - 180 * DAY); db.run('DELETE FROM log WHERE at<?', now - 365 * DAY); for (const [k, t] of tries) if (t.until < now) tries.delete(k); for (const m of online.values()) for (const [id, v] of m) if (v.until < now) m.delete(id); }
+  server.requestTimeout = 30 * 60e3;
+  function clean() { const now = Date.now(); db.run('DELETE FROM sessions WHERE seen<?', now - SESSION); db.run('DELETE FROM projects WHERE deleted<?', now - 30 * DAY); db.run('DELETE FROM conflicts WHERE at<?', now - 180 * DAY); db.run('DELETE FROM log WHERE at<?', now - 365 * DAY); for (const [k, t] of tries) if (t.until < now) tries.delete(k); photos.clean(now); for (const m of online.values()) for (const [id, v] of m) if (v.until < now) m.delete(id); }
   const timers = [setInterval(() => { try { backup.tick(); } catch (e) { log('Backup:', e); } }, 60e3), setInterval(() => { try { clean(); } catch (e) { log('Aufräumen:', e); } }, HOUR)];
   return { server, backup, get pin() { return ident.pin; }, get db() { return db; }, close() { timers.forEach(clearInterval); wakeAll(); server.closeAllConnections(); return new Promise(r => server.close(() => { db.close(); r(); })); } };
 }

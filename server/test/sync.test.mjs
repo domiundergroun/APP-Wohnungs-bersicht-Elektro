@@ -10,7 +10,7 @@ const start = () => ({ format: 'raumstrom', v: 1, id: 'p1', name: 'Haus', create
   rooms: [room('bad'), room('flur', 420)],
   openings: [{ id: 'o1', type: 'tuer', room: 'bad', edge: 1, off: 150, w: 88.5, h: 201, sill: 0, hinge: 0, side: 0 }],
   devices: [{ id: 's1', type: 'steckdose', room: 'bad', edge: 0, off: 100, z: 30, hz: 'dose', circuit: '', note: '' }, { id: 'l1', type: 'lampe', room: 'bad', x: 200, y: 150, rot: 0, z: 0, circuit: '', note: '' }, { id: 'w1', type: 'kalt', room: 'bad', edge: 2, off: 100, z: 55, circuit: '', note: '' }],
-  parts: [], wires: [], tests: [], lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
+  parts: [], wires: [], tests: [], photos: [], lines: [{ id: 'k1', type: 'nym315', note: '', pts: [{ x: 100, y: 0, dev: 's1' }, { x: 100, y: 150 }, { x: 200, y: 150, dev: 'l1' }] }] }] });
 
 function world() {
   const db = openDb(':memory:'); db.migrate(); db.unlock(Buffer.alloc(32, 7));
@@ -166,6 +166,26 @@ test('Verteiler: ungültige Bauteile und Verdrahtung werden verworfen', () => {
   const [, a] = withPanel(), op = (k, o) => ({ id: o.id, k, f: 'eg', neu: 1, g: Object.keys(A.groupsOf(k)), set: o });
   const { res } = a.send(b => ({ ...b, ops: [op('part', part('x1', 0.3)), op('part', part('x2', 1, { row: 20 })), op('part', part('x3', 1, { panel: 'nix' })), op('part', part('x6', 1, { panel: 'bad' })), op('wire', wire('x4', 'p1', 'nix')), op('wire', { ...wire('x5', 'p1', 'p2'), b: null })] }));
   assert.deepEqual(res.results.map(r => r.r).sort(), ['gone', 'gone', 'gone', 'invalid', 'invalid', 'invalid']); assert.equal(res.changed, false);
+});
+// ---- Fotos ----
+const photo = (id, o = {}) => ({ id, room: 'bad', edge: 0, note: '', at: 1798635317517, w: 1600, h: 1200, ...o });
+const old = ks => ({ kinds, ...b }) => ({ ...b, kinds: kinds.filter(k => !ks.includes(k)) });
+test('Fotos: alle sehen sie, bearbeiten darf, wer irgendeinen Bereich bearbeiten darf', () => {
+  const w = world(), a = w.mk('anna'), b = w.mk('ben', { ...A.fullPerms(0), wasser: 2 }), c = w.mk('carl', A.fullPerms(1)); a.sync(); a.edit(f => f.photos.push(photo('f1'))); a.sync(); b.sync(); c.sync();
+  assert.deepEqual(c.p.floors[0].photos, [photo('f1')]); b.edit(f => { f.photos[0].note = 'Steigleitung'; f.photos.push(photo('f2', { edge: 3 })); }); b.sync(); assert.equal(b.last.results.length, 0);
+  c.edit(f => { f.photos[0].note = 'x'; }); c.sync(); assert.equal(c.last.results[0].r, 'denied'); assert.equal(ids(c, 'photos'), 'f1,f2'); assert.equal(c.p.floors[0].photos[0].note, 'Steigleitung');
+  const { res } = a.send(x => ({ ...x, ops: [{ id: 'f3', k: 'photo', f: 'eg', neu: 1, g: ['pos', 'bild'], set: { room: 'nix', edge: 0, at: 1, w: 1, h: 1 } }, { id: 'f4', k: 'photo', f: 'eg', neu: 1, g: ['pos'], set: { room: 'bad', edge: 0 } }] })); assert.deepEqual(res.results.map(r => r.r), ['gone', 'invalid']);
+});
+test('Fotos: Raum löschen nimmt sie mit, eine ältere App löscht keine ungesehenen', () => {
+  const w = world(), a = w.mk('anna'), o = w.mk('otto'); a.sync(); a.edit(f => f.photos.push(photo('f1'), photo('f2', { edge: 3 }))); a.sync();
+  const go = () => { const { sent, res } = o.send(old(['photo'])); o.p = A.finish(o.state, sent, o.p, res); return res; };
+  assert.ok(go().changes.every(x => x.k !== 'photo')); o.edit(f => dropRoom(f, 'bad')); const r = go(); assert.match(r.results.find(x => x.k === 'room').message, /App aktualisieren/); assert.ok(o.room('bad'));
+  o.edit(() => o.room('bad').pts.pop()); go(); a.sync(); assert.equal(a.p.floors[0].photos[1].edge, 0);
+  a.edit(f => { dropRoom(f, 'bad'); f.photos = []; }); a.sync(); assert.equal(a.last.results.length, 0); assert.equal(a.room('bad'), undefined); o.sync(); assert.equal(ids(o, 'photos'), '');
+});
+test('Server mit Verteiler, aber ohne Fotos: die App behält die Fotos', () => {
+  const w = world(), a = w.mk('anna'); a.sync(); a.edit(f => { panel(f); f.photos.push(photo('f1')); }); const { sent, res } = a.send(old(['photo'])); assert.deepEqual(res.kinds, A.KINDS.filter(k => k !== 'photo'));
+  a.p = A.finish(a.state, sent, a.p, res); assert.equal(ids(a, 'photos'), 'f1'); a.edit(f => rm(f, 'parts', 'p2')); a.sync(); assert.equal(ids(a, 'photos'), 'f1'); assert.equal(ids(a, 'parts'), 'p1'); const b = w.mk('ben'); b.sync(); assert.equal(ids(b, 'photos'), 'f1');
 });
 test('Zufälliges paralleles Arbeiten endet bei allen im selben gültigen Stand', () => {
   let s = 7; const rnd = n => ((s = (s * 48271) % 2147483647) % n);

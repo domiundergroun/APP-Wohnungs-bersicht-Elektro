@@ -8,8 +8,8 @@ export const AREAS = { raeume: 'Räume und Wände', oeffnungen: 'Türen und Fens
 export const LEVELS = ['ausgeblendet', 'ansehen', 'bearbeiten']; // 0, 1, 2
 export const fullPerms = (lv = 2) => Object.fromEntries(Object.keys(AREAS).map(a => [a, lv]));
 
-const COLL = { room: 'rooms', opening: 'openings', device: 'devices', line: 'lines', part: 'parts', wire: 'wires', test: 'tests' };
-export const KINDS = ['meta', 'floor', 'room', 'opening', 'device', 'line', 'part', 'wire', 'test'];
+const COLL = { room: 'rooms', opening: 'openings', device: 'devices', line: 'lines', part: 'parts', wire: 'wires', test: 'tests', photo: 'photos' };
+export const KINDS = ['meta', 'floor', 'room', 'opening', 'device', 'line', 'part', 'wire', 'test', 'photo'];
 // Diese Arten kennt jede App. Neuere nennt die App beim Abgleich, sonst schickt der Server sie nicht: Eine ältere App hielte sie für gelöscht.
 export const BASE_KINDS = KINDS.slice(0, 6);
 const TEST_NUM = ['rpe', 'zs', 'ik', 'ia', 'ta', 'ub', 'ra', 'rpa'], TEST_FLAG = ['skip', 'bad', 'last'];
@@ -25,22 +25,24 @@ const GROUPS = {
   part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
   wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] },
   // Prüfprotokoll: ein Objekt je Stromkreis oder FI, dazu eines mit part „@“ für die Angaben zur Prüfung. Jeder Wert ist eine eigene Gruppe, damit mehrere gleichzeitig messen können.
-  test: { ziel: ['panel', 'part'], iso: ['iso', 'isoUp'], ...Object.fromEntries([...TEST_NUM, ...TEST_FLAG, ...TEST_TXT, ...TEST_LOOK].map(k => [k, [k]])) }
+  test: { ziel: ['panel', 'part'], iso: ['iso', 'isoUp'], ...Object.fromEntries([...TEST_NUM, ...TEST_FLAG, ...TEST_TXT, ...TEST_LOOK].map(k => [k, [k]])) },
+  photo: { pos: ['room', 'edge'], note: ['note'], bild: ['at', 'w', 'h'] }
 };
 export const groupsOf = k => GROUPS[k];
-const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' } };
+const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };
 
 // ---- Rechte ------------------------------------------------------------------
-// Bereich eines Objekts; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
+// Bereich eines Objekts; 'eines' = es genügt das höchste Recht in irgendeinem Bereich; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
 export function areaOf(k, d, group) {
   if (k === 'opening') return 'oeffnungen';
   if (k === 'device') return Object.hasOwn(DEV, d?.type) ? DEV[d.type].cat : null;
   if (k === 'line') return Object.hasOwn(LINES, d?.type) ? LINES[d.type].cat : null;
   if (k === 'part' || k === 'wire' || k === 'test') return 'strom';
+  if (k === 'photo') return 'eines';
   return k === 'meta' && group === 'std' ? 'strom' : 'raeume';
 }
-export const level = (perms, area) => (area ? perms[area] ?? 0 : Math.min(...Object.keys(AREAS).map(a => perms[a] ?? 0)));
-export const canSee = (perms, k, d) => k === 'meta' || k === 'floor' || k === 'room' || level(perms, areaOf(k, d)) >= 1;
+export const level = (perms, area) => (area === 'eines' ? Math.max(...Object.keys(AREAS).map(a => perms[a] ?? 0)) : area ? perms[area] ?? 0 : Math.min(...Object.keys(AREAS).map(a => perms[a] ?? 0)));
+export const canSee = (perms, k, d) => k === 'meta' || k === 'floor' || k === 'room' || k === 'photo' || level(perms, areaOf(k, d)) >= 1;
 export const canEdit = (perms, k, d, group) => level(perms, areaOf(k, d, group)) >= 2;
 
 // ---- Zerlegen und Zusammensetzen ------------------------------------------------
@@ -59,10 +61,10 @@ export function toFlat(p) {
 export function fromFlat(flat, base) { // base: liefert Kopfdaten wie format, v und id
   const p = { ...base, floors: [] }, fl = new Map();
   const m = flat.get('meta')?.d ?? {}; for (const k of fieldsOf('meta')) if (!empty(m[k])) p[k] = structuredClone(m[k]);
-  for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [] }; fl.set(o.id, f); p.floors.push(f); }
+  for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [], photos: [] }; fl.set(o.id, f); p.floors.push(f); }
   const rooms = new Set(); for (const o of flat.values()) if (o.k === 'room' && fl.has(o.f)) rooms.add(o.id);
   for (const o of flat.values()) if (COLL[o.k] && fl.has(o.f)) {
-    if (o.k === 'opening' && !rooms.has(o.d.room)) continue;
+    if ((o.k === 'opening' || o.k === 'photo') && !rooms.has(o.d.room)) continue;
     const q = { id: o.id, ...DEFAULTS[o.k], ...structuredClone(o.d) }; if (o.k === 'device') q.room ??= null;
     fl.get(o.f)[COLL[o.k]].push(q);
   }
@@ -113,7 +115,7 @@ export function finish(state, sent, project, res) {
   // Ein älterer Server kennt neuere Arten noch nicht: Inhalt behalten, er geht nach dessen Update hinüber. Was an einem gelöschten Bauteil hing, geht mit.
   const held = id => !id || id === '@' || next.has(id);
   for (const o of cur.values()) {
-    if (!BASE_KINDS.includes(o.k)) { if (!res.kinds?.includes(o.k) && held(o.d.panel) && held(o.d.part)) next.set(o.id, structuredClone(o)); }
+    if (!BASE_KINDS.includes(o.k)) { if (!res.kinds?.includes(o.k) && held(o.d.panel) && held(o.d.part) && held(o.d.room)) next.set(o.id, structuredClone(o)); }
     else if (o.k === 'device' && !res.kinds?.includes('part') && next.has(o.id)) { const t = next.get(o.id); t.d = setGroups(t.d, 'device', ['panel'], o.d); }
   }
   for (const o of late) { // was während der Übertragung bearbeitet wurde, bleibt obenauf
@@ -147,9 +149,10 @@ const CHECK = {
   line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str },
   part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
   wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) },
-  test: { panel: v => ID.test(v), part: v => v === '@' || ID.test(v), iso: min0, ...Object.fromEntries([...TEST_NUM.map(k => [k, min0]), ...['isoUp', ...TEST_FLAG].map(k => [k, v => v === 1]), ...TEST_TXT.map(k => [k, str]), ...TEST_LOOK.map(k => [k, txt(5)])]) }
+  test: { panel: v => ID.test(v), part: v => v === '@' || ID.test(v), iso: min0, ...Object.fromEntries([...TEST_NUM.map(k => [k, min0]), ...['isoUp', ...TEST_FLAG].map(k => [k, v => v === 1]), ...TEST_TXT.map(k => [k, str]), ...TEST_LOOK.map(k => [k, txt(5)])]) },
+  photo: { room: v => ID.test(v), edge: int, note: str, at: v => Number.isSafeInteger(v) && v >= 0, w: whole(1, 20000), h: whole(1, 20000) }
 };
-const NEED = { meta: ['name'], floor: [], room: ['pts', 'height'], opening: ['type', 'room', 'edge', 'off', 'w', 'h', 'sill'], device: ['type'], line: ['type', 'pts'], part: ['panel', 'row', 'x', 'type', 'w'], wire: ['panel', 'a', 'b', 'ader'], test: ['panel', 'part'] };
+const NEED = { meta: ['name'], floor: [], room: ['pts', 'height'], opening: ['type', 'room', 'edge', 'off', 'w', 'h', 'sill'], device: ['type'], line: ['type', 'pts'], part: ['panel', 'row', 'x', 'type', 'w'], wire: ['panel', 'a', 'b', 'ader'], test: ['panel', 'part'], photo: ['room', 'edge', 'at', 'w', 'h'] };
 export function clean(k, d) { // nur bekannte Felder mit gültigen Werten; null = unbrauchbar
   const o = {};
   for (const f of fieldsOf(k)) if (!empty(d[f])) { if (!CHECK[k][f](d[f])) return null; o[f] = d[f]; }

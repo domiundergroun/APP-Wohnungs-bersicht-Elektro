@@ -19,6 +19,8 @@ docker logs --tail 50 raumader-raumader-1      # Meldungen und Prüfcode
 docker exec raumader-raumader-1 node server/src/hilfe.js passwort <Benutzername>
 docker exec raumader-raumader-1 node server/src/hilfe.js zweischritt-aus <Benutzername>
 ```
+Fotos ändern sich nie und liegen deshalb im Backupordner und auf jedem Ziel nur einmal, im Unterordner `fotos`. Die Backups daneben bleiben klein. Ein Foto verschwindet dort erst, wenn kein aufbewahrtes Backup es mehr braucht. Lädst du ein Backup in der App herunter oder holt dein NAS es selbst ab, stecken alle Fotos mit in der Datei. Spielst du dagegen eine Datei direkt vom Ziel ein, holt der Server die Fotos danach selbst von dort.
+
 Umzug auf einen neuen Server: dort installieren, als Admin anmelden, in der App unter **Backup** die Backupdatei hochladen und den Wiederherstellungsschlüssel eingeben. Das Zertifikat zieht mit um.
 
 `docker compose down -v` und das Löschen der Volumes entfernen alle Daten samt Schlüssel.
@@ -35,6 +37,6 @@ Umzug auf einen neuen Server: dort installieren, als Admin anmelden, in der App 
 
 ## Für Entwickler
 - Node ab 22.13, keine Abhängigkeiten. `node --test server/test/*.test.mjs`, starten mit `ADMIN_PASSWORT=<zufällig> DATA_DIR=/tmp/rm node server/src/index.js`
-- `src/sync.js` Abgleich und Rechte, `src/app.js` Schnittstelle, `src/backup.js` Backup, `src/tls.js` Zertifikat, `src/updater.js` Updates. Die gemeinsamen Regeln mit der App stehen in `web/src/abgleich.js`.
+- `src/sync.js` Abgleich und Rechte, `src/app.js` Schnittstelle, `src/backup.js` Backup, `src/fotos.js` Bilddaten der Fotos, `src/tls.js` Zertifikat, `src/updater.js` Updates. Die gemeinsamen Regeln mit der App stehen in `web/src/abgleich.js`.
 - Schnittstelle: [docs/SCHNITTSTELLE.md](docs/SCHNITTSTELLE.md)
 - Neue Version veröffentlichen: `version` in `server/package.json` erhöhen und auf `main` bringen. Der Workflow testet, baut das Image für amd64 und arm64 und legt es unter `ghcr.io` ab, die Server holen es sich dann selbst. Datenbankänderungen in `src/db.js` nur anhängen, nie bestehende Spalten entfernen.

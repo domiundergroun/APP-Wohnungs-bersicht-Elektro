@@ -85,8 +85,21 @@ Alles gehört zum Bereich `strom`. Das Bauteil (`verteiler`, `zaehler`) hat zus�
 - Unbekannte `type` werden gespeichert und weitergegeben, nie verworfen.
 - Wird der Verteiler gelöscht, löscht der Server den Inhalt mit, bei einem Bauteil die Verdrahtung daran. Hat jemand anders inzwischen darin gearbeitet, bleibt alles (`kept`) oder kommt vollständig zurück (`restored`).
 - `kinds` nennt die Arten, die die App kennt. Fehlt `part`, schickt der Server Verteilerinhalte nicht, damit eine ältere App sie nicht für gelöscht hält. Nach dem App-Update kommt von selbst einmal der ganze Stand.
-- Messwerte des Prüfprotokolls sind die Art `test` in `floors[].tests` (ab der Serverversion nach 2.1.0): `panel` nennt den Verteiler, `part` das Bauteil oder `@` für die Angaben zur Prüfung. Die `id` ist `t-` plus Kennung des Bauteils, damit zwei Geräte offline im selben Eintrag landen. Löscht jemand das Bauteil, gehen die Messwerte mit. Ein Server ohne `test` in `kinds` lässt sie auf dem Handy, sie gehen nach seinem Update hinüber.
+- Messwerte des Prüfprotokolls sind die Art `test` in `floors[].tests` (ab Server 2.2.0): `panel` nennt den Verteiler, `part` das Bauteil oder `@` für die Angaben zur Prüfung. Die `id` ist `t-` plus Kennung des Bauteils, damit zwei Geräte offline im selben Eintrag landen. Löscht jemand das Bauteil, gehen die Messwerte mit. Ein Server ohne `test` in `kinds` lässt sie auf dem Handy, sie gehen nach seinem Update hinüber.
 - Fehlt `kinds` in der Antwort, ist der Server älter: `finish` behält den Verteilerinhalt in der App und überträgt ihn später.
+
+### Fotos (ab Server 2.2.0)
+Das Foto ist ein Objekt der Art `photo` in `floors[].photos` (`room`, `edge`, `note`, `at`, `w`, `h`) und läuft über den Abgleich. Es gehört zum Raum wie eine Tür. Sehen dürfen es alle im Projekt, bearbeiten alle mit mindestens einem Bereich auf „bearbeiten“: `canEdit(perms, 'photo')`. Kennt eine App `photo` nicht, kann sie einen Raum mit Fotos nicht löschen und bekommt einen Hinweis.
+
+Die Bilddaten gehen getrennt hinüber, Schlüssel ist die Foto-ID. Sie ändern sich nie, ein neues Bild braucht eine neue ID.
+| Aufruf | Antwort |
+|---|---|
+| `GET /projects/:id/photos` | `{ ids:[…] }`: Fotos, deren Bilddaten da sind |
+| `PUT /projects/:id/photos/:pid` | Inhalt roh als `image/jpeg`, höchstens 8 MB, erst nach dem `sync`, der das Objekt anlegt. `{ ok:true }`, auch wenn es die Daten schon gibt. 404 `gone`, 403 `access`, 400 `input` (kein JPEG), 413 `size`, 507 `full` (Speicher auf dem Server knapp) |
+| `GET /projects/:id/photos/:pid` | `image/jpeg`. 404 `pending`: Objekt da, Daten noch nicht. 404 `gone`: Objekt gibt es nicht |
+
+Sind Bilddaten angekommen, steigt `rev`: `wait` meldet `changed`, und das Foto steht im nächsten `sync` unter `changes`. Dann lohnt ein neuer Versuch nach `pending`.
+Daten gelöschter Fotos bleiben 60 Tage. Fehlen Daten danach oder nach dem Einspielen eines Backups, steht die ID nicht in `ids`: Geräte, die das Bild noch haben, sollten es dann erneut senden.
 
 ### Rechte in der Oberfläche
 `canEdit(perms, 'device', { type })`, `canEdit(perms, 'line', { type })`, `canEdit(perms, 'opening')`, `canEdit(perms, 'room')`; Projektname `canEdit(perms,'meta',null,'name')`, Standardmaße `canEdit(perms,'meta',null,'std')`. Ausgeblendetes schickt der Server gar nicht erst. Verboten ist verboten, auch wenn die App es zuließe.

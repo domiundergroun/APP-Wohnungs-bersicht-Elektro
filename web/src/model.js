@@ -242,7 +242,15 @@ export function duplicateRoom(f, r) {
   return c;
 }
 
+/** Obere Leitungsebene eines Raums, innerhalb der oberen Zone nach DIN 18015-3 (15 bis 45 cm unter der Decke): meist 30 cm unter der Decke. Sind über einem Fenster oder einer Tür weniger als 15 cm Luft, rückt die Leitung in die Mitte zwischen Sturz und Decke. */
+export function topZ(r, holes) {
+  let z = r.height - 30; r.pts.forEach((_, i) => { for (const h of holes[`${r.id}:${i}`] ?? []) if (z - h.z1 < 15) z = Math.max(z, (r.height + h.z1) / 2); }); return Math.min(z, r.height - NORM.oben[0]);
+}
+/** Reicht eine Öffnung so hoch, dass in der Wand darüber kein Platz bleibt, führt die Leitung dort durch die Decke. */
+const tooHigh = (r, h) => h.z1 > r.height - NORM.oben[0] - 3;
 export const lineZ = (f, l) => l.z ?? (LINES[l.type].top != null ? floorHeight(f) - LINES[l.type].top : LINES[l.type].z);
+/** Verlegehöhe für die Anzeige: bei selbst gewählter Höhe diese, sonst die Ebene im Raum des ersten Bauteils. */
+export const shownZ = (f, l) => { const d = l.pts.map(p => p.dev && byId(f.devices, p.dev)).find(Boolean), r = d && byId(f.rooms, d.room); return l.z == null && LINES[l.type].top != null && r ? topZ(r, wallHoles(f)) : lineZ(f, l); };
 export const linePts = (f, l) => l.pts.map(p => {
   const d = p.dev && byId(f.devices, p.dev);
   return d ? { ...devPos(f, d), dev: d } : { x: p.x, y: p.y }; // Anschluss fehlt oder ist für diesen Nutzer ausgeblendet
@@ -263,11 +271,11 @@ function inWall(f, p, d) { // d: Bauteil an diesem Punkt, dann zählt nur dessen
 export function wallLeg(f, r, runs, A, B, holes = wallHoles(f)) {
   const lowly = d => d.z <= 60, mid = d => !DEV[d.type].sw && d.z > 60 && d.z <= NORM.mitte[1], inZone = (z, [a, b]) => z >= a && z <= b;
   const kind = lowly(A) || lowly(B) ? NORM.unten : (mid(A) || mid(B)) && workRoom(r, f.devices) ? NORM.mitte : null; if (!kind) return null;
-  const fit = [A, B].map(d => d.z).find(z => inZone(z, kind)), Z = fit ?? (kind === NORM.unten ? STD.dose : STD.arbeit), top = r.height - 30;
+  const fit = [A, B].map(d => d.z).find(z => inZone(z, kind)), Z = fit ?? (kind === NORM.unten ? STD.dose : STD.arbeit), top = topZ(r, holes);
   let T = 0; const rise = [], block = [];
   for (const q of runs) { const E = edge(r.pts, q.e), hs = holes[`${r.id}:${q.e}`] ?? [], s = q.b >= q.a ? 1 : -1, lo = Math.min(q.a, q.b), hi = Math.max(q.a, q.b), t0 = T, t = o => t0 + (o - q.a) * s;
     for (const o of risers(E.len, hs)) if (o >= lo && o <= hi) rise.push(t(o));
-    for (const h of hs) if (h.z0 < Z + 5 && h.z1 > Z - 5 && h.x1 > lo + 1 && h.x0 < hi - 1) block.push([t(Math.max(lo, Math.min(hi, s > 0 ? h.x0 : h.x1))), t(Math.max(lo, Math.min(hi, s > 0 ? h.x1 : h.x0)))]);
+    for (const h of hs) if (h.z0 < Z + 5 && h.z1 > Z - 5 && h.x1 > lo + 1 && h.x0 < hi - 1) if (tooHigh(r, h)) return null; else block.push([t(Math.max(lo, Math.min(hi, s > 0 ? h.x0 : h.x1))), t(Math.max(lo, Math.min(hi, s > 0 ? h.x1 : h.x0)))]);
     T += hi - lo; }
   const over = []; for (const [a, b] of block.sort((x, y) => x[0] - y[0])) { const u = Math.max(0, ...rise.filter(t => t <= a)), d = Math.min(T, ...rise.filter(t => t >= b)), last = over.at(-1); if (last && u <= last[1] + 1) last[1] = Math.max(last[1], d); else over.push([u, d]); }
   if (over.length === 1 && over[0][0] <= 0 && over[0][1] >= T) return null;
@@ -278,12 +286,14 @@ export function linePath3(f, l, holes) { // {x,y,z} inklusive der senkrechten St
   const pts = linePts(f, l), out = [], t = LINES[l.type], z = lineZ(f, l), cable = t.cat === 'strom' || t.cat === 'daten', H = floorHeight(f);
   const stub = i => [pts[i], pts[i - 1], pts[i + 1]].find((q, n) => q?.dev && q.dev.edge != null && (!n || (!pts[i].dev && Math.abs((q.x - pts[i].x) * q.n.y - (q.y - pts[i].y) * q.n.x) < 1 && dist(q, pts[i]) <= NEAR + 1)))?.dev;
   const wall = pts.map((p, i) => (cable ? inWall(f, p, stub(i)) : null)), at = pts.map((p, i) => (wall[i] ? { x: wall[i].x, y: wall[i].y } : { x: p.x, y: p.y }));
-  const top = t.top != null && (l.z == null || l.z > H / 2), base = i => (top && l.z == null && wall[i] ? (wall[i].r?.height ?? H) - t.top + wall[i].up : z);
+  const top = t.top != null && (l.z == null || l.z > H / 2), base = i => { // mehrere Leitungen liegen übereinander, aber nie außerhalb der Zone
+    if (!top || l.z != null || !wall[i]) return z; const r = wall[i].r; if (!r) return H - t.top; const b = topZ(r, holes ??= wallHoles(f)), u = wall[i].up; return b + 15 <= r.height - NORM.oben[0] + .1 ? b + u : b - u * .6; };
   const low = d => d && DEV[d.type].mount === 'floor', onWall = p => p.dev && p.dev.edge != null;
   // An der Wand verläuft eine Stromleitung waagerecht in einer Installationszone, quer durch den Raum dagegen in der Decke
   const runs = pts.slice(1).map((q, i) => {
     const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
     if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c, true]; }
+    if (top && l.z == null) for (const r of f.rooms) for (let e = 0; e < r.pts.length; e++) { const E = edge(r.pts, e), u = project(p, E), v = project(q, E); if (u.dn < -2 || v.dn < -2 || u.dn > NEAR + 1 || v.dn > NEAR + 1) continue; const lo = Math.min(u.off, v.off), hi = Math.max(u.off, v.off); if ((holes ??= wallHoles(f))[`${r.id}:${e}`]?.some(h => tooHigh(r, h) && h.x1 > lo + 1 && h.x0 < hi - 1)) return [r.height - 1, r.height - 1]; }
     const a = base(i), b = base(i + 1), k = onWall(p) && !onWall(q) ? b : onWall(q) && !onWall(p) ? a : null; if (k != null) return [k, k];
     return top && Math.abs(a - b) <= NEAR ? [Math.min(a, b), Math.min(a, b)] : [a, b]; // waagerecht, auch wenn die Leitung an der nächsten Wand weiter vorn liegt
   });

@@ -85,8 +85,8 @@ function numbers(D, u, C) {
   }).join('');
 }
 /** Einzelnes Maß zwischen zwei Punkten, waagerecht oder senkrecht, mit Zahl auf hellem Grund. */
-function dimension(x0, y0, x1, y1, u, C, out = 0) { // out: Zahl neben das Maß setzen, wenn sie nicht hineinpasst (-1 links, 1 rechts)
-  const t = cm(Math.hypot(x1 - x0, y1 - y0)), fs = 2.5 * u, w = (t.length * .54 + .5) * fs, up = Math.abs(x1 - x0) < .1, k = .9 * u, tick = (x, y) => (up ? `M${x - k} ${y}h${2 * k}` : `M${x} ${y - k}v${2 * k}`), c = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }; if (out && Math.abs(x1 - x0) < w * 1.05) c.x = (out < 0 ? Math.min(x0, x1) : Math.max(x0, x1)) + out * (w / 2 + .6 * u);
+function dimension(x0, y0, x1, y1, u, C, out = 0, lift = 0) { // out: Zahl schräg über das Maß setzen, wenn sie nicht hineinpasst (-1 links, 1 rechts), lift: halbe Höhe des Bauteils
+  const t = cm(Math.hypot(x1 - x0, y1 - y0)), fs = 2.5 * u, w = (t.length * .54 + .5) * fs, up = Math.abs(x1 - x0) < .1, k = .9 * u, tick = (x, y) => (up ? `M${x - k} ${y}h${2 * k}` : `M${x} ${y - k}v${2 * k}`), c = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }; if (out && Math.abs(x1 - x0) < w * 1.05) c.x = (out < 0 ? Math.min(x0, x1) : Math.max(x0, x1)) + out * (w / 2 - 2 * u), c.y -= lift + fs * .9;
   return t === '0' ? '' : `<path d="M${x0} ${y0}L${x1} ${y1}${tick(x0, y0)}${tick(x1, y1)}" fill="none" stroke="${C.sel}" stroke-width="${.3 * u}"/><rect x="${c.x - w / 2}" y="${c.y - fs * .62}" width="${w}" height="${fs * 1.24}" rx="${fs * .3}" fill="${C.sel}"/><text x="${c.x}" y="${c.y}" font-size="${fs}" font-weight="600" fill="#fff">${t}</text>`;
 }
 /** Maße des ausgewählten Bauteils oder der ausgewählten Öffnung. */
@@ -94,7 +94,7 @@ function selected(D, id, u, C) {
   const { H } = D, q = D.items.find(q => q.d.id === id), h = D.holes.find(h => h.o.id === id), box = b => `<rect x="${b.x0 - .6 * u}" y="${H - b.z1 - .6 * u}" width="${b.x1 - b.x0 + 1.2 * u}" height="${b.z1 - b.z0 + 1.2 * u}" rx="${.8 * u}" fill="none" stroke="${C.sel}" stroke-width="${.5 * u}"/>`;
   if (h) { const y = H - h.z0 - (h.z1 - h.z0) * .25; return box(h) + dimension(h.x0, y, h.x1, y, u, C) + dimension(h.x1 - (h.x1 - h.x0) / 5, H - h.z0, h.x1 - (h.x1 - h.x0) / 5, H - h.z1, u, C) + (h.z0 > 1 ? dimension((h.x0 + h.x1) / 2, H, (h.x0 + h.x1) / 2, H - h.z0, u, C) : '') + dimension(0, H - 3 * u, h.x0, H - 3 * u, u, C, -1) + dimension(h.x1, H - 3 * u, D.len, H - 3 * u, u, C, 1); }
   if (!q) return ''; const y = H - (q.z0 + q.z1) / 2, { left, right, a, b } = q.m;
-  return box(q) + (left ? dimension(left.at, y, a, y, u, C, -1) : '') + (right ? dimension(b, y, right.at, y, u, C, 1) : '') + (q.z > .5 ? dimension((q.x0 + q.x1) / 2, H, (q.x0 + q.x1) / 2, H - q.z, u, C) : '');
+  return box(q) + (left ? dimension(left.at, y, a, y, u, C, -1, q.h / 2) : '') + (right ? dimension(b, y, right.at, y, u, C, 1, q.h / 2) : '') + (q.z > .5 ? dimension((q.x0 + q.x1) / 2, H, (q.x0 + q.x1) / 2, H - q.z, u, C) : '');
 }
 function zoneArea(D, C) {
   const { len: L, H } = D, r = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`, [u0, u1] = NORM.unten, [o0, o1] = NORM.oben, [m0, m1] = NORM.mitte;

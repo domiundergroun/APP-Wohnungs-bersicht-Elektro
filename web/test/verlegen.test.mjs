@@ -87,3 +87,12 @@ test('Um eine Tür herum: unten hin, daneben hoch, oben drüber, daneben wieder 
   const { f, dev } = house(); const o = M.addOpening(f, 'tuer2', { x: 200, y: 163 }), a = dev('steckdose', 50, 163), b = dev('steckdose', 350, 163), r = f.rooms[1], p = M.linePath3(f, { type: 'nym315', pts: [{ dev: a.id }, { dev: b.id }] });
   assert.deepEqual([...new Set(p.map(q => q.z))].sort((x, y) => x - y), [30, 220]); const up = p.filter(q => q.z === 220).map(q => q.x); assert.deepEqual(up.map(Math.round), [o.off - 75 - 15, o.off + 75 + 15].map(Math.round)); void r;
 });
+
+test('Über Fenstern: mittig zwischen Sturz und Decke, sehr hohe Fenster durch die Decke umgehen', () => {
+  const run = (h, sill) => { const f = M.newFloor('E'); M.addRoom(f, { name: 'Büro', pts: M.rect(0, 0, 600, 400), height: 250 }); Object.assign(M.addOpening(f, 'fenster', { x: 300, y: 1 }), { h, sill }); const a = M.addDevice(f, 'steckdose', { x: 100, y: 1 }), b = M.addDevice(f, 'steckdose', { x: 500, y: 1 }); return Math.max(...M.linePath3(f, { type: 'nym315', pts: [{ dev: a.id }, { dev: b.id }] }).map(p => p.z)); };
+  assert.equal(run(180, 10), 220); // Sturz 190: 30 cm unter der Decke
+  assert.equal(run(203, 10), 231.5); // Sturz 213: 18,5 cm Luft nach oben und unten
+  assert.equal(run(220, 10), 235); // Sturz 230: höchstens 15 cm unter der Decke
+  assert.equal(run(230, 10), 249); // Sturz 240: durch die Decke
+  assert.equal(run(150, 90), 30); // unter der Brüstung ist Platz
+});

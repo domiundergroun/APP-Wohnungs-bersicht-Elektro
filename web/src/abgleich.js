@@ -17,11 +17,11 @@ const TEST_TXT = ['note', 'kind', 'netz', 'date', 'next', 'kunde', 'anlage', 'fi
 const TEST_LOOK = [...Array(12).keys()].map(i => 'b' + (i + 1)).concat([...Array(6).keys()].map(i => 'e' + (i + 1))); // Besichtigen und Erproben
 const GROUPS = {
   meta: { name: ['name'], std: ['std'], created: ['created'], umbau: ['umbau'] },
-  floor: { name: ['name'] },
+  floor: { name: ['name'], ord: ['ord'] },
   room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
   opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'], bau: ['bau'] },
-  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'], teile: ['teile'], farbe: ['farbe'], platte: ['platte'], griff: ['griff'], stair: ['stair'] },
-  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'] },
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'], teile: ['teile'], farbe: ['farbe'], platte: ['platte'], griff: ['griff'], stair: ['stair'], steig: ['steig'] },
+  line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'], kabel: ['kabel'] },
   part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
   wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] },
   // Prüfprotokoll: ein Objekt je Stromkreis oder FI, dazu eines mit part „@“ für die Angaben zur Prüfung. Jeder Wert ist eine eigene Gruppe, damit mehrere gleichzeitig messen können.
@@ -31,7 +31,7 @@ const GROUPS = {
 export const groupsOf = k => GROUPS[k];
 // Später dazugekommene Felder (Gruppe und Feld heißen gleich) und wie sie in der Antwort des Servers unter can heißen. Ein älterer Server nennt sie nicht und verwirft sie.
 // Bis dahin schickt die App sie nicht und behält sie auf dem Handy. Dasselbe gilt für die Öffnungsart „wand“.
-const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe' };
+const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen' };
 export const CAN = [...new Set(Object.values(LATE))];
 const isWall = (k, d) => k === 'opening' && d?.type === 'wand';
 const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };
@@ -67,6 +67,8 @@ export function fromFlat(flat, base) { // base: liefert Kopfdaten wie format, v 
   const p = { ...base, floors: [] }, fl = new Map();
   const m = flat.get('meta')?.d ?? {}; for (const k of fieldsOf('meta')) if (!empty(m[k])) p[k] = structuredClone(m[k]);
   for (const o of flat.values()) if (o.k === 'floor') { const f = { id: o.id, ...DEFAULTS.floor, ...o.d, rooms: [], openings: [], devices: [], lines: [], parts: [], wires: [], tests: [], photos: [] }; fl.set(o.id, f); p.floors.push(f); }
+  // Unterstes Stockwerk zuerst. Ohne ord (ältere App) ans Ende, bei Gleichstand bleibt die Reihenfolge des Anlegens.
+  p.floors.sort((a, b) => (a.ord ?? 1e9) - (b.ord ?? 1e9));
   const rooms = new Set(); for (const o of flat.values()) if (o.k === 'room' && fl.has(o.f)) rooms.add(o.id);
   for (const o of flat.values()) if (COLL[o.k] && fl.has(o.f)) {
     if ((o.k === 'opening' || o.k === 'photo') && !rooms.has(o.d.room)) continue;
@@ -170,11 +172,11 @@ const stair = v => { if (!v || typeof v !== 'object' || Array.isArray(v)) return
 const end = q => q && typeof q === 'object' && typeof q.p === 'string' && (q.p === '@' || ID.test(q.p)) && (q.k == null || str(q.k, 8));
 const CHECK = {
   meta: { umbau: one, name: v => str(v, 200), created: v => Number.isSafeInteger(v) && v >= 0, std: v => v && typeof v === 'object' && ['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].every(k => num(v[k]) && v[k] >= 0 && v[k] <= 1000) },
-  floor: { name: v => str(v, 200) },
+  floor: { name: v => str(v, 200), ord: int },
   room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: hex },
   opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num, bau },
-  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one, teile, farbe: hex, platte: txt(20), griff: txt(20), stair },
-  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau },
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one, teile, farbe: hex, platte: txt(20), griff: txt(20), stair, steig: v => ID.test(v) },
+  line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau, kabel: v => ID.test(v) },
   part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
   wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) },
   test: { panel: v => ID.test(v), part: v => v === '@' || ID.test(v), iso: min0, ...Object.fromEntries([...TEST_NUM.map(k => [k, min0]), ...['isoUp', ...TEST_FLAG].map(k => [k, v => v === 1]), ...TEST_TXT.map(k => [k, str]), ...TEST_LOOK.map(k => [k, txt(5)])]) },

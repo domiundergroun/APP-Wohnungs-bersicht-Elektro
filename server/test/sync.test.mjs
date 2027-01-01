@@ -245,7 +245,7 @@ test('Messwerte: Server ohne diese Art nimmt sie der App nicht weg, ausgenommen 
 // ---- Bestand und Umbau ----
 // RS_ALT=<Ordner mit Stand 2.7.2> nimmt für die ältere Seite den echten alten Code, sonst einen Nachbau mit denselben Regeln.
 const ALT = process.env.RS_ALT, oldSync = ALT ? (await import(ALT + '/server/src/sync.js')).runSync : (db, who, body, t) => {
-  const LATE = ['bau', 'blind', 'umbau', 'teile', 'farbe', 'platte', 'griff', 'stair'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
+  const LATE = ['bau', 'blind', 'umbau', 'teile', 'farbe', 'platte', 'griff', 'stair', 'ord', 'steig', 'kabel'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
   return { ...res, results: [...res.results, ...body.ops.filter(bad).map(o => ({ id: o.id, k: o.k, r: 'invalid', message: 'Eine Änderung war ungültig und wurde verworfen.' }))] };
 };
 const wand = (id, more = {}) => ({ id, type: 'wand', room: 'bad', edge: 1, off: 150, w: 300, h: 250, sill: 0, hinge: 0, side: 0, ...more });
@@ -305,4 +305,13 @@ test('Treppe: Form kommt als Ganzes an, wartet bei älterem Server, Unsinn wird 
   a.edit(f => f.devices.push({ id: 't1', type: 'treppe', room: 'bad', x: 200, y: 150, rot: 0, z: 0, w: 90, d: 300, h: 250, circuit: '', note: '', stair: { ...st } })).sync(); b.sync(); assert.equal(a.last.results.length, 0); assert.deepEqual(get(a), st); assert.equal(get(b), undefined); assert.equal(b.f.devices.at(-1).w, 90);
   a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.deepEqual(get(b), st); b.edit(f => (f.devices.at(-1).stair = { art: 'gerade', n: 15 })).sync(); a.sync(); assert.deepEqual(get(a), { art: 'gerade', n: 15 });
   for (const x of [[], {}, { A: 1 }, { a: -1 }, { a: 5001 }, { a: { b: 1 } }, { a: 'x'.repeat(21) }, JSON.parse('{"__proto__":1}')]) assert.equal(A.clean('device', { type: 'treppe', x: 1, y: 1, stair: x }), null);
+});
+
+test('Stockwerke: Reihenfolge, Durchbruch und Kabel kommen an und warten bei älterem Server', () => {
+  const w = world(), a = phone(w, 'anna'), b = phone(w, 'ben'), order = c => c.p.floors.map(f => f.id).join(), line = (id, x) => ({ id, type: 'nym315', note: '', pts: [{ x, y: 0 }, { x, y: 50 }], kabel: 'kab1' }); a.server = b.server = oldSync; a.sync(); b.sync();
+  a.edit((f, p) => { f.devices[0].steig = 'st1'; f.lines.push(line('k2', 5)); p.floors.unshift({ id: 'ug', name: 'Keller', ord: 0, rooms: [], openings: [], devices: [], lines: [line('k3', 9)], parts: [], wires: [], tests: [], photos: [] }); f.ord = 1; }).sync(); assert.equal(a.last.results.length, 0); assert.equal(order(a), 'ug,eg'); b.sync(); assert.equal(order(b), 'eg,ug');
+  a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.equal(order(b), 'ug,eg'); assert.equal(b.p.floors[1].devices[0].steig, 'st1'); assert.deepEqual(b.p.floors.map(f => f.lines.find(l => l.kabel)?.id), ['k3', 'k2']); assert.equal(A.stamp(b.state, b.p), 0);
+  b.edit((f, p) => { p.floors[0].ord = 5; p.floors.reverse(); }).sync(); a.sync(); assert.equal(order(a), 'eg,ug');
+  a.edit((f, p) => p.floors.push({ id: 'x1', name: 'ohne', rooms: [], openings: [], devices: [], lines: [] }, { id: 'x2', name: 'ohne', rooms: [], openings: [], devices: [], lines: [] })).sync(); b.sync(); assert.equal(order(b), 'eg,ug,x1,x2'); assert.equal(order(a), 'eg,ug,x1,x2');
+  assert.equal(A.clean('floor', { ord: NaN }), null); assert.equal(A.clean('floor', { ord: 0 }).ord, 0); assert.equal(A.clean('line', { type: 'nym315', pts: [{ x: 1, y: 1 }, { x: 2, y: 1 }], kabel: '../x' }), null);
 });

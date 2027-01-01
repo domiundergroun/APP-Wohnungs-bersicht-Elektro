@@ -1,7 +1,7 @@
 {
-  "version": "2.8.0",
-  "code": 16,
-  "size": 45589348,
-  "sha256": "c4d1942f9dd375618b87027ed301a0b39d9e0bf1cb3945a5bf8f1452f78d9cb8",
-  "notes": "- Bestand und Umbau: Unter „Räume“ schaltest du es ein. Der Plan unterscheidet dann, was schon da ist, was wegkommt und was neu ist, auch bei Wänden.\n- Schalter und Steckdosen kannst du als „Leitungsverlauf unbekannt“ kennzeichnen, zum Beispiel im Altbau.\n- Neuer Ansichtsmodus (Auge oben): Tippe auf einen Schalter oder eine Steckdose, dann leuchten alle verbundenen Leitungen, Schalter, Steckdosen und Lampen. Ändern lässt sich dabei nichts.\n- „Daten“ heißt jetzt „Netzwerk“."
+  "version": "2.8.1",
+  "code": 17,
+  "size": 45589820,
+  "sha256": "ce8551270239730118701c76ec9d35ddfdb56fd0f449ba3c2e2d3b25dd0141e9",
+  "notes": "- Sicherungskasten und Zählerschrank gibt es jetzt auch unterputz. Tippe den Kasten im Plan an und wähle Aufputz oder Unterputz."
 }

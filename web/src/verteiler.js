@@ -285,11 +285,13 @@ export function supply({ kva, poles = '3N', m, art = 'C', geraet = 'SLS', drop =
   const three = poles === '3N', ib = (kva * 1000) / (three ? Math.sqrt(3) * 400 : 230), amp = [35, 50, 63, 80, 100].find(a => a >= ib);
   if (!amp) return { ib, error: `${de(ib)} A Betriebsstrom sind mehr, als diese Rechnung abdeckt (100 A).` };
   // Schmelzsicherungen lösen erst beim 1,6-Fachen sicher aus, die Leitung darf höchstens das 1,45-Fache sehen (DIN VDE 0100-430)
-  const need = Math.max(geraet === 'gG' ? (amp * 1.6) / 1.45 : amp, wohnung ? 63 : 0), fall = mm => ((three ? Math.sqrt(3) : 2) * m * amp) / (56 * mm) / (three ? 400 : 230) * 100;
+  const need = Math.max(geraet === 'gG' ? (amp * 1.6) / 1.45 : amp, wohnung ? 63 : 0), fall = mm => supplyDrop({ m, mm, poles }, amp);
   const all = Object.keys(IZ).map(Number), heat = all.find(mm => izOf(mm, art) >= need), mm = all.find(q => q >= heat && fall(q) <= drop);
   if (!mm) return { ib, amp, error: heat ? `Auch mit 35 mm² läge der Spannungsfall bei ${de(fall(35))} %. Die Leitung ist zu lang für diesen Wert.` : 'Dafür reichen 35 mm² bei dieser Verlegeart nicht.' };
   return { ib, amp, mm, iz: izOf(mm, art), u: fall(mm), by: mm > heat ? 'drop' : wohnung && need === 63 && amp < 63 ? 'wohnung' : 'amp', cable: `NYM-J ${three ? 5 : 3}×${mm}` };
 }
+/** Spannungsfall einer fertig eingetragenen Zuleitung bei der Vorsicherung, in %. */
+export const supplyDrop = (z, amp) => (z.m && z.mm && amp ? ((z.poles === '3N' ? Math.sqrt(3) : 2) * z.m * amp) / (56 * z.mm) / (z.poles === '3N' ? 400 : 230) * 100 : 0);
 /** Angaben zur Zuleitung stehen lesbar im Feld cable des Klemmblocks, höchstens 40 Zeichen: „NYM-J 5×16, 12 m, 14,5 kVA, SLS, 1 %“. */
 export const writeSupply = (o, cable) => `${cable}, ${Math.round(o.m)} m, ${de(o.kva)} kVA, ${o.geraet}, ${de(o.drop)} %`;
 export function readSupply(p) { const n = re => { const x = re.exec(p.cable ?? ''); return x ? parseFloat(x[1].replace(',', '.')) : null; }; return { m: n(/([\d,]+) m(?:,|$)/), kva: n(/([\d,]+) kVA/), drop: n(/([\d,]+) %/), geraet: /gG/.test(p.cable ?? '') ? 'gG' : 'SLS', art: p.char ?? 'C', poles: p.poles, mm: cableMm(p.cable) }; }

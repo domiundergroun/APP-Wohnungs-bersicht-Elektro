@@ -7,6 +7,7 @@ import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
 import { riserNames } from './etagen.js';
 import { allDims, pickedDims } from './masse.js'; import { planSym, planFarbe } from './moebel.js';
+import * as Ga from './garten.js';
 import { shape, stairSvg, onStair, wells } from './treppe.js';
 
 const INK = '#1E2F38', PAPER = '#FBFCFA';
@@ -37,7 +38,7 @@ export const visible = (layers, cat) => layers[cat] !== false;
 export function layout(f, S, layers) {
   const out = [], byWall = {};
   for (const d of f.devices) {
-    const t = DEV[d.type]; if (!visible(layers, t.cat)) continue;
+    const t = DEV[d.type]; if (!visible(layers, t.cat) || Ga.istFlaeche(d) || Ga.istSockel(d)) continue;
     const p = devPos(f, d), it = { d, t, p, deg: (p.rot * 180) / Math.PI };
     if (t.real) {
       const w = devW(d), flush = isFlush(d), dd = flush ? NICHE : devD(d), k = t.mount === 'wall' ? (flush ? -dd / 2 : dd / 2) : 0; // unterputz liegt der Kasten in der Wand
@@ -89,6 +90,7 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
   // mm: so viele cm sind 1 mm auf dem Blatt, damit Symbole und Schrift im Druck lesbar bleiben
   const S = Math.max(4 * mm, clamp(30 / s, 26, print ? 26 : 60)), px = 1 / s, o = [];
   const rooms = f.rooms, mark = f.phase === 'alles', dark = unknown(f); // mark: Bestand grau, was wegkommt gelb, neue Türen, Fenster und Wände rot
+  if (visible(layers, 'garten')) o.push(Ga.flaechenSvg(f, { sel, s, glow, mm, farben: mark && (d => BAU[d.bau ?? 'neu'].color) }));
   o.push(`<path class="w" d="${wallArea(rooms, OUTER).flatMap(a => [a.outer, ...a.holes]).map(r => P(r) + 'Z').join('')}" fill="${INK}" fill-rule="evenodd" stroke="none"/>`);
   for (const r of rooms) o.push(`<path d="${P(r.pts)}Z" fill="${TINT[r.floor] || '#F4F4F0'}"${sel === r.id ? ` stroke="#E2661F" stroke-width="${3 * px}"` : ''}/>`);
   // Öffnungen
@@ -157,8 +159,8 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
 }
 
 export function floorSvg(f, { w = 1000, h, layers = {}, dims = false, masse = false, print = true, pad = 45, bg = '#fff', to = null } = {}) {
-  if (!f.rooms.length) return '';
-  const b = bbox(f.rooms.flatMap(r => r.pts)), W = b.w + pad * 2, H = b.h + pad * 2;
+  const pts = Ga.alles(f, layers.garten !== false); if (!pts.length) return '';
+  const b = bbox(pts), W = b.w + pad * 2, H = b.h + pad * 2;
   const s = h ? Math.min(w / W, h / H) : w / W; h ??= H * s;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><style>${CSS}</style><rect width="100%" height="100%" fill="${bg}"/><g transform="translate(${w / 2 - (b.x0 + b.w / 2) * s} ${h / 2 - (b.y0 + b.h / 2) * s}) scale(${s})">${drawFloor(f, { s, layers, dims, masse, print, to })}</g></svg>`;
 }
@@ -196,7 +198,7 @@ export class Plan {
   }
   fit() {
     const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
-    const b = f.rooms.length ? bbox(f.rooms.flatMap(r => r.pts)) : { x0: 0, y0: 0, w: 600, h: 600 };
+    const all = Ga.alles(f, this.app.layers.garten !== false), b = all.length ? bbox(all) : { x0: 0, y0: 0, w: 600, h: 600 };
     const s = clamp(Math.min((W - 40) / (b.w + 60), (H - 84) / (b.h + 60)), 0.12, 3);
     this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.small = this.typing(); this.back = null; this.size = [W, H]; this.win = innerWidth; this.render();
   }
@@ -213,6 +215,7 @@ export class Plan {
     let h = drawFloor(f, { s: v.s, layers: app.layers, sel: app.sel?.id, dims: app.layers.dims === true, masse: app.layers.masse === true, pick: app.tool || app.glow ? null : app.sel, glow: app.glow, to: riserNames(app.project), wells: app.layers.geraet !== false && app.fi > 0 ? wells(viewOf(app.project, app.project.floors[app.fi - 1], app.stand === 'alt' ? 'alt' : 'neu')) : [] });
     const px = 1 / v.s, r = app.sel?.kind === 'rooms' && byId(f.rooms, app.sel.id);
     if (r && app.may(app.sel)) h += r.pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${9 * px}" fill="#fff" stroke="#E2661F" stroke-width="${3 * px}"/>`).join('');
+    const ga = app.sel?.kind === 'devices' && !app.tool && app.may(app.sel) && byId(f.devices, app.sel.id); if (ga && visible(app.layers, 'garten')) h += Ga.griffeSvg(ga, v.s);
     const l = app.sel?.kind === 'lines' && byId(f.lines, app.sel.id);
     if (l && !app.look) h += linePts(f, l).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${8 * px}" fill="${p.dev ? LINES[l.type].color : '#fff'}" stroke="${LINES[l.type].color}" stroke-width="${3 * px}"/>`).join('');
     for (const { c, n } of this.photoSpots()) h += `<g transform="translate(${c.x} ${c.y}) scale(${px})"><circle r="12" fill="#17424D" stroke="#fff" stroke-width="2"/><path d="M-6-3h2.5l1.5-2h4l1.5 2H6v7.5H-6z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><circle cy=".6" r="2" fill="none" stroke="#fff" stroke-width="1.5"/>${n > 1 ? `<circle cx="10" cy="-10" r="7.5" fill="#E2661F"/><text x="10" y="-10" font-size="10.5" font-weight="600" fill="#fff">${n > 99 ? '99' : n}</text>` : ''}</g>`;
@@ -248,7 +251,8 @@ export class Plan {
       const a = (-it.deg * Math.PI) / 180, dx = p.x - it.x, dy = p.y - it.y;
       if (Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < Math.max(it.w / 2, tol) && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < Math.max(it.h / 2, tol) && (it.t.id !== 'treppe' || onStair(it.d, { x: dx * Math.cos(a) - dy * Math.sin(a), y: dx * Math.sin(a) + dy * Math.cos(a) }))) return { kind: 'devices', id: it.d.id };
     }
-    const r = f.rooms.findLast(r => inside(p, r.pts)); return r ? { kind: 'rooms', id: r.id } : null;
+    const r = f.rooms.findLast(r => inside(p, r.pts)); if (r) return { kind: 'rooms', id: r.id };
+    const ga = visible(app.layers, 'garten') && Ga.treffer(f, p, tol); return ga ? { kind: 'devices', id: ga.id } : null;
   }
   pos(e) { const b = this.host.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
   down(e) {
@@ -266,7 +270,11 @@ export class Plan {
       if (m >= 0) { this.g.dim = m; return; }
       if (inside(p, o.pts) && this.hit(p)?.id === o.id) this.g.drag = {};
     } else if (app.sel.kind === 'lines') { const i = linePts(f, o).findIndex(a => dist(a, p) < tol); if (i >= 0) this.g.drag = { point: i }; }
-    else if (this.hit(p)?.id === o.id) this.g.drag = {};
+    else {
+      const g = Ga.griffe(o), near = (a, k) => (a ?? []).findIndex(q => dist(q, p) < tol * k); let i; // Griffe von Flächen, Mauern, Zäunen und Hecken
+      if (g && (i = near(g.enden, 1.1)) >= 0) this.g.drag = { ende: i }; else if (g && (i = near(g.ecken, 1)) >= 0) this.g.drag = { gecke: i }; else if (g && (i = near(g.mitten, .9)) >= 0 && g.mitten[i].len * this.v.s > 70) this.g.drag = { mitte: i };
+      else if (this.hit(p)?.id === o.id && !Ga.istSockel(o)) this.g.drag = {};
+    }
   }
   pinch() { const [a, b] = [...this.ptr.values()]; return { d: dist(a, b) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
   move(e) {

@@ -3,7 +3,7 @@ import { DEV, OPEN, LINES, floorFor } from './catalog.js';
 import { clean } from './abgleich.js';
 import { NORM, risers, workRoom, lockDir } from './norm.js';
 import { saubereFelder } from './moebel.js';
-import { spec, pack } from './treppe.js';
+import { spec, pack } from './treppe.js'; import * as Ga from './garten.js';
 import { sane, isPanel, removePanel, copyPanel } from './verteiler.js';
 
 export const SLAB = 30; // Decke zwischen zwei Stockwerken, cm
@@ -57,7 +57,7 @@ export const devZ = (f, d) => {
   const t = DEV[d.type];
   if (t.mount === 'ceiling') return (byId(f.rooms, d.room)?.height ?? floorHeight(f)) - (d.type === 'pendel' ? 0 : 1);
   if (t.riser) return d.z; // Deckendurchbruch, siehe etagen.js
-  return t.mount === 'floor' ? 0 : t.real ? d.z + (d.h ?? t.h) / 2 : d.z;
+  return t.mount === 'floor' ? (!d.room && Ga.hatGarten(f) ? Ga.standHoehe(f, d) + (t.garten ? 0 : 5) : 0) : t.real ? d.z + (d.h ?? t.h) / 2 : d.z;
 };
 export function nearestWall(f, p, max = Infinity) {
   let best = null;
@@ -297,8 +297,8 @@ export function linePath3(f, l, holes) { // {x,y,z} inklusive der senkrechten St
     if (!top || l.z != null || !wall[i]) return z; const r = wall[i].r; if (!r) return H - t.top; const b = topZ(r, holes ??= wallHoles(f)), u = wall[i].up; return b + 15 <= r.height - NORM.oben[0] + .1 ? b + u : b - u * .6; };
   const low = d => d && DEV[d.type].mount === 'floor' && !DEV[d.type].riser, onWall = p => p.dev && p.dev.edge != null;
   // An der Wand verläuft eine Stromleitung waagerecht in einer Installationszone, quer durch den Raum dagegen in der Decke
-  const runs = pts.slice(1).map((q, i) => {
-    const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+  const garden = Ga.hatGarten(f), runs = pts.slice(1).map((q, i) => {
+    const p = pts[i], mid = k => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k }), erde = l.z == null && garden ? Ga.imErdreich(f, l, mid(.5)) : null; if (erde != null) return [erde, erde, true];
     if (top && [.25, .5, .75].some(k => !inWall(f, mid(k)))) { const c = low(p.dev) || low(q.dev) ? 1 : (roomAt(f, mid(.5))?.height ?? H) - 1; return [c, c, true]; }
     if (top && l.z == null) for (const r of f.rooms) for (let e = 0; e < r.pts.length; e++) { const E = edge(r.pts, e), u = project(p, E), v = project(q, E); if (u.dn < -2 || v.dn < -2 || u.dn > NEAR + 1 || v.dn > NEAR + 1) continue; const lo = Math.min(u.off, v.off), hi = Math.max(u.off, v.off); if ((holes ??= wallHoles(f))[`${r.id}:${e}`]?.some(h => tooHigh(r, h) && h.x1 > lo + 1 && h.x0 < hi - 1)) return [r.height - 1, r.height - 1]; }
     const a = base(i), b = base(i + 1), k = onWall(p) && !onWall(q) ? b : onWall(q) && !onWall(p) ? a : null; if (k != null) return [k, k];

@@ -5,7 +5,7 @@ export const NORM = {
   schalter: 105, nass: 60, nassHoch: 225 // Schaltermitte höchstens, Abstand der Steckdosen zu Wanne und Dusche, Höhe des Bereichs
 };
 // Längster Weg bei 3 % Spannungsfall und 16 A, in m (ABB, Kabel- und Leitungsdimensionierung 10/2023); 5×6 mm² für 32 A, aus dem Wert für 5×2,5 umgerechnet
-export const REACH = { nym315: 17, nym325: 28, nym515: 17, nym525: 56, nym56: 67 };
+export const REACH = { nym315: 17, nym325: 28, nym515: 17, nym525: 56, nym56: 67, nyy315: 17, nyy325: 28, nyy525: 56 };
 /** Auf welcher Seite eines Lochs die senkrechte Zone liegt: einflügelige Türen nur an der Schlossseite (1 = rechts, -1 = links), sonst beidseitig (0). */
 export const lockDir = h => (h.o.type === 'tuer' || h.o.type === 'haustuer' ? (h.o.hinge ? -1 : 1) * (h.foreign ? -1 : 1) : 0);
 /** Senkrechte Zonen einer Wand: [{a, b, at}] neben Ecken, Türen und Fenstern; at ist das übliche Maß für die Leitung. */

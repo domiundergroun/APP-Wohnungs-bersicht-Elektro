@@ -6,7 +6,8 @@ export const CATS = {
   daten:   { name: 'Netzwerk',      color: '#1F7A4D' },
   wasser:  { name: 'Wasser',     color: '#1769B5' },
   heizung: { name: 'Heizung',    color: '#B3263A' },
-  geraet:  { name: 'Geräte und Möbel', color: '#4A5568' }
+  geraet:  { name: 'Geräte und Möbel', color: '#4A5568' },
+  garten:  { name: 'Garten', color: '#4C7A3A' } // gehört bei den Rechten zu „Geräte und Möbel“, siehe areaOf in abgleich.js
 };
 const D = {};
 const add = (id, cat, name, mount, w, d, h, z, sym, mesh, extra = {}) =>
@@ -51,6 +52,7 @@ add('rauch', 'strom', 'Rauchmelder', 'ceiling', 11, 11, 4, 0, '<circle cx="0" cy
 add('thermostat', 'strom', 'Raumthermostat', 'wall', 8, 2, 8, 150, box('ϑ', 34), 'thermostat');
 add('sprech', 'strom', 'Türsprechanlage', 'wall', 13, 3, 20, 145, '<rect x="-24" y="-34" width="48" height="64" rx="4"/><path d="M0 -34V-50M-12 -20H12M-12 -11H12"/><circle cx="0" cy="12" r="7"/>', 'intercom');
 add('klingel', 'strom', 'Klingel / Gong', 'wall', 12, 4, 12, 210, '<path d="M-26 6a26 26 0 0 1 52 0ZM0 -20V-50"/>', 'plate');
+add('gartendose', 'strom', 'Steckdosensäule Garten', 'floor', 14, 14, 35, 0, '<circle cx="0" cy="4" r="30"/><path d="M-16 12a16 16 0 0 1 32 0M0 -4V-16M-18 -4H18"/>', 'postsocket', { aussen: 1 });
 
 add('lampe', 'licht', 'Deckenlampe', 'ceiling', 40, 40, 12, 0, lamp, 'ceilinglamp', { light: 1 });
 add('pendel', 'licht', 'Pendelleuchte', 'ceiling', 36, 36, 90, 0, lamp + '<circle cx="0" cy="0" r="40"/>', 'pendant', { light: 1 });
@@ -59,6 +61,8 @@ add('spot', 'licht', 'Einbaustrahler', 'ceiling', 9, 9, 2, 0, '<circle cx="0" cy
 add('wandlampe', 'licht', 'Wandleuchte', 'wall', 14, 10, 20, 180, '<circle cx="0" cy="-12" r="24"/><path d="M-17 -29L17 5M17 -29L-17 5M0 -36V-50"/>', 'walllamp', { light: 1 });
 add('wandauslass', 'licht', 'Lampenanschluss Wand', 'wall', 8, 5, 8, 180, '<path d="M-17 -29L17 5M17 -29L-17 5M0 -12V-50"/>', 'bulb', { light: 1 });
 add('roehre', 'licht', 'Langfeldleuchte', 'ceiling', 120, 10, 7, 0, '<rect x="-48" y="-12" width="96" height="24"/><path d="M-36 0H36"/>', 'tube', { light: 1 });
+add('wegleuchte', 'licht', 'Wegleuchte', 'floor', 14, 14, 60, 0, lamp + '<path d="M0 32V48M-14 48H14"/>', 'bollard', { light: 1, aussen: 1 });
+add('gartenstrahler', 'licht', 'Gartenstrahler', 'floor', 12, 14, 25, 0, '<circle cx="0" cy="8" r="20"/><path d="M-14 -6L-26 -34M0 -12V-42M14 -6L26 -34"/>', 'gardenspot', { light: 1, aussen: 1 });
 
 add('lan', 'daten', 'Netzwerkdose', 'wall', 8, 1, 8, 30, box('LAN', 23), 'data', { n: 1 });
 add('lan2', 'daten', 'Netzwerkdose 2-fach', 'wall', 8, 1, 8, 30, box('2×LAN', 18), 'data', { n: 2 });
@@ -84,6 +88,7 @@ add('wmanschluss', 'wasser', 'Waschmaschinenanschluss', 'wall', 10, 8, 10, 90, t
 add('aussenhahn', 'wasser', 'Wasserhahn', 'wall', 6, 12, 8, 60, tap('', 'H'), 'valve', { tint: '#9AA3AD' });
 add('haupthahn', 'wasser', 'Hauptwasserhahn / Zähler', 'wall', 30, 12, 16, 80, box('m³', 26), 'meter');
 add('steigw', 'wasser', 'Deckendurchbruch Wasser und Heizung', 'floor', 12, 12, 1, 0, '<circle cx="0" cy="0" r="30"/><path d="M0 24V-24M-13 -9L0 -24L13 -9"/>', 'riser', { riser: 1 });
+add('gartenhahn', 'wasser', 'Wasserzapfsäule Garten', 'floor', 14, 14, 95, 0, '<circle cx="0" cy="0" r="28"/><path d="M0 -14C14 4 10 16 0 16S-14 4 0 -14Z"/>', 'posttap', { aussen: 1 });
 add('waschbecken', 'wasser', 'Waschbecken', 'wall', 60, 46, 16, 70, '<rect x="-50" y="-50" width="100" height="100" rx="18"/><ellipse cx="0" cy="8" rx="34" ry="28"/><circle cx="0" cy="-32" r="5"/>', 'basin', { real: 1 });
 add('wc', 'wasser', 'WC', 'wall', 38, 56, 42, 0, '<rect x="-46" y="-50" width="92" height="20"/><ellipse cx="0" cy="10" rx="44" ry="39"/>', 'wc', { real: 1 });
 add('dusche', 'wasser', 'Dusche', 'wall', 90, 90, 210, 0, '<rect x="-50" y="-50" width="100" height="100"/><path d="M-50 -50L50 50M50 -50L-50 50" opacity=".4"/><circle cx="0" cy="0" r="6"/>', 'shower', { real: 1 });
@@ -169,6 +174,41 @@ satz('spiegelschrank', 'Spiegelschrank', 'haenge', [['spiegel', 40], ['spiegel',
 
 M('klavier', 'Klavier', 'floor', 150, 60, 125, 0, full + ln('M-46 10H46V44H-46Z') + ln('M-30 10V30M-15 10V30M0 10V30M15 10V30M30 10V30'), 'piano', { dock: 1, farbe: '#1F2326' });
 M('auto', 'Auto', 'floor', 185, 450, 150, 0, rc(-50, -50, 100, 100, 18) + ln('M-40 -22Q0 -34 40 -22L34 -8H-34ZM-34 26H34L38 38Q0 44 -38 38ZM-34 -8V26M34 -8V26'), 'car', { farbe: '#5C7C94' });
+
+// ---- Außenbereich und Garten: stehen frei auf dem Gelände (room: null), Regeln und Flächen in garten.js ----
+// garten: flaeche = Fläche mit eigener Form (form), sockel = läuft ums ganze Haus, reihe = lang und schmal mit Griffen an den Enden, teil = einzelnes Stück. fest: dort läuft man nicht durch.
+const A = (id, name, garten, w, d, h, sym, mesh, extra = {}) => add(id, 'garten', name, 'floor', w, d, h, 0, sym, mesh, { real: 1, moebel: 1, ohneStrom: 1, aussen: 1, garten, ...extra });
+const krone = (n, r = 44, b = 9) => { let p = ''; for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n, e = (i + 1) * 2 * Math.PI / n, c = [Math.cos(a) * r, Math.sin(a) * r, Math.cos(e) * r, Math.sin(e) * r].map(v => v.toFixed(1)); p += `${i ? '' : `M${c[0]} ${c[1]}`}A${b * 1.6} ${b * 1.6} 0 0 1 ${c[2]} ${c[3]}`; } return `<path class="m" d="${p}Z"/>`; };
+A('rasen', 'Rasen', 'flaeche', 800, 600, 2, full, '', { farbe: '#8DB068' });
+A('terrasse_a', 'Terrasse', 'flaeche', 400, 300, 15, full, '', { platte: 'holz', farbe: '#C79F6B' });
+A('weg', 'Weg oder Hof', 'flaeche', 400, 120, 2, full, '', { platte: 'pflaster', farbe: '#A8ABA8' });
+A('beet', 'Beet', 'flaeche', 300, 100, 3, full, '', { platte: 'stauden', farbe: '#9A7B5C' });
+A('teich', 'Teich', 'flaeche', 300, 200, 2, full, '', { farbe: '#7DB4C8', fest: 1 });
+A('pool', 'Pool', 'flaeche', 600, 300, 3, full, '', { farbe: '#6CC4DD', fest: 1 });
+A('sockel', 'Haussockel', 'sockel', 100, 4, 30, rc(-50, -50, 100, 100) + rc(-34, -34, 68, 68, 0, '') + ln('M-50 0H-34M34 0H50M0 -50V-34M0 34V50'), '', { platte: 'putz', farbe: '#9A9C98' });
+A('stufen', 'Außentreppe', 'teil', 150, 60, 30, full + ln('M-50 -17H50M-50 17H50M0 40V-34M-8 -24L0 -36L8 -24'), 'gsteps', { platte: 'stein', farbe: '#B9BBB6' });
+A('hochbeet', 'Hochbeet', 'teil', 200, 90, 80, full + rc(-45, -40, 90, 80, 0, '') + el(-26, 0, 12, 22, '') + el(0, 0, 12, 22, '') + el(26, 0, 12, 22, ''), 'raisedbed', { platte: 'holz', farbe: '#B08A5E', fest: 1, eckig: 1 });
+A('mauer', 'Gartenmauer', 'reihe', 300, 24, 60, full + ln('M-25 -50V0M25 -50V0M-50 0H50M0 0V50'), 'gwall', { platte: 'stein', farbe: '#A9A79F', fest: 1 });
+A('zaun', 'Zaun', 'reihe', 400, 8, 120, full + ln('M-50 0H50'), 'fence', { platte: 'latten', farbe: '#A9774B', fest: 1 });
+A('gartentor', 'Gartentor', 'reihe', 100, 8, 120, rc(-50, -50, 12, 100) + rc(38, -50, 12, 100) + ln('M-38 0H38'), 'ggate', { platte: 'latten', farbe: '#A9774B' });
+A('hecke', 'Hecke', 'reihe', 400, 60, 150, rc(-50, -50, 100, 100, 6) + ln('M-50 -20Q-38 -44 -25 -20T0 -20T25 -20T50 -20M-50 24Q-38 0 -25 24T0 24T25 24T50 24'), 'hedge', { farbe: '#5E8A4A', fest: 1 });
+A('laubbaum', 'Laubbaum', 'teil', 400, 400, 550, krone(14) + el(0, 0, 5, 5, 'class="f"') + ln('M0 0L-22 -18M0 0L24 -12M0 0L6 28'), 'tree', { platte: 'gruen', farbe: '#7FA65E', over: 1, stamm: 15 });
+A('nadelbaum', 'Nadelbaum', 'teil', 260, 260, 600, '<path class="m" d="M0 -50L10 -22L35 -35L22 -10L50 0L22 10L35 35L10 22L0 50L-10 22L-35 35L-22 10L-50 0L-22 -10L-35 -35L-10 -22Z"/>' + el(0, 0, 5, 5, 'class="f"'), 'conifer', { farbe: '#4F7D5A', over: 1, stamm: 14 });
+A('strauch', 'Strauch', 'teil', 120, 120, 130, krone(9, 42, 13) + el(0, 0, 14, 14, ''), 'shrub', { platte: 'gruen', farbe: '#7FA65E', stamm: 25 });
+A('staude', 'Blumen', 'teil', 60, 60, 60, krone(7, 36, 14) + el(0, 0, 12, 12, 'class="f"'), 'flowers', { platte: 'lavendel', farbe: '#B49BC8' });
+A('gras', 'Ziergras', 'teil', 80, 80, 130, el(0, 0, 46, 46) + ln('M0 0L0 -46M0 0L33 -33M0 0L46 0M0 0L33 33M0 0L0 46M0 0L-33 33M0 0L-46 0M0 0L-33 -33'), 'grass', { farbe: '#B9B36E' });
+A('kuebel', 'Kübelpflanze', 'teil', 60, 60, 120, el(0, 0, 50, 50) + el(0, 0, 30, 30, '') + ln('M0 0L0 -28M0 0L26 12M0 0L-26 12'), 'tub_plant', { farbe: '#6B7378', fest: 1 });
+A('gartentisch', 'Gartentisch mit Stühlen', 'teil', 180, 190, 75, D.essgruppe.sym, 'group', { farbe: '#8A9AA0', eckig: 1 });
+A('lounge', 'Gartenlounge', 'teil', 220, 85, 70, seat(3), 'glounge', { farbe: '#8A9AA0', eckig: 1 });
+A('liege', 'Gartenliege', 'teil', 70, 200, 35, rc(-50, -50, 100, 100, 10) + ln('M-50 -12H50'), 'lounger', { farbe: '#E9E1D1', eckig: 1 });
+A('schirm', 'Sonnenschirm', 'teil', 300, 300, 250, '<path class="m" d="M0 -50L35 -35L50 0L35 35L0 50L-35 35L-50 0L-35 -35Z"/>' + ln('M0 -50V50M-50 0H50M-35 -35L35 35M35 -35L-35 35'), 'parasol', { farbe: '#E9E1D1', over: 1 });
+A('pergola', 'Überdachung', 'teil', 400, 300, 250, rc(-50, -50, 100, 100, 0, 'stroke-dasharray="5 3"') + ln('M-25 -50V50M0 -50V50M25 -50V50') + rc(-50, 44, 5, 6, 0, 'class="f"') + rc(45, 44, 5, 6, 0, 'class="f"'), 'pergola', { platte: 'lamellen', farbe: '#3C4347', over: 1, eckig: 1 });
+A('gartenhaus', 'Gartenhaus', 'teil', 250, 220, 240, full + ln('M-50 0H50M-14 50V36H14V50'), 'shed', { farbe: '#A9774B', fest: 1, eckig: 1 });
+A('grill', 'Grill', 'teil', 130, 60, 110, rc(-50, -50, 100, 100, 8) + el(0, 0, 22, 38, ''), 'grill', { farbe: '#3C4347', fest: 1 });
+A('feuerschale', 'Feuerschale', 'teil', 80, 80, 40, el(0, 0, 50, 50) + el(0, 0, 36, 36, '') + ln('M0 22C-16 14 -6 -2 0 -18C7 -4 16 12 0 22Z'), 'firebowl', { farbe: '#8B5E45', fest: 1 });
+A('sandkasten', 'Sandkasten', 'teil', 150, 150, 25, full + rc(-40, -40, 80, 80, 0, '') + '<circle cx="-16" cy="-10" r="2"/><circle cx="14" cy="4" r="2"/><circle cx="-4" cy="20" r="2"/><circle cx="18" cy="-22" r="2"/>', 'sandbox', { farbe: '#C79F6B', eckig: 1 });
+A('trampolin', 'Trampolin', 'teil', 305, 305, 250, el(0, 0, 50, 50) + el(0, 0, 41, 41, ''), 'trampoline', { farbe: '#3A6A74', fest: 1 });
+A('schaukel', 'Schaukel', 'teil', 240, 180, 215, ln('M-50 0H50M-50 -50V50M50 -50V50') + rc(-30, -7, 20, 14) + rc(10, -7, 20, 14), 'swing', { farbe: '#A9774B' });
 export const DEV = D;
 // Ohne Strom: kein Stromkreis, weder im Eigenschaftenfeld noch im Verteiler. Merkmal ohneStrom im Katalog, Wasseranschlüsse gehören von sich aus dazu.
 for (const id of ['treppe', 'steig', 'heizkoerper', 'fbh', 'erdung', 'lan', 'lan2', 'tae', 'sat', 'lautsprecher']) D[id].ohneStrom = 1;
@@ -199,6 +239,9 @@ export const LINES = {
   nym325: { name: 'Strom NYM-J 3×2,5', cat: 'strom', color: '#E8871E', top: 30, r: 0.6 },
   nym525: { name: 'Strom NYM-J 5×2,5', cat: 'strom', color: '#7A2E0E', top: 30, r: 0.8 },
   nym56:  { name: 'Strom NYM-J 5×6', cat: 'strom', color: '#8E2A5B', top: 30, r: 1 },
+  nyy315: { name: 'Erdkabel NYY-J 3×1,5', cat: 'strom', color: '#5B4B3A', top: 30, r: 0.7, erde: 1 },
+  nyy325: { name: 'Erdkabel NYY-J 3×2,5', cat: 'strom', color: '#45372A', top: 30, r: 0.8, erde: 1 },
+  nyy525: { name: 'Erdkabel NYY-J 5×2,5', cat: 'strom', color: '#2F2620', top: 30, r: 1, erde: 1 },
   cat7:   { name: 'Netzwerk Cat 7', cat: 'daten', color: '#1F9D5B', z: 15, dash: '10 5', r: 0.5 },
   tel:    { name: 'Telefon J-Y(St)Y', cat: 'daten', color: '#6B9E1F', z: 15, dash: '3 4', r: 0.4 },
   koax:   { name: 'Koax TV/SAT', cat: 'daten', color: '#0F766E', z: 15, dash: '10 4 2 4', r: 0.5 },

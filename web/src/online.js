@@ -44,7 +44,7 @@ export function setupOnline(app, ui) {
   app.may = s => !app.rec || (!!s && canEdit(perms(), kindOf[s.kind], ONE[kindOf[s.kind]] && M.byId(app.floor[s.kind], s.id)));
   app.mayNew = (k, type) => !app.rec || canEdit(perms(), k, { type });
   app.mayMeta = what => !app.rec || canEdit(perms(), 'meta', null, what);
-  app.sees = area => !app.rec || (perms()[area] ?? 0) > 0;
+  app.sees = area => !app.rec || (perms()[area === 'garten' ? 'geraet' : area] ?? 0) > 0;
   app.saveOnline = () => { const ok = cloud.store(app.rec); badge(); cloud.edited(app.rec); return ok; };
 
   // ---- Startseite ----

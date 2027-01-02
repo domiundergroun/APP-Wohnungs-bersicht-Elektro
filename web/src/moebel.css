@@ -3,3 +3,5 @@
 .mb-bar{display:flex;align-items:center;gap:2px;margin-bottom:8px}.mb-bar>span{flex:1;font-weight:600;font-size:15px}.mb-bar .btn{margin-left:6px;gap:5px}.mb-bar .btn .ic svg{width:18px;height:18px}
 .mb-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}.mb-chips button{flex:1 0 34px;min-height:40px;padding:0 2px;border:1px solid var(--line);border-radius:10px;font-weight:600;font-size:15px}.mb-chips [aria-pressed=true]{background:#FBE8DD;border-color:var(--or);color:var(--or2)}
 .mb-wide{margin-bottom:10px}.mb .sw{flex-wrap:wrap}
+/* Garten: Belag oder Art als Knöpfe mit Farbfeld */
+.ga-art{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.ga-art>span{flex:0 0 100%;font-size:14px;color:var(--mut)}.ga-art button{display:flex;align-items:center;gap:7px;min-height:42px;padding:0 12px 0 9px;border:1px solid var(--line);border-radius:10px;font-weight:600;font-size:15px}.ga-art i{width:18px;height:18px;border-radius:5px;border:1px solid #0002}.ga-art [aria-pressed=true]{background:#FBE8DD;border-color:var(--or);color:var(--or2)}

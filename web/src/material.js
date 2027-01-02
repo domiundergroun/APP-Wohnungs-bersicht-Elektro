@@ -61,7 +61,7 @@ export function clips(f, l) {
 const clampSize = n => (n <= 2 ? 2 : n <= 3 ? 3 : 5);
 /** Verbindungsklemmen: je Schalterdose, Abzweigdose und Leuchte eine für L, N und PE. So viele Adern, wie Leitungen ankommen, bei L und an Leuchten eine mehr. */
 function clamps(f, out) {
-  const n = new Map(); for (const l of f.lines) if (l.type.startsWith('nym') && !l.bau) l.pts.forEach((p, i) => { if (p.dev) add(n, p.dev, i && i < l.pts.length - 1 ? 2 : 1); });
+  const n = new Map(); for (const l of f.lines) if (/^ny[my]/.test(l.type) && !l.bau) l.pts.forEach((p, i) => { if (p.dev) add(n, p.dev, i && i < l.pts.length - 1 ? 2 : 1); });
   for (const d of f.devices) {
     if (d.bau) continue; const lamp = DEV[d.type].cat === 'licht', sw = !!DEV[d.type].sw || d.type === 'jalousie', c = Math.max(n.get(d.id) ?? 0, sw ? 2 : 1); if (!lamp && !sw && d.type !== 'dose') continue;
     for (const size of lamp ? [c + 1, c + 1, c + 1] : sw ? [c + 1, c, c] : [c, c, c]) add(out, size > 5 ? 8 : clampSize(size));
@@ -103,7 +103,7 @@ export function materialList(p) {
   let bare = 0, old = 0;
   for (const f of p.floors) {
     for (const [k, n] of frames(f)) add(frame, k, n); clamps(f, klem); const on = powered(f); bare += f.devices.filter(d => wantsPower(d) && !on.has(d.id)).length; old += f.devices.filter(d => d.bau).length;
-    for (const l of f.lines) if (!l.bau && l.type !== 'rohr' && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
+    for (const l of f.lines) if (!l.bau && l.type !== 'rohr' && !LINES[l.type].erde && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
   }
   put('Unterputzdosen', pcs(box, n => (n === DEEP ? 'bei Trockenbau als Hohlwanddose' : 'bei Trockenbau als Hohlwanddose, tief geht auch')));
   put('Steckdosen und Auslässe', pcs(group.s)); put('Schalter und Regler', pcs(group.w)); put('Netzwerk- und Antennendosen', pcs(group.d));

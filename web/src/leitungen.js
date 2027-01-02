@@ -15,7 +15,7 @@ const cores = c => { const m = /(\d+)\s*[×x]/.exec(c ?? ''); return m ? +m[1] :
 
 /** Entfernung aller Bauteile vom Verteiler entlang der gezeichneten Stromleitungen, auch auf anderen Stockwerken: id → { m: Länge, r: Summe aus Länge durch Querschnitt, mm: kleinster Querschnitt }. */
 function reach(floors, d) {
-  const holes = new Map(), at = f => holes.get(f) ?? holes.set(f, wallHoles(f)).get(f), mmOf = l => cableMm(LINES[l.type]?.name), adj = graph(floors, l => l.type.startsWith('nym') && !!mmOf(l) && l.bau !== 'weg');
+  const holes = new Map(), at = f => holes.get(f) ?? holes.set(f, wallHoles(f)).get(f), mmOf = l => cableMm(LINES[l.type]?.name), adj = graph(floors, l => /^ny[my]/.test(l.type) && !!mmOf(l) && l.bau !== 'weg');
   const out = new Map([[d.id, { m: 0, r: 0, mm: Infinity }]]), open = new Set([d.id]);
   while (open.size) { let n = null; for (const k of open) if (n == null || out.get(k).m < out.get(n).m) n = k; open.delete(n); const v = out.get(n);
     for (const e of adj.get(n) ?? []) { const len = e.l ? lineLength(e.f, { ...e.l, pts: e.l.pts.slice(e.a, e.b + 1) }, at(e.f)) / 100 : 0, mm = e.l ? mmOf(e.l) : Infinity, m = v.m + len; if (!out.has(e.to) || m < out.get(e.to).m - 1e-6) { out.set(e.to, { m, r: v.r + (e.l ? len / mm : 0), mm: Math.min(v.mm, mm) }); open.add(e.to); } } }

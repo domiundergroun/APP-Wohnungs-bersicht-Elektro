@@ -4,7 +4,7 @@
 import { CATS, DEV, OPEN, LINES } from './catalog.js';
 
 export const API = 1;
-export const AREAS = { raeume: 'Räume und Wände', oeffnungen: 'Türen und Fenster', strom: CATS.strom.name, licht: CATS.licht.name, daten: CATS.daten.name, wasser: CATS.wasser.name, heizung: CATS.heizung.name, geraet: CATS.geraet.name };
+export const AREAS = { raeume: 'Räume und Wände', oeffnungen: 'Türen und Fenster', strom: CATS.strom.name, licht: CATS.licht.name, daten: CATS.daten.name, wasser: CATS.wasser.name, heizung: CATS.heizung.name, geraet: 'Geräte, Möbel und Garten' };
 export const LEVELS = ['ausgeblendet', 'ansehen', 'bearbeiten']; // 0, 1, 2
 export const fullPerms = (lv = 2) => Object.fromEntries(Object.keys(AREAS).map(a => [a, lv]));
 
@@ -20,7 +20,7 @@ const GROUPS = {
   floor: { name: ['name'], ord: ['ord'] },
   room: { name: ['name'], pts: ['pts'], height: ['height'], floor: ['floor'], color: ['color'] },
   opening: { type: ['type'], pos: ['room', 'edge', 'off'], w: ['w'], hoch: ['h', 'sill'], hinge: ['hinge'], side: ['side'], bau: ['bau'] },
-  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'], teile: ['teile'], farbe: ['farbe'], platte: ['platte'], griff: ['griff'], stair: ['stair'], steig: ['steig'] },
+  device: { type: ['type'], pos: ['room', 'edge', 'off', 'x', 'y', 'rot'], hoch: ['z', 'hz'], w: ['w'], d: ['d'], h: ['h'], circuit: ['circuit'], note: ['note'], panel: ['rows', 'te'], bau: ['bau'], blind: ['blind'], teile: ['teile'], farbe: ['farbe'], platte: ['platte'], griff: ['griff'], stair: ['stair'], form: ['form'], steig: ['steig'] },
   line: { type: ['type', 'z'], pts: ['pts'], note: ['note'], bau: ['bau'], kabel: ['kabel'] },
   part: { type: ['type'], pos: ['panel', 'row', 'x'], w: ['w'], werte: ['poles', 'char', 'amp', 'ma', 'rcd'], marke: ['brand', 'art'], name: ['name'], text: ['text'], cable: ['cable'], note: ['note'] },
   wire: { ends: ['panel', 'a', 'b'], ader: ['ader', 'mm', 'kind'] },
@@ -31,7 +31,7 @@ const GROUPS = {
 export const groupsOf = k => GROUPS[k];
 // Später dazugekommene Felder (Gruppe und Feld heißen gleich) und wie sie in der Antwort des Servers unter can heißen. Ein älterer Server nennt sie nicht und verwirft sie.
 // Bis dahin schickt die App sie nicht und behält sie auf dem Handy. Dasselbe gilt für die Öffnungsart „wand“.
-const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen' };
+const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen', form: 'garten' };
 export const CAN = [...new Set(Object.values(LATE))];
 const isWall = (k, d) => k === 'opening' && d?.type === 'wand';
 const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };
@@ -40,7 +40,7 @@ const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { c
 // Bereich eines Objekts; 'eines' = es genügt das höchste Recht in irgendeinem Bereich; null = unbekannte Bauart (neuere App), dann zählt das niedrigste Recht aller Bereiche
 export function areaOf(k, d, group) {
   if (k === 'opening') return isWall(k, d) ? 'raeume' : 'oeffnungen';
-  if (k === 'device') return Object.hasOwn(DEV, d?.type) ? DEV[d.type].cat : null;
+  if (k === 'device') return Object.hasOwn(DEV, d?.type) ? (DEV[d.type].cat === 'garten' ? 'geraet' : DEV[d.type].cat) : null;
   if (k === 'line') return Object.hasOwn(LINES, d?.type) ? LINES[d.type].cat : null;
   if (k === 'part' || k === 'wire' || k === 'test') return 'strom';
   if (k === 'photo') return 'eines';
@@ -175,7 +175,7 @@ const CHECK = {
   floor: { name: v => str(v, 200), ord: int },
   room: { name: str, pts: v => Array.isArray(v) && v.length > 2 && v.length <= 500 && v.every(pt), height: v => num(v) && v >= 50 && v <= 2000, floor: v => str(v, 40), color: hex },
   opening: { type: v => Object.hasOwn(OPEN, v), room: v => ID.test(v), edge: int, off: num, w: pos, h: pos, sill: num, hinge: num, side: num, bau },
-  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one, teile, farbe: hex, platte: txt(20), griff: txt(20), stair, steig: v => ID.test(v) },
+  device: { type: v => str(v, 40), room: v => ID.test(v), edge: int, off: num, x: num, y: num, rot: num, z: num, hz: v => str(v, 20), w: pos, d: pos, h: pos, circuit: str, note: str, rows: whole(1, 20), te: whole(4, 60), bau, blind: one, teile, farbe: hex, platte: txt(20), griff: txt(20), stair, form: v => Array.isArray(v) && v.length > 2 && v.length <= 200 && v.every(pt), steig: v => ID.test(v) },
   line: { type: v => str(v, 40), z: num, pts: v => Array.isArray(v) && v.length > 1 && v.length <= 2000 && v.every(q => pt(q) && (q.dev == null || ID.test(q.dev))), note: str, bau, kabel: v => ID.test(v) },
   part: { panel: v => ID.test(v), row: whole(0, 19), x: v => min0(v) && v <= 60 && Number.isInteger(v * 2), type: txt(40), w: v => num(v) && v >= 0.5 && v <= 60, poles: txt(5), char: txt(5), amp: min0, ma: min0, rcd: txt(5), brand: txt(40), art: txt(60), name: str, text: str, cable: txt(40), note: str },
   wire: { panel: v => ID.test(v), a: end, b: end, ader: txt(5), mm: min0, kind: txt(5) },
@@ -190,6 +190,7 @@ export function clean(k, d) { // nur bekannte Felder mit gültigen Werten; null 
   if (k === 'device' && !(o.edge != null ? o.room && num(o.off) : num(o.x) && num(o.y))) return null;
   if (o.pts) o.pts = o.pts.map(q => ({ x: q.x, y: q.y, ...(q.dev ? { dev: q.dev } : {}) }));
   for (const e of ['a', 'b']) if (o[e]) o[e] = { p: o[e].p, k: o[e].k ?? '' };
+  if (o.form) o.form = o.form.map(q => ({ x: q.x, y: q.y }));
   if (o.teile) o.teile = o.teile.map(q => ({ k: q.k, w: q.w }));
   if (o.std) o.std = Object.fromEntries(['dose', 'schalter', 'arbeit', 'tuer', 'ecke'].map(s => [s, o.std[s]]));
   return o;

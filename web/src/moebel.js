@@ -2,7 +2,7 @@
 // Ein Bauteil mit „satz“ im Katalog trägt teile: [{ k: Art, w: Breite }] von links nach rechts (von vorn gesehen), dazu farbe, platte und griff. Fehlt etwas, gilt die Vorgabe aus catalog.js.
 // teile wird nie verändert, sondern immer ersetzt: Kopien eines Bauteils teilen sich die Liste.
 import { DEV } from './catalog.js';
-import { edge, onEdge, project, clamp, r1 } from './geom.js';
+import { edge, onEdge, project, clamp, r1 } from './geom.js'; import * as Ga from './garten.js';
 
 export const TEILE = {
   unter: { tuer: 'Tür', tuer2: 'Doppeltür', schub: 'Schubladen', auszug: 'Große Auszüge', offen: 'Offenes Regal', spuele: 'Spüle', herd: 'Herd mit Backofen', kochfeld: 'Kochfeld über Schubladen', spuelm: 'Geschirrspüler', ecke: 'Eckschrank' },
@@ -38,7 +38,7 @@ export function setBreite(d, w) {
 }
 /** Felder aus Dateien prüfen; Unbekanntes fällt weg. */
 export function saubereFelder(d) {
-  const t = DEV[d.type], o = {}; if (!t?.moebel) return o; if (t.farbe && /^#[0-9a-f]{6}$/i.test(d.farbe)) o.farbe = d.farbe;
+  const t = DEV[d.type], o = {}; if (t?.garten) return Ga.felder(d); if (!t?.moebel) return o; if (t.farbe && /^#[0-9a-f]{6}$/i.test(d.farbe)) o.farbe = d.farbe;
   if (!t.satz) return o; for (const k of ['platte', 'griff']) if (typeof d[k] === 'string' && /^[a-z0-9]{1,20}$/.test(d[k])) o[k] = d[k];
   if (Array.isArray(d.teile)) { const l = d.teile.slice(0, MAX_TEILE).filter(q => typeof q?.k === 'string' && /^[a-z0-9]{1,12}$/.test(q.k) && Number.isFinite(q.w) && q.w >= 5 && q.w <= 400).map(q => ({ k: q.k, w: q.w })); if (l.length) o.teile = l; } return o;
 }
@@ -82,7 +82,7 @@ export const griffHoehe = (d, q) => { const art = DEV[d.type].satz; return art =
 // ---------- Plan ----------
 const mix = (c, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * (1 - k) + 255 * k).toString(16).padStart(2, '0')).join('');
 /** Füllfarbe im Plan: helle Tönung, damit Symbole und Schrift lesbar bleiben. */
-export const planFarbe = d => mix(farbeVon(d) ?? '#FFFFFF', .62);
+export const planFarbe = d => DEV[d.type].garten ? Ga.planFarbe(d) : mix(farbeVon(d) ?? '#FFFFFF', .62);
 /** Symbol im Plan. Bei zusammengestellten Schränken aus den Elementen, sonst aus dem Katalog. */
 export function planSym(d) {
   const t = DEV[d.type]; if (!t.satz) return t.sym; const w = W(d), dd = D(d), sx = 100 / w, sy = 100 / dd, o = [`<rect x="-50" y="-50" width="100" height="100" ${t.over ? 'stroke-dasharray="5 3"' : 'class="m"'}/>`];

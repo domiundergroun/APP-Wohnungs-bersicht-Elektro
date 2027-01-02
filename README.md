@@ -118,6 +118,13 @@ Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mi
 - Technik (`web/src/etagen.js`): `floors` läuft von unten nach oben, `ord` hält die Reihenfolge für den Abgleich fest. Ein Durchbruch besteht aus zwei Bauteilen mit demselben `steig`, `z` ist die Höhe, bis zu der die Leitung auf diesem Stockwerk läuft. Jede Leitung gehört zu einem Stockwerk, Stücke eines Kabels tragen dasselbe `kabel`. `follow` führt nach jeder Bearbeitung die Gegenstücke nach.
 - Außenwände laufen außen gerade durch: Absätze und schmale Nuten bis 30 cm füllt die Wand aus (`straighten` in `geom.js`). Die Raummaße ändern sich dadurch nicht.
 
+## Haus und Begehen
+
+- „Modell“ zeigt das gewählte Stockwerk aufgeschnitten, „Haus“ alle Stockwerke mit Fassade und flachem Dach, „Begehen“ stellt einen mitten hinein.
+- Beim Begehen stehen alle Stockwerke. Man geht mit dem Steuerkreuz über die Treppen oder tippt eine Treppe an, dann geht es von selbst hinauf oder hinab. Türen öffnen sich beim Näherkommen, auch Haus-, Balkon- und Terrassentür. Das gewählte Stockwerk in der Kopfzeile geht mit.
+- Technik (`web/src/gehen.js`, ohne three): `buildWorld` sammelt Böden, Treppenstufen, Gelände und Wände aller Stockwerke, `stand` sagt, worauf man an einer Stelle steht oder dass es dort nicht weitergeht (Stufe über 32 cm, Abgrund über 45 cm, zu wenig Kopfhöhe), `walk` macht einen Schritt und gleitet an Hindernissen entlang, `stairWay` liefert den Weg über eine Treppe.
+- Ebenerdig ist das unterste Stockwerk, das nicht Keller oder Untergeschoss heißt (`groundFloor` in `etagen.js`).
+
 ## Ansichtsmodus
 Im Ansichtsmodus lässt sich nichts ändern. Ein angetippter Schalter oder eine Steckdose lässt alles leuchten, was über Leitungen damit verbunden ist (`connected` in `verbund.js`). Die Suche endet am Verteiler, sonst leuchtete die ganze Wohnung. Der Modus gilt nur auf dem Gerät und wird nicht gespeichert.
 

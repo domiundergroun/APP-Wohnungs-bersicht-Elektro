@@ -104,7 +104,8 @@ export function toPlan(f, d, L) { const p = devPos(f, d), c = Math.cos(p.rot), s
 export const onStair = (d, p) => { const q = shape(d); return (q.rund && Math.hypot(p.x, p.y) < q.rund.r) || q.steps.some(t => inside(p, t.pts)); };
 /** Öffnung in der Decke: überall dort, wo sonst weniger als 2 m Platz über den Stufen wäre. */
 export function wells(f, H = floorHeight(f)) {
-  const out = []; for (const d of f.devices) if (d.type === 'treppe' && d.bau !== 'weg') { const q = shape(d); if (q.s.h < H) continue; const L = q.steps.filter(t => t.z > H - 200).map(t => toPlan(f, d, t.pts)); if (L.length) out.push(...union(L).map(p => p.outer)); } return out;
+  const out = []; for (const d of f.devices) if (d.type === 'treppe' && (d.bau !== 'weg' || f.phase === 'alt')) { const q = shape(d); if (q.s.h < H) continue; const up = q.steps.filter(t => t.z > H - 200), L = up.map(t => toPlan(f, d, t.pts)), eye = ARTEN[q.s.art].e && q.s.e > 1 && q.s.e <= 60 && up.length && bbox(up.flatMap(t => t.inn)); if (eye) L.push(toPlan(f, d, [P(eye.x0, eye.y0), P(eye.x1, eye.y0), P(eye.x1, eye.y1), P(eye.x0, eye.y1)])); // das schmale Treppenauge bleibt auch oben offen
+    if (L.length) out.push(...union(L).map(p => p.outer)); } return out;
 }
 /** Fläche ohne die Öffnungen: [{outer, holes}]. */
 export const without = (pts, holes) => (holes.length ? difference(pts, holes) : [{ outer: pts, holes: [] }]);

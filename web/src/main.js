@@ -57,7 +57,7 @@ function snap() { app.undo.push(state()); if (app.undo.length > 80) app.undo.shi
 function edit(fn, keep) { snap(); const had = E.idsAll(app.project), was = E.before(app.project), f = app.floor, r = fn(f); if (!keep && B.isUmbau(app.project)) E.tagAll(app.project, had, app.stand); app.also = E.follow(app.project, was, f); refresh(); return r; }
 function refresh(sheet = true) { changed(); app.plan.render(); if (app.view === '3d') { app.v3.build(); app.v3.wake(); } if (sheet) drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw(); }
 function redraw() { // Stand hat sich durch andere geändert
-  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); app.v3.wake(); } drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw();
+  if (app.sel && !app.selected()) app.sel = null; app.plan.render(); if (app.view === '3d') { if (!app.floor.rooms.length) return setView('2d'); app.v3.curRoom = null; app.v3.build(); if (app.v3.mode === 'walk') app.v3.enterWalk(true); app.v3.wake(); } drawSheet(); bar(); panel.draw(); fotos.draw(); wall.draw();
 }
 function travel(a, b) { if (!app[a].length) return; app[b].push(state()); const fid = app.floor?.id; const q = app[a].pop(), [floors, std, umbau] = JSON.parse(q.s), r = online.rebase({ ...app.project, floors, std, umbau: umbau ?? undefined }, q.n); app.project.floors = r.floors; app.project.std = r.std; if (r.umbau) app.project.umbau = 1; else delete app.project.umbau; const at = app.project.floors.findIndex(f => f.id === fid); app.fi = at < 0 ? Math.min(app.fi, app.project.floors.length - 1) : at; if (app.sel && !app.selected()) app.sel = null; if (app.tool?.pts) app.tool.pts = []; refresh(); }
 
@@ -248,7 +248,7 @@ function open(p, rec = null) {
   fotos.close(); Object.assign(app, { project: p, rec, log: [], fi: 0, sel: null, tool: null, undo: [], redo: [], layers: {}, view: '2d', stand: 'alles', look: false, tray: null });
   root.className = 'ed'; root.onclick = null;
   root.innerHTML = `<header class="bar"><button class="ib" data-b="home" aria-label="Zurück zu den Projekten">${ic('back')}</button><button class="ttl" data-b="floors"><b></b><small></small></button><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button><button class="ib" data-b="cloud" hidden></button><button class="ib" data-b="look"></button><button class="ib" data-b="layers" aria-label="Ebenen">${ic('layers')}</button><button class="ib" data-b="export" aria-label="Exportieren">${ic('share')}</button></header>
-  <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
+  <div class="stage"><div id="s2"></div><div id="s3" hidden><div class="h3"><div class="seg"><button data-3="model">Modell</button><button data-3="haus">Haus</button><button data-3="walk">Begehen</button></div><button class="ib" data-3="night" aria-label="Tag oder Nacht">${ic('moon')}</button><button class="ib" data-3="lines" aria-label="Leitungen zeigen">${ic('route')}</button></div><div id="joy" aria-hidden="true"><i></i></div><div id="where"></div></div>
   <div class="seg vw"><button data-v="2d">Plan</button><button data-v="3d">3D</button></div><div class="seg st" role="group" aria-label="Bestand oder Umbau" hidden>${Object.entries(B.VIEWS).map(([k, n]) => `<button data-st="${k}">${n}</button>`).join('')}</div><div class="rochip"></div><div class="ur"><button class="ib" data-b="undo" aria-label="Rückgängig">${ic('undo')}</button><button class="ib" data-b="redo" aria-label="Wiederholen">${ic('redo')}</button></div><button class="fab" data-b="fit" aria-label="Alles zeigen">${ic('fit')}</button></div>
   <div id="hint"></div><div id="sheet"></div><nav id="dock">${DOCK.map(d => `<button data-d="${d.id}">${ic(d.icon)}<span>${d.name}</span></button>`).join('')}</nav><div id="toast" role="status"></div>`;
   app.plan = new Plan($('#s2'), app); app.v3 = new View3D($('#s3'), app);
@@ -261,7 +261,7 @@ function bar() {
   document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === app.view));
   $('.st').hidden = !B.isUmbau(app.project); document.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === app.stand));
   document.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === app.tray));
-  const v = app.v3; for (const [k, on] of [['model', v.mode === 'model'], ['walk', v.mode === 'walk'], ['night', v.night], ['lines', v.showLines]]) $(`[data-3=${k}]`).setAttribute('aria-pressed', on);
+  const v = app.v3; for (const [k, on] of [['model', v.mode === 'model'], ['haus', v.mode === 'haus'], ['walk', v.mode === 'walk'], ['night', v.night], ['lines', v.showLines]]) $(`[data-3=${k}]`).setAttribute('aria-pressed', on);
   $('#joy').hidden = $('#where').hidden = v.mode !== 'walk'; root.classList.toggle('v3', app.view === '3d'); root.classList.toggle('walk', app.view === '3d' && v.mode === 'walk');
   const l = $('[data-b=look]'); l.innerHTML = ic(app.look ? 'pen' : 'eye'); l.setAttribute('aria-label', app.look ? 'Bearbeiten' : 'Nur ansehen'); l.setAttribute('aria-pressed', app.look); $('.rochip').textContent = app.look ? 'Ansichtsmodus: Teil antippen' : 'Nur ansehen'; root.classList.toggle('look', app.look);
   hint(); rights();
@@ -385,8 +385,9 @@ app.dragMove = (d, a, b, thr) => {
   app.plan.render();
 };
 app.editEdge = i => { if (!app.may(app.sel)) return; const r = app.selected(), e = edge(r.pts, i); const f = dialog('Wandlänge', field('v', `Wand ${i + 1} von ${r.pts.length}`, m2(e.len), 'm') + '<p class="hint">Die anschließende Wand wird verschoben.</p>', g => { const v = parseMeters(g.elements.v.value); if (!v || v < 20 || v > 10000) return 'Bitte eine Länge in Metern eintragen, z. B. 4,25.'; const old = JSON.stringify(app.project.floors); let bad; edit(fl => { M.setEdgeLength(fl, r, i, v); bad = selfIntersects(r.pts) || area(r.pts) < 2500; }); if (bad) { app.undo.pop(); app.project.floors = JSON.parse(old); refresh(); return 'Mit dieser Länge überkreuzen sich Wände.'; } }, 'Übernehmen'); f.elements.v.select(); };
-app.onRoom = r => { const w = $('#where'); if (w) w.textContent = r.name; };
-app.nextFloor = () => { const n = app.project.floors.length; if (n < 2) return toast('Es gibt noch kein weiteres Stockwerk.'); setFloor((app.fi + 1) % n); toast(app.floor.name); };
+app.onRoom = (name, floor) => { const w = $('#where'); if (w) w.textContent = name + (floor && app.project.floors.length > 1 ? `, ${floor}` : ''); };
+// Beim Begehen über die Treppe oder beim Antippen im Haus: das Stockwerk wechselt, die Ansicht bleibt
+app.onFloor = i => { const had = app.sel; app.fi = i; app.sel = app.tool = null; drawSheet(); bar(); app.plan.fit(); if (had) { app.v3.build(); app.v3.wake(); } };
 function setFloor(i) { app.fi = i; app.sel = app.tool = null; drawSheet(); bar(); app.plan.fit(); if (app.view === '3d') { app.v3.curRoom = null; app.v3.lit = null; app.v3.build(); app.v3.mode === 'walk' ? app.v3.enterWalk(true) : app.v3.frame(); app.v3.wake(); } }
 function setView(v) {
   if (v === app.view) return; if (v === '3d' && !app.floor.rooms.length) return toast('Lege zuerst einen Raum an.');
@@ -521,7 +522,7 @@ function click(e) {
   const b = e.target.closest('button'); if (!b || b.closest('#dlg')) return; const d = b.dataset;
   if (d.mb) return moebel.click(d); if (d.v) return setView(d.v); if (d.st) return app.setStand(d.st);
   if (d.bau) { edit(() => B.setBau(app.selected(), d.bau)); if (!seen()) app.setStand('alles'); return; } if ('blind' in d) return edit(f => { const o = app.selected(); if (o.blind) delete o.blind; else o.blind = 1; });
-  if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter und Türen lassen sich antippen.'); } } return bar(); }
+  if (d[3]) { const v = app.v3; if (d[3] === 'night') v.setNight(!v.night); else if (d[3] === 'lines') { v.showLines = !v.showLines; v.build(); v.wake(); } else { app.sel = null; v.setMode(d[3]); drawSheet(); if (d[3] === 'walk' && !app.walkTip) { app.walkTip = 1; toast('Links gehen, mit dem Finger umsehen. Lichtschalter, Türen und Treppen lassen sich antippen.'); } } return bar(); }
   if (d.d) { if (app.tool) finishTool(); app.sel = null; app.tray = app.tray === d.d ? null : d.d; drawSheet(); bar(); return app.plan.render(); }
   if (d.sub) { app.sub[app.tray] = d.sub; return drawSheet(); }
   if (d.t === 'sockel') { if (!needRoom()) return; const n = Ga.sockel(app.floor) ?? edit(f => Ga.setzen(f, 'sockel')); return app.select({ kind: 'devices', id: n.id }); }

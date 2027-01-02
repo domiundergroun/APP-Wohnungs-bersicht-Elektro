@@ -115,7 +115,7 @@ Die Antwort enthält in `can` auch `"moebel"`. Alle Felder gehören zum Bauteil 
 
 Jedes Stück gehört weiter zu genau einer Etage, `pts[].dev` zeigt nur auf Bauteile derselben Etage. Der Server prüft nicht, ob es das Gegenstück gibt: Wird eine Etage, ein Durchbruch oder ein Leitungsstück gelöscht, bleibt das andere Ende stehen. Die App muss damit umgehen, auch weil jemand vielleicht nur eine der beiden Seiten bearbeiten darf.
 
-### Garten und Außenbereich (ab der nächsten Serverversion)
+### Garten und Außenbereich (ab Server 2.6.0)
 `can` enthält `"garten"`. Flächen wie Rasen, Terrasse und Beet haben das freiwillige Feld `form`: die Ecken als `[{ x, y }]` in cm um die Mitte, vor der Drehung. Es wird immer als Ganzes ersetzt. Fehlt es, ist die Fläche ein Rechteck aus `w` und `d`. Gartenteile gehören zum Bereich `geraet` und haben `room: null`. Dazu kommen die Leitungsarten `nyy315`, `nyy325` und `nyy525`. Der Server braucht den neuen `catalog.js`, bevor eine App diese Bauarten sendet.
 
 ### Fotos (ab Server 2.2.0)

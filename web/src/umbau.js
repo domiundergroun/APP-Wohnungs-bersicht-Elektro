@@ -5,7 +5,7 @@ import { edge, onEdge, project, inside, dist, clamp, r1, cutStrip } from './geom
 import { byId, uid, devPos, fitOff, OUTER } from './model.js';
 
 /** Ansichten eines Umbaus. */
-export const VIEWS = { alles: 'Alles', alt: 'Bestand', neu: 'Umbau' };
+export const VIEWS = { alles: 'Planung', alt: 'Jetzt', neu: 'Ergebnis' };
 export const KINDS = ['openings', 'devices', 'lines'];
 export const isWand = o => o.type === 'wand';
 /** Ist das Projekt ein Umbau? Angaben an einzelnen Teilen genügen, falls der Schalter am Projekt fehlt. */

@@ -24,12 +24,12 @@ export function setupPanel(app, ui) {
   // ---------- Öffnen und Anlegen ----------
   const all = () => (app.project?.floors ?? []).flatMap((f, i) => f.devices.filter(V.isPanel).map(d => ({ f, i, d })));
   /** Aus der Leiste: vorhandenen Verteiler öffnen, wählen oder den ersten anlegen. */
-  function start() {
-    const l = all(); if (!l.length) return create(); if (l.length === 1 && !app.mayNew('device', 'verteiler')) return go(l[0]);
+  function start(tab) {
+    const l = all(); if (!l.length) return create(); if (l.length === 1 && !app.mayNew('device', 'verteiler')) return go(l[0], tab); if (tab && l.length === 1) return go(l[0], tab);
     const dl = dialog('Verteiler', `<div class="menu">${l.map((x, i) => `<button type="button" data-i="${i}">${ic('panelbox')}<span>${esc(V.panelName(x.d))}<br><small>${esc([x.f.name, M.byId(x.f.rooms, x.d.room)?.name].filter(Boolean).join(', '))}</small></span><small>${V.partsOf(x.f, x.d.id).length} Bauteile</small></button>`).join('')}</div>${app.mayNew('device', 'verteiler') ? `<button type="button" class="btn wide" data-nw>${ic('plus')}Weiteren Verteiler anlegen</button>` : ''}`);
-    dl.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i != null) { closeDialog(); go(l[+b.dataset.i]); } if ('nw' in b.dataset) create(); };
+    dl.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i != null) { closeDialog(); go(l[+b.dataset.i], tab); } if ('nw' in b.dataset) create(); };
   }
-  function go({ i, d }) { if (app.fi !== i) setFloor(i); open(d.id); }
+  function go({ i, d }, tab) { if (app.fi !== i) setFloor(i); open(d.id); if (tab) { S.tab = tab; draw(true); } }
   const mount = on => `<label class="f"><span>Einbau</span><span class="in"><select name="flush"><option value="">Aufputz, Kasten vor der Wand<option value="1"${on ? ' selected' : ''}>Unterputz, Kasten in der Wand</select></span></label>`;
   function create() {
     if (!app.mayNew('device', 'verteiler')) return toast('Du darfst im Bereich Elektro nichts anlegen.');

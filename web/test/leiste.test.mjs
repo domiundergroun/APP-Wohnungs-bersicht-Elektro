@@ -1,5 +1,9 @@
-import { test } from 'node:test'; import assert from 'node:assert/strict'; import { DOCK } from '../src/leiste.js'; import { DEV, LINES, OPEN } from '../src/catalog.js';
-test('Vier Bereiche, und jedes Bauteil, jede Leitung und Öffnung ist genau einmal zu finden', () => {
-  assert.deepEqual(DOCK.map(d => d.name), ['Räume', 'Elektro', 'Wasser', 'Einrichtung']); const all = k => DOCK.flatMap(d => d.tabs.flatMap(t => t[k] || [])).sort();
+import fs from 'node:fs'; import { short } from '../src/leiste.js'; import { VORGABEN, vorgabe, MENU } from '../src/gliederung.js'; import { test } from 'node:test'; import assert from 'node:assert/strict'; import { DOCK } from '../src/leiste.js'; import { DEV, LINES, OPEN } from '../src/catalog.js';
+test('Fünf Bereiche, und jedes Bauteil, jede Leitung und Öffnung ist genau einmal zu finden', () => {
+  assert.deepEqual(DOCK.map(d => d.name), ['Räume', 'Elektro', 'Wasser', 'Einrichtung', 'Garten']); const all = k => DOCK.flatMap(d => d.tabs.flatMap(t => t[k] || [])).sort();
   assert.deepEqual(all('dev'), Object.keys(DEV).sort()); assert.deepEqual(all('line'), Object.keys(LINES).sort()); assert.deepEqual(all('open'), Object.keys(OPEN).filter(k => OPEN[k].kind !== 'wall').sort());
 });
+test('Jede Gruppe hat Namen und Symbol, kein Bereich zeigt mehr als acht Gruppen', () => { const ic = fs.readFileSync(new URL('../src/icons.js', import.meta.url), 'utf8'); for (const d of DOCK) { assert.ok(d.tabs.length <= 8, d.name); for (const t of d.tabs) assert.ok(t.name && ic.includes(`"${t.icon}":`), `${d.name}: ${t.name}`); } for (const r of MENU.flatMap(g => g.rows)) assert.ok(ic.includes(`"${r.icon}":`), r.name); });
+test('Lange Listen zeigen zuerst sechs, aufgeklappt acht; ein einzelnes Teil wird nie versteckt', () => { assert.deepEqual([3, 6, 7, 8, 20].map(n => short(n)), [3, 6, 7, 6, 6]); assert.deepEqual([8, 9, 10].map(n => short(n, true)), [8, 9, 8]); });
+test('Fertige Ansichten erkennt die App wieder, eine eigene Auswahl ist keine davon', () => { assert.equal(vorgabe({}), 'alles'); for (const k in VORGABEN) assert.equal(vorgabe({ masse: true, ...VORGABEN[k].layers }), k); assert.equal(vorgabe({ licht: false }), undefined); });
+test('Jeder Menüpunkt hat eine Handlung', () => { const m = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'); for (const r of MENU.flatMap(g => g.rows)) assert.ok(m.includes(`case '${r.b}'`), r.name); });

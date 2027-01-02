@@ -40,7 +40,7 @@ Der Kamera-Scan läuft auf den Google Play-Diensten für AR (ARCore), die von Go
 
 ## Aufbau
 - `web/`: Editor, 3D-Ansicht, Export und Online-Funktionen (JavaScript, three.js). `npm ci`, `npm test`, `npm run build`
-  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Reiter der unteren Leiste. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
+  - `cloud.js`: Anmeldung, Offline-Kopien, Abgleich ohne Oberfläche. `online.js`: Oberfläche dazu. `verwaltung.js`: Adminbereich. `vertrauen.js`: Adresse, Einladung und Prüfcode. `leiste.js`: Bereiche und Gruppen der unteren Leiste. `gliederung.js`: die Blätter „Ansicht“ und „Menü“. `abgleich.js`: Regeln zum Zusammenführen, gemeinsam mit dem Server benutzt. `update.js`: Suche nach neuen Versionen
   - `verteiler.js`: Bauteile, Hersteller, Verdrahtung und Prüfung des Verteilers, ohne Oberfläche. `verteilerui.js` und `verteilerbild.js`: Oberfläche und Zeichnung dazu. `verteilerfoto.js`: macht aus gelesenen Aufdrucken eine Anordnung
   - `pruefprotokoll.js`: Messwerte, Grenzwerte und Druckfassung des Prüfprotokolls, ohne Oberfläche. `pruefprotokollui.js`: Ansicht dazu
   - `verlegen.js`: verlegt Stromleitungen Raum für Raum an den Wänden und über die Decke, ohne Oberfläche. Wie hoch eine Leitung in 3D liegt, entscheidet `linePath3` in `model.js`
@@ -104,10 +104,16 @@ Mit Fotos ist die Projektdatei ein ZIP (`paket.js`): `projekt.json` und je Wand 
 
 Bauteile mit `ohneStrom: 1` in `catalog.js` bekommen keinen Stromkreis. Überall `hasCircuit` und `circuitOf` benutzen, nicht `d.circuit` direkt: In alten Projekten kann dort noch etwas stehen.
 
-## Bestand und Umbau
-Mit `umbau: 1` am Projekt unterscheidet der Plan Bestand (grau), „kommt weg“ (gelb, durchgekreuzt) und neu (rot). Der Zustand steht im Feld `bau` an Öffnungen, Bauteilen und Leitungen: `"alt"`, `"weg"`, ohne Feld ist das Teil neu. Die Ansichten „Alles“, „Bestand“ und „Umbau“ zeigen mit `phaseFloor` eine gefilterte Etage, gespeichert wird immer die ganze. Neue Teile bekommen den Zustand der gerade gezeigten Ansicht.
+## Gliederung der Oberfläche
+- **Unten:** fünf Bereiche (`DOCK`). Ein Tipp zeigt die Gruppen, der nächste die Teile. Aufgeklappt steht beides nebeneinander (`duo`). Lange Listen zeigen zuerst das Häufige, der Rest kommt mit „weitere anzeigen“ (`short`). Jedes Teil steht genau einmal in der Leiste, ein Test prüft das.
+- **Oben links:** „Jetzt“ und „Planung“. Beim ersten Tipp auf „Planung“ fragt die App, ob das Projekt ein Umbau wird. **Oben rechts:** „Plan“ und „3D“.
+- **Kopfzeile:** „Ansicht“ bestimmt, was zu sehen ist, samt „Nur ansehen“ und „Nur das Ergebnis der Planung“. „Menü“ enthält Hilfen, Prüfungen und Ausgaben (`MENU`). Neue Funktionen gehören in eine Gruppe oder ins Menü, nicht als Knopf auf den Plan.
+- **In 3D:** unten Ansehen, Begehen, Leitungen und Nacht, rechts das ganze Haus oder ein Stockwerk, beim Begehen auch der Garten.
 
-Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mit `bau: "weg"` nimmt deshalb ein Stück Wand in voller Höhe heraus, ohne `bau` kennzeichnet er eine neue Wand. Eine neue Wand teilt den Raum (`splitRoom`). Leitungen zu Bauteilen an einer entfernten Wand enden in der Ansicht „Umbau“ am letzten verbliebenen Bauteil.
+## Bestand und Umbau
+Mit `umbau: 1` am Projekt unterscheidet der Plan Bestand (grau), „kommt weg“ (gelb, durchgekreuzt) und neu (rot). Der Zustand steht im Feld `bau` an Öffnungen, Bauteilen und Leitungen: `"alt"`, `"weg"`, ohne Feld ist das Teil neu. Die Ansichten „Planung“ (`alles`), „Jetzt“ (`alt`) und „Ergebnis“ (`neu`) zeigen mit `phaseFloor` eine gefilterte Etage, gespeichert wird immer die ganze. Neue Teile bekommen den Zustand der gerade gezeigten Ansicht.
+
+Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mit `bau: "weg"` nimmt deshalb ein Stück Wand in voller Höhe heraus, ohne `bau` kennzeichnet er eine neue Wand. Eine neue Wand teilt den Raum (`splitRoom`). Leitungen zu Bauteilen an einer entfernten Wand enden in der Ansicht „Ergebnis“ am letzten verbliebenen Bauteil.
 
 `blind: 1` an einem Bauteil heißt: Verlauf der Leitung unbekannt. Die App verlegt dorthin nichts, und die Prüfung meldet die fehlende Leitung nicht. Hängt später eine Leitung daran, gilt das Feld nicht mehr. Die Materialliste zählt nur neue Teile. Ob eine Wand trägt, weiß die App nicht.
 
@@ -125,13 +131,13 @@ Schlitze werden nicht gespeichert, sondern aus den Leitungen berechnet (`slits`)
 
 ## Haus und Begehen
 
-- „Modell“ zeigt das gewählte Stockwerk aufgeschnitten, „Haus“ alle Stockwerke mit Fassade und flachem Dach, „Begehen“ stellt einen mitten hinein.
+- Ein gewähltes Stockwerk ist aufgeschnitten zu sehen, „Ganzes Haus“ zeigt alle Stockwerke mit Fassade und flachem Dach, „Begehen“ stellt einen mitten hinein.
 - Beim Begehen stehen alle Stockwerke. Man geht mit dem Steuerkreuz über die Treppen oder tippt eine Treppe an, dann geht es von selbst hinauf oder hinab. Türen öffnen sich beim Näherkommen, auch Haus-, Balkon- und Terrassentür. Das gewählte Stockwerk in der Kopfzeile geht mit.
 - Technik (`web/src/gehen.js`, ohne three): `buildWorld` sammelt Böden, Treppenstufen, Gelände und Wände aller Stockwerke, `stand` sagt, worauf man an einer Stelle steht oder dass es dort nicht weitergeht (Stufe über 32 cm, Abgrund über 45 cm, zu wenig Kopfhöhe), `walk` macht einen Schritt und gleitet an Hindernissen entlang, `stairWay` liefert den Weg über eine Treppe.
 - Ebenerdig ist das unterste Stockwerk, das nicht Keller oder Untergeschoss heißt (`groundFloor` in `etagen.js`).
 
 ## Garten und Außenbereich
-Der Garten gehört zu dem Stockwerk, auf dem er angelegt wird. „Garten anlegen“ unter Räume setzt in einem Schritt Rasen, Haussockel und eine Terrasse vor jede Terrassen- und Balkontür.
+Der Garten gehört zu dem Stockwerk, auf dem er angelegt wird. „Garten anlegen“ im Bereich Garten setzt in einem Schritt Rasen, Haussockel und eine Terrasse vor jede Terrassen- und Balkontür.
 
 - Höhen: Der Haussockel bestimmt, wie weit das Gelände unter dem Fußboden liegt, ohne Sockel sind es 30 cm. Terrassen, Beete und Pools haben eine eigene Anhöhung darüber. Was darauf steht, kommt mit. Die Außentreppe übernimmt Höhe und Richtung von der nächsten Kante.
 - Flächen haben im Feld `form` ihre Ecken um die Mitte, vor der Drehung. Fehlt es, ist die Fläche ein Rechteck aus `w` und `d`. Belag oder Art steht in `platte`.

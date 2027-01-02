@@ -284,6 +284,12 @@ export class View3D {
     }
     if (!p) return; this.pos = { x: p.x, y: p.y }; this.me = { ...this.pos, z, on: { z, i: fi } }; this.arrive();
   }
+  /** Beim Begehen hinaus in den Garten: vor die Terrassentür, sonst vor die Haustür, mit Blick aufs Haus. false, wenn es draußen keinen Platz gibt. */
+  goGarten() {
+    const w = this.world; if (!w?.G) return false; const ds = w.doors.filter(d => d.f === w.G.f && !neighbor(d.f, d.o)).sort((a, b) => (b.o.type === 'terrasse') - (a.o.type === 'terrasse'));
+    for (const d of ds) { const r = byId(d.f.rooms, d.o.room), e = edge(r.pts, d.o.edge % r.pts.length); for (const k of [420, 300, 200, 130]) { const p = onEdge(e, d.o.off, -k), t = stand(w, p, w.G.z, { out: true }); if (!t?.out) continue; this.guide = null; this.pos = { ...p }; this.me = { ...p, z: t.z, on: t }; this.yaw = Math.atan2(-e.n.x, -e.n.y); this.pitch = .02; this.arrive(); this.wake(); return true; } }
+    return false;
+  }
   roomAt(i, p) { return roomIn(this.world, i, p); }
   arrive() { this.feet = this.me.z; this.curRoom = this.spot = null; this.cur = -1; this.place(); }
   /** Kamera an die Füße hängen und melden, wo man ist. */

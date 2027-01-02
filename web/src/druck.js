@@ -35,12 +35,12 @@ function planSvg(f, rooms, layers, W, H, to, garten) {
 }
 /** Maßstabsleiste zum Nachmessen auf dem Ausdruck. */
 const ruler = s => { const m = s <= 30 ? 50 : s <= 50 ? 100 : s <= 100 ? 200 : 500, w = m / s * 10; return `<span class="ru"><i style="width:${w.toFixed(2)}mm"></i>${m / 100 === .5 ? '50 cm' : m / 100 + ' m'}</span>`; };
-const head = (p, f, title, s, key = '') => `<header>${key}<div><h1>${title}</h1><p>${esc(p.name)}, ${esc(f.name)}${f.phase ? `, ${f.phase === 'alles' ? 'Bestand und Umbau' : VIEWS[f.phase]}` : ''}</p></div><div class="ms"><b>Maßstab 1:${s}</b>${ruler(s)}</div></header>`;
+const head = (p, f, title, s, key = '') => `<header>${key}<div><h1>${title}</h1><p>${esc(p.name)}, ${esc(f.name)}${f.phase ? `, ${f.phase === 'alles' ? 'Planung mit Bestand' : VIEWS[f.phase]}` : ''}</p></div><div class="ms"><b>Maßstab 1:${s}</b>${ruler(s)}</div></header>`;
 function legend(f, rooms, layers, draus) {
   const ids = new Set(rooms.map(r => r.id)), dev = [...new Set(f.devices.filter(d => (ids.has(d.room) || (!d.room && rooms.length === f.rooms.length)) && (draus || DEV[d.type].cat !== 'garten') && visible(layers, DEV[d.type].cat)).map(d => d.type))].sort((a, b) => Object.keys(DEV).indexOf(a) - Object.keys(DEV).indexOf(b));
   const lin = layers.lines ? [...new Set(f.lines.filter(l => visible(layers, LINES[l.type].cat)).map(l => l.type))] : [];
   const key = (c, t) => `<li><svg width="22" height="22"><rect x="3" y="5" width="16" height="12" rx="2" fill="${c}"/></svg><span>${t}</span></li>`, dark = unknown(f);
-  const marks = [...(f.phase === 'alles' ? Object.values(BAU).map(b => key(b.color, b === BAU.neu ? 'Neu, Türen und Wände rot' : b.name)) : []), ...(f.devices.some(d => dark.has(d.id) && (ids.has(d.room) || !d.room) && visible(layers, DEV[d.type].cat)) ? ['<li><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="#17424D"/><text x="11" y="11" font-size="12" fill="#fff">?</text></svg><span>Leitungsverlauf unbekannt</span></li>'] : [])];
+  const marks = [...(f.phase === 'alles' ? Object.values(BAU).map(b => key(b.color, b === BAU.neu ? 'Neu' : b.name)) : []), ...(f.devices.some(d => dark.has(d.id) && (ids.has(d.room) || !d.room) && visible(layers, DEV[d.type].cat)) ? ['<li><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="#17424D"/><text x="11" y="11" font-size="12" fill="#fff">?</text></svg><span>Leitungsverlauf unbekannt</span></li>'] : [])];
   return [...marks, ...dev.map(t => `<li>${symbolSvg(t, CATS[DEV[t].cat].color, 22)}<span>${DEV[t].name}</span></li>`), ...lin.map(t => `<li><svg width="22" height="22"><path d="M1 11H21" stroke="${LINES[t].color}" stroke-width="2.5" stroke-dasharray="${LINES[t].dash || ''}"/></svg><span>${LINES[t].name}</span></li>`), ...(lin.length ? artLegend(f, f.lines.filter(l => visible(layers, LINES[l.type].cat))).map(([i, t]) => `<li>${i}<span>${t}</span></li>`) : [])];
 }
 function table(D, two) {

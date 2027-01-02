@@ -38,4 +38,4 @@ test('Accesspoints: PoE ohne Stromkreis, der andere sitzt in der Steckdose, Möb
   layPower(f); assert.equal(f.lines.length, 1); const names = materialList(p).groups.flatMap(g => g.items.map(i => i.name)).join('|'); assert.match(names, /Accesspoint unterputz/); assert.match(names, /Accesspoint Decke/); assert.match(names, /Accesspoint Wand/); assert.doesNotMatch(names, /Küche|Sofa|Kleider|Waschtisch|Bidet|Dunst|in Steckdose/);
   const ap = f.devices.find(d => d.type === 'wlan'); assert.ok(!Mb.hatNetz(f, ap)); f.lines.push({ id: 'c', type: 'cat7', note: '', pts: [{ x: 0, y: 0 }, { x: 1, y: 1, dev: ap.id }] }); assert.ok(Mb.hatNetz(f, ap));
 });
-test('Einrichtung ist nach Räumen sortiert', () => assert.deepEqual(DOCK.at(-1).tabs.map(t => t.name).slice(0, 6), ['Küche', 'Wohnen', 'Schlafen', 'Essen', 'Bad', 'Büro']));
+test('Einrichtung ist nach Räumen sortiert', () => assert.deepEqual(DOCK.find(d => d.id === 'ein').tabs.map(t => t.name).slice(0, 6), ['Küche', 'Wohnen', 'Schlafen', 'Essen', 'Bad', 'Büro']));

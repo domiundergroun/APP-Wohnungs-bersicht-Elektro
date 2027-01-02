@@ -124,13 +124,13 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     if (r.name) o.push(`<text x="${c.x}" y="${c.y - fs * 0.55}" font-size="${fs}" font-weight="600" fill="${INK}">${esc(r.name)}</text><text x="${c.x}" y="${c.y + fs * 0.55}" font-size="${fs * 0.82}" fill="#5B6B73">${fmt(area(r.pts) / 1e4, 1)} m²</text>`);
   }
   const draw = it => {
-    const { d, t } = it, col = mark && d.bau ? BAU[d.bau].color : CATS[t.cat].color, on = sel === d.id, k = S * .42;
+    const { d, t } = it, neu = mark && !d.bau && !t.riser, col = mark && (d.bau || !t.riser) ? BAU[d.bau ?? 'neu'].color : CATS[t.cat].color, on = sel === d.id, k = S * .42;
     const tag = (glow?.has(d.id) ? '' : mark && d.bau === 'weg' ? `<path d="M${-k} ${-k}L${k} ${k}M${-k} ${k}L${k} ${-k}" stroke="${BAU.weg.color}" stroke-width="2.4"/>` : '') + (dark.has(d.id) ? question(k * .95, k * .75, S * .2, -it.deg) : '');
     const S2 = t.satz ? { ...t, sym: planSym(d) } : t, fill = on ? '#FDE9DC' : planFarbe(d);
     const sc = t.real ? [it.w / 100, it.h / 100] : [S / 100, S / 100];
     const stair = t.id === 'treppe' && stairSvg(d, { deg: it.deg, fill: on ? '#FDE9DC' : '#fff', fs: clamp(12 / s, 11, 20) });
     const bg = t.real ? (t.id === 'fbh' || t.moebel || stair ? '' : `<rect x="${-it.w / 2}" y="${-it.h / 2}" width="${it.w}" height="${it.h}" fill="${on ? '#FDE9DC' : '#fff'}" opacity=".88" stroke="none"/>`)
-      : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>`;
+      : on ? `<circle r="${S * 0.62}" fill="#FDD9C2" stroke="#E2661F" stroke-width="2"/>` : `<circle r="${S * 0.42}" fill="${PAPER}" opacity=".75" stroke="none"/>${neu ? `<circle r="${S * .52}" fill="${BAU.neu.color}" opacity=".18" stroke="none"/>` : ''}`;
     if (glow) { const lit = glow.has(d.id), c = lit ? GLOW : col, R = S * (t.light ? 1 : .7); return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${c}" color="${c}" stroke-width="${lit ? 2.4 : 1.5}"${lit ? '' : ' opacity=".25"'}>${lit && !t.real ? `<circle r="${R}" fill="${t.light ? '#FFD23F' : GLOW}" opacity="${t.light ? .55 : .2}" stroke="none"/><circle r="${S * .46}" fill="#fff" opacity=".85" stroke="none"/>` : bg}${stair || sym(S2, it.deg, sc, fill)}${tag}</g>`; }
     return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${stair || sym(S2, it.deg, sc, fill)}${tag}</g>`;
   };
@@ -141,7 +141,8 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     const d = P(linePts(f, l));
     if (glow) { const lit = glow.has(l.id); if (lit) o.push(`<path class="ln" d="${d}" fill="none" stroke="${GLOW}" stroke-width="12" opacity=".22" stroke-linejoin="round" stroke-linecap="round"/>`); o.push(`<path class="ln" d="${d}" fill="none" stroke="${lit ? GLOW : t.color}" stroke-width="${lit ? 3.4 : 2}" stroke-linejoin="round"${lit ? '' : ' opacity=".18"'}/>`); continue; }
     if (sel === l.id) o.push(`<path class="ln" d="${d}" fill="none" stroke="#FFC9A6" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>`);
-    const c = mark && l.bau ? BAU[l.bau].color : t.color; if (mark && l.bau === 'weg') { art[2].push(`<path class="ln" d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-dasharray="3 5"/>`); continue; }
+    const wet = t.cat === 'wasser' || t.cat === 'heizung', c = mark && (l.bau || !wet) ? BAU[l.bau ?? 'neu'].color : t.color; // kalt, warm und Heizung bleiben unterscheidbar
+    if (mark && !l.bau) art[0].push(`<path class="ln" d="${d}" fill="none" stroke="${BAU.neu.color}" stroke-width="11" opacity=".18" stroke-linejoin="round" stroke-linecap="round"/>`); if (mark && l.bau === 'weg') { art[2].push(`<path class="ln" d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-dasharray="3 5"/>`); continue; }
     lineArt(d, l, { c, w: t.r > 1 ? 3 : 2, dash: t.dash, attr: 'class="ln"' }).forEach((h, i) => art[i].push(h));
   }
   o.push(...art.flat());

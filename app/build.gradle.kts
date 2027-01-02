@@ -8,7 +8,7 @@ val ks = Properties().apply { rootProject.file("keystore.properties").takeIf { i
 android {
     namespace = "de.raumstrom.app"
     compileSdk = 36
-    defaultConfig { applicationId = "de.raumstrom.app"; minSdk = 26; targetSdk = 36; versionCode = 18; versionName = "2.9.0"; ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }; if (project.hasProperty("emulator")) ndk { abiFilters += "x86_64" }
+    defaultConfig { applicationId = "de.raumstrom.app"; minSdk = 26; targetSdk = 36; versionCode = 19; versionName = "3.0.0"; ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }; if (project.hasProperty("emulator")) ndk { abiFilters += "x86_64" }
         testInstrumentationRunner = "de.raumstrom.app.ModelCheck" }
     signingConfigs {
         if (ks.isNotEmpty()) create("release") {

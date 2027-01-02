@@ -1,7 +1,7 @@
 {
-  "version": "2.9.0",
-  "code": 18,
-  "size": 45622780,
-  "sha256": "3c24ae669bb5dd5b8682a090536dca22e35ed5e9cb439783b424fb7b03fb4d59",
-  "notes": "- Treppen: gerade, mit Podest, gewendelt, Wendeltreppe und Raumspartreppe, mit Stufenhöhe, Stufentiefe, Stufenlänge, Geländer und Material. Die App prüft die Maße und zeigt das Treppenloch im oberen Stockwerk.\n- Viele neue Möbel, nach Räumen sortiert. Küchenzeilen, Schränke und Hängeschränke lassen sich Element für Element zusammenstellen.\n- WLAN-Accesspoints für die Steckdose und für PoE.\n- Stockwerke lassen sich umsortieren, und ein neues Stockwerk kann den Grundriss eines anderen übernehmen.\n- Leitungen laufen durch die Decke weiter ins nächste Stockwerk, mit Gesamtlänge.\n- Außenwände sind gerade gezeichnet, ohne Absätze.\n- Bauteile ohne Strom haben kein Feld „Stromkreis“ mehr."
+  "version": "3.0.0",
+  "code": 19,
+  "size": 45660280,
+  "sha256": "b457792d24c2fba6df1a242e392a0176ea3f8c8faa225b1ff4b97405fe7c14ee",
+  "notes": "- Neue, übersichtliche Gliederung: Unten wählst du erst die Gruppe, dann das Teil. Oben gibt es „Jetzt“ und „Planung“, dazu „Ansicht“ und „Menü“ für Norm prüfen, Materialliste, Drucken und mehr.\n- Garten: Rasen, Terrasse, Sockel, Hochbeet, Beete, Pflanzen, Zaun, Teich, Gartenmöbel, Außenstrom und Erdkabel.\n- Ganzes Haus in 3D: Du gehst über die Treppen durch alle Stockwerke und nach draußen.\n- Leitungen: Unterputz, Aufputz, im Kanal, im Rohr oder nur Leerrohr. Kabelschlitze erscheinen rot, mit Länge, Breite und Tiefe.\n- In der Planung ist alles Neue rot, auch Steckdosen und Leitungen.\n- Neue Treppen bleiben im Raum. Ist der Raum zu klein, weist die App darauf hin."
 }

@@ -1,11 +1,11 @@
 // Materialliste: leitet aus Plan und Verteilern ab, was einzukaufen ist. Reine Rechenlogik ohne Oberfläche.
 // Ergebnis ist eine Liste von Gruppen: [{ name, items: [{ name, qty, unit, hint }] }]. Mengen mit Reserve nennen das im Hinweis.
 import { DEV, CATS, LINES } from './catalog.js';
-import { materials, linePath3, byId } from './model.js';
+import { materials, linePath3, lineLength, byId } from './model.js';
 import { fmt } from './util.js';
 import { isPanel, isFlush, partsOf, wiresOf, pins, longName, rowsOf, teOf, circuits, feeds, feedOf, autoWire, panelName, blockOf, readSupply } from './verteiler.js';
 import { wantsPower, powered } from './verlegen.js';
-import { cableType } from './leitungen.js';
+import { hasSlit, slits, slitLength, wallRuns, lageOf, inhaltOf, pipeOf } from './verlegeart.js'; import { cableType } from './leitungen.js';
 
 const DEEP = 'Schalterdose unterputz, 60 mm, tief', FLAT = 'Schalterdose unterputz, 60 mm, flach';
 const SO = 'Steckdoseneinsatz Schutzkontakt mit Abdeckung', ROCK = 'Wippe 1-fach';
@@ -92,6 +92,16 @@ export function panelWiring(f, d) {
   return { own, wire, ferrules, twin, rails: rails.map(r => ({ te: Math.ceil(r.x1 - r.x0), ph: r.ph.size, mm: r.mm })), open };
 }
 
+/** Kabelkanal nach Zahl der Leitungen darin, übliche Größen. */
+const ductName = n => `Kabelkanal ${n <= 1 ? '15 × 15' : n <= 4 ? '30 × 30' : '40 × 60'} mm`;
+/** Rohre und Kanäle in cm. Liegen mehrere Leitungen nebeneinander in einem Kanal, zählt er einmal. Leere Rohre stehen schon bei den Leitungen. */
+function laying(f, tube, duct) {
+  const inDuct = l => !l.bau && lageOf(l) === 'kanal';
+  for (const l of f.lines) { if (l.bau || inhaltOf(l) === 'kabel') continue; const ap = lageOf(l) === 'ap', m = lineLength(f, l), size = `M${pipeOf(l)}`; if (l.type !== 'rohr') add(tube, `r ${ap ? 'Installationsrohr starr' : 'Installationsrohr flexibel'} ${size}`, m); if (ap) add(tube, `s Rohrschelle ${size}`, m); }
+  if (!f.lines.some(inDuct)) return; const on = wallRuns(f, inDuct); for (const q of on) add(duct, ductName(q.n), q.b - q.a);
+  // Was nicht an einer Wand liegt, zum Beispiel quer unter der Decke, zählt je Leitung
+  for (const l of f.lines.filter(inDuct)) { const free = lineLength(f, l) - wallRuns(f, x => x === l).reduce((s, q) => s + q.b - q.a, 0); if (free > 20) add(duct, ductName(1), free); }
+}
 export function materialList(p) {
   const m = materials(p), box = new Map(), group = { s: new Map(), w: new Map(), d: new Map(), l: new Map() }, frame = new Map(), clip = new Map(), klem = new Map(), notes = [], out = [];
   const put = (name, items) => items.length && out.push({ name, items }), pcs = (map, hint) => [...map].map(([name, qty]) => ({ name, qty, unit: 'Stück', hint: hint?.(name) ?? '' }));
@@ -100,10 +110,11 @@ export function materialList(p) {
     for (const [k, q] of Object.entries(u.parts)) add(g, k, q * n); if (u.box) add(box, u.box, n * (u.gangs || 1));
   }
   for (const [t, n] of Object.entries(m.dev)) if (isCee(t)) add(group.s, DEV[t].name, n);
-  let bare = 0, old = 0;
+  let bare = 0, old = 0; const cut = { up: 0, flat: 0 }, tube = new Map(), duct = new Map();
   for (const f of p.floors) {
     for (const [k, n] of frames(f)) add(frame, k, n); clamps(f, klem); const on = powered(f); bare += f.devices.filter(d => wantsPower(d) && !on.has(d.id)).length; old += f.devices.filter(d => d.bau).length;
-    for (const l of f.lines) if (!l.bau && l.type !== 'rohr' && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
+    for (const l of f.lines) if (!l.bau && inhaltOf(l) === 'kabel' && lageOf(l) !== 'kanal' && ['strom', 'daten'].includes(LINES[l.type].cat)) add(clip, l.type, clips(f, l));
+    const c = slitLength(slits(f)); cut.up += c.up; cut.flat += c.flat; laying(f, tube, duct);
   }
   put('Unterputzdosen', pcs(box, n => (n === DEEP ? 'bei Trockenbau als Hohlwanddose' : 'bei Trockenbau als Hohlwanddose, tief geht auch')));
   put('Steckdosen und Auslässe', pcs(group.s)); put('Schalter und Regler', pcs(group.w)); put('Netzwerk- und Antennendosen', pcs(group.d));
@@ -116,7 +127,8 @@ export function materialList(p) {
   // Die berechnete Zuleitung ist nicht gezeichnet, ihre Länge steht am Klemmblock
   const sup = new Map(); for (const f of p.floors) for (const d of f.devices) { const z = d.type === 'verteiler' && !d.bau && blockOf(f, d.id), len = z && readSupply(z).m; if (len > 0) add(sup, cableType(z.cable), len); }
   put('Leitungen', [...line(['strom', 'daten']), ...[...sup].map(([name, n]) => ({ name: `Zuleitung ${name}`, qty: spare(n), unit: 'm', hint: `berechnet für ${fmt(n, 1)} m, plus 10 %` }))]);
-  put('Befestigung und Verbindung', [...[...clip].map(([t, n]) => ({ name: `Nagelschelle für ${LINES[t].name.replace(/^(Strom|Netzwerk|Telefon) /, '')}`, qty: ten(n), unit: 'Stück', hint: 'alle 30 cm, senkrecht alle 40 cm, plus 10 %' })),
+  put('Rohre und Kanäle', [...[...tube].filter(([k]) => k[0] !== 's').map(([k, n]) => ({ name: k.slice(2), qty: spare(n / 100), unit: 'm', hint: `gezeichnet ${fmt(n / 100, 1)} m, plus 10 %` })), ...[...duct].map(([name, n]) => ({ name, qty: spare(n / 100), unit: 'm', hint: `gezeichnet ${fmt(n / 100, 1)} m, plus 10 %` }))]);
+  put('Befestigung und Verbindung', [...[...tube].filter(([k]) => k[0] === 's').map(([k, n]) => ({ name: k.slice(2), qty: ten(n / 50), unit: 'Stück', hint: 'alle 50 cm, Schätzung, plus 10 %' })), ...[...clip].map(([t, n]) => ({ name: `Nagelschelle für ${LINES[t].name.replace(/^(Strom|Netzwerk|Telefon) /, '')}`, qty: ten(n), unit: 'Stück', hint: 'alle 30 cm, senkrecht alle 40 cm, plus 10 %' })),
     ...[...klem].sort((a, b) => a[0] - b[0]).map(([k, n]) => ({ name: `Verbindungsklemme, ${k} Leiter`, qty: ten(n), unit: 'Stück', hint: 'Schätzung, plus 10 %' }))]);
 
   const parts = new Map(), wire = new Map(), fer = new Map(), twin = new Map(), rail = new Map(); let blank = 0, caps = 0, nRail = 0; const guess = [], gap = [], kept = [];
@@ -134,6 +146,7 @@ export function materialList(p) {
     ...num(twin).map(([mm, n]) => ({ name: `Zwillings-Aderendhülse 2 × ${mm2(mm)}`, qty: ten(n), unit: 'Stück', hint: `${n} Klemmen mit zwei Adern, plus 10 %` }))]);
   put('Wasser- und Heizungsleitungen', line(['wasser', 'heizung']));
   for (const [c, l] of rest) put(CATS[c].name, pcs(l));
+  if (cut.up + cut.flat > 1) notes.push(`Kabelschlitze: ${fmt((cut.up + cut.flat) / 100, 1)} m, davon ${fmt(cut.flat / 100, 1)} m waagerecht.`);
   if (old) notes.push('Gezählt ist nur, was neu dazukommt. Bestand und was wegkommt stehen nicht in der Liste.');
   if (kept.length) notes.push(`${kept.join(', ')}: gehört zum Bestand. Neue Bauteile darin stehen nicht in der Liste.`);
   if (bare) notes.push(`${bare} ${bare === 1 ? 'Bauteil hat' : 'Bauteile haben'} noch keine Stromleitung. Leitungen, Nagelschellen und Klemmen dafür fehlen in der Liste.`);

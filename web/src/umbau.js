@@ -1,6 +1,6 @@
 // Bestand und Umbau: was schon da ist (bau: 'alt'), was wegkommt ('weg') und was neu ist (ohne bau). Ohne Oberfläche.
 // Wandstücke, die wegkommen oder neu entstehen, sind Öffnungen der Art „wand“. Neue Wände entstehen, indem splitRoom einen Raum teilt.
-import { DEV, OPEN } from './catalog.js';
+import { DEV, OPEN } from './catalog.js'; import { canLay, plain } from './verlegeart.js';
 import { edge, onEdge, project, inside, dist, clamp, r1, cutStrip } from './geom.js';
 import { byId, uid, devPos, fitOff, OUTER } from './model.js';
 
@@ -29,10 +29,10 @@ export const canBlind = d => ['strom', 'licht', 'daten'].includes(DEV[d.type].ca
 /** Kennungen aller Bauteile mit unbekanntem Leitungsverlauf. Hängt eine Leitung daran, ist er bekannt. */
 export function unknown(f) { const on = new Set(f.lines.filter(l => l.bau !== 'weg').flatMap(l => l.pts.map(q => q.dev).filter(Boolean))); return new Set(f.devices.filter(d => d.blind && !on.has(d.id)).map(d => d.id)); }
 
-/** Neu angelegte Teile kennzeichnen: in der Ansicht Bestand sind sie Bestand, sonst neu. had: Kennungen vorher. */
+/** Neu angelegte Teile kennzeichnen: in der Ansicht Bestand sind sie Bestand, sonst neu, und neue Leitungen bekommen einen Kabelschlitz. had: Kennungen vorher. */
 export function tagNew(f, had, view) {
   const line = new Set(f.lines.flatMap(l => l.pts.map(q => q.dev)));
-  for (const k of KINDS) for (const o of f[k]) { if (had.has(o.id) || isWand(o)) continue; if (view === 'alt') { o.bau ??= 'alt'; if (k === 'devices' && canBlind(o) && !line.has(o.id)) o.blind = 1; } else { delete o.bau; if (k === 'devices') delete o.blind; } }
+  for (const k of KINDS) for (const o of f[k]) { if (had.has(o.id) || isWand(o)) continue; if (view === 'alt') { o.bau ??= 'alt'; if (k === 'devices' && canBlind(o) && !line.has(o.id)) o.blind = 1; } else { delete o.bau; if (k === 'devices') delete o.blind; if (k === 'lines' && !o.lage && canLay(o) && !plain.has(o)) o.schlitz = 1; } }
 }
 export const idsOf = f => new Set(KINDS.flatMap(k => f[k].map(o => o.id)));
 /** Stand eines Teils setzen. */

@@ -7,7 +7,7 @@ import { DEV, OPEN, LINES } from './catalog.js';
 import { byId, wallHoles, neighbor, devPos, linePath3, floorHeight, OUTER, SLAB } from './model.js';
 import { viewOf } from './umbau.js';
 import { wells, without } from './treppe.js';
-import { GLOW } from './verbund.js';
+import { slits, lageOf, inhaltOf, pipeOf, SLIT } from './verlegeart.js'; import { GLOW } from './verbund.js';
 import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js';
 import { floorMat } from './textures.js';
 
@@ -141,7 +141,7 @@ export class View3D {
       if (t.light) this.lamps.push({ glow, room: d.room, floor: active, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
       if (glow) this.mark(o, g, GLOW); else if (active && this.app.sel?.id === d.id) this.mark(o, g);
     }
-    if (this.showLines && L.lines !== false) this.lines(f, g);
+    if (L.lines !== false) { this.surface(f, g); if (this.showLines) { if (L.schlitze !== false) this.slits(f, g); this.lines(f, g); } }
     if (active) this.colliders(f);
   }
   mark(o, g, c = '#FF6A1A') { o.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o); b.expandByScalar(.02); const h = new THREE.Box3Helper(b, c); h.material.depthTest = false; h.renderOrder = 9; this.root.add(h); void g; }
@@ -184,6 +184,19 @@ export class View3D {
     const leaf = (hx, dir, L) => { const q = new THREE.Group(); q.position.set(hx, 0, zf); q.add(box(L - .6, h - 1, 4, mat, (dir * L) / 2, h / 2, 0), box(12, 2, 1.6, MAT.chrome, dir * (L - 12), 105, 5), box(12, 2, 1.6, MAT.chrome, dir * (L - 12), 105, -5), box(2, 2, 11, MAT.chrome, dir * (L - 7), 105, 0));
       if (o.type !== 'haustuer') q.add(box(L - 26, h - 34, 4.3, MAT.off, (dir * L) / 2, h / 2 + 2, 0)); const ang = -dir * side * 1.45; q.rotation.y = isOpen ? ang : 0; G.add(q); this.anims.push({ id: o.id, o: q, ang, to: q.rotation.y }); };
     if (o.type === 'tuer2') { leaf(-w / 2, 1, w / 2); leaf(w / 2, -1, w / 2); } else o.hinge ? leaf(w / 2, -1, w) : leaf(-w / 2, 1, w);
+  }
+  /** Was man später wirklich sieht: Kanäle, Rohre und Kabel auf der Wand. Im Modell halb durchsichtig, damit die Leitung darin erkennbar bleibt, dort auch Rohre in der Wand. */
+  surface(f, g) {
+    const by = { kanal: [], rohr: [], kabel: [] }, see = this.showLines, L = this.app.layers;
+    for (const l of f.lines) { const ap = lageOf(l) !== 'up', pipe = inhaltOf(l) !== 'kabel', k = lageOf(l) === 'kanal' ? 'kanal' : pipe ? 'rohr' : 'kabel'; if (L[LINES[l.type].cat] === false || (!ap && !(see && pipe)) || (see && k === 'kabel')) continue;
+      const p = linePath3(f, l).map(q => V(q.x, q.z, q.y)), s = k === 'kanal' ? .04 : k === 'rohr' ? pipeOf(l) / 1000 : .011;
+      for (let i = 1; i < p.length; i++) { const v = p[i].clone().sub(p[i - 1]), n = v.length(); if (n < .001) continue; const m = p[i].clone().add(p[i - 1]).multiplyScalar(.5), geo = k === 'kanal' ? new THREE.BoxGeometry(s, s, n + s) : new THREE.CylinderGeometry(s / 2, s / 2, n + s * .4, 10).rotateX(Math.PI / 2); by[k].push(geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.normalize())).translate(m.x, m.y, m.z)); } }
+    for (const [k, gs] of Object.entries(by)) { if (!gs.length) continue; const geo = mergeGeometries(gs); gs.forEach(x => x.dispose()); const o = this.own(geo, new THREE.MeshStandardMaterial({ color: k === 'kanal' ? '#F7F7F4' : k === 'rohr' ? '#8E989C' : '#B9BDBD', roughness: .55, ...(see ? { transparent: true, opacity: .55, depthWrite: false } : {}) }), g, { mat: 1, cast: !see }); o.renderOrder = see ? 7 : 0; o.raycast = () => {}; }
+  }
+  /** Kabelschlitze als rote Bahnen auf der Wand. */
+  slits(f, g) {
+    const Q = new Quads(); for (const q of slits({ ...f, lines: f.lines.filter(l => this.app.layers[LINES[l.type].cat] !== false) })) wallQuad(Q, edge(q.r.pts, q.i), q.up ? { x0: q.c0, x1: q.c1, z0: q.a, z1: q.b } : { x0: q.a, x1: q.b, z0: q.c0, z1: q.c1 }, .35);
+    if (Q.i.length) { const o = this.own(Q.geo(), new THREE.MeshStandardMaterial({ color: SLIT, roughness: .9, transparent: true, opacity: .45, depthWrite: false }), g, { mat: 1, cast: false }); o.renderOrder = 4; o.raycast = () => {}; }
   }
   lines(f, g) {
     const by = {}, glow = this.app.glow;

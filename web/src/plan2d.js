@@ -6,7 +6,7 @@ import { GLOW } from './verbund.js';
 import { isFlush } from './verteiler.js';
 import { esc, fmt, m2 } from './util.js';
 import { riserNames } from './etagen.js';
-import { allDims, pickedDims } from './masse.js'; import { planSym, planFarbe } from './moebel.js';
+import { lineArt, slits, slitPlan } from './verlegeart.js'; import { allDims, pickedDims } from './masse.js'; import { planSym, planFarbe } from './moebel.js';
 import { shape, stairSvg, onStair, wells } from './treppe.js';
 
 const INK = '#1E2F38', PAPER = '#FBFCFA';
@@ -111,6 +111,7 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     o.push(`<g class="op" transform="translate(${c.x} ${c.y}) rotate(${deg})" fill="none" stroke="${col}" stroke-width="1.4">${g}</g>`);
   }
   for (const w of wells) { const b = bbox(w), c = labelPoint(w), deg = b.h > b.w * 1.5 ? -90 : 0; o.push(`<g fill="none" stroke="#4A5568" stroke-width="1.3" class="op"><path d="${P(w)}Z" fill="#fff" fill-opacity=".7" stroke-dasharray="7 4"/><text x="${c.x}" y="${c.y}" font-size="${clamp(12 / s, 9, 20)}" fill="#4A5568" transform="rotate(${deg} ${c.x} ${c.y})">Treppe von unten</text></g>`); }
+  if (visible(layers, 'lines') && layers.schlitze !== false) o.push(slitPlan(slits({ ...f, lines: f.lines.filter(l => visible(layers, LINES[l.type].cat)) })));
   const items = layout(f, S, layers);
   // Raumnamen dorthin, wo möglichst nichts anderes gezeichnet ist
   const segs = visible(layers, 'lines') ? f.lines.filter(l => visible(layers, LINES[l.type].cat)).flatMap(l => { const q = linePts(f, l); return q.slice(1).map((p, i) => [q[i], p]); }) : [];
@@ -132,13 +133,16 @@ export function drawFloor(f, { s = 1, layers = {}, sel = null, dims = false, pri
     return `<g class="sy" transform="translate(${it.x} ${it.y}) rotate(${it.deg})" stroke="${on ? '#C24A0E' : col}" color="${on ? '#C24A0E' : col}" stroke-width="${t.real ? 1.2 : 1.5}">${bg}${stair || sym(S2, it.deg, sc, fill)}${tag}</g>`;
   };
   o.push(...items.filter(i => i.t.real).map(draw));
+  const art = [[], [], []]; // Kanäle und Rohre unter alle Kabel
   if (visible(layers, 'lines')) for (const l of glow ? [...f.lines].sort((a, b) => glow.has(a.id) - glow.has(b.id)) : f.lines) {
     const t = LINES[l.type]; if (!visible(layers, t.cat)) continue;
     const d = P(linePts(f, l));
     if (glow) { const lit = glow.has(l.id); if (lit) o.push(`<path class="ln" d="${d}" fill="none" stroke="${GLOW}" stroke-width="12" opacity=".22" stroke-linejoin="round" stroke-linecap="round"/>`); o.push(`<path class="ln" d="${d}" fill="none" stroke="${lit ? GLOW : t.color}" stroke-width="${lit ? 3.4 : 2}" stroke-linejoin="round"${lit ? '' : ' opacity=".18"'}/>`); continue; }
     if (sel === l.id) o.push(`<path class="ln" d="${d}" fill="none" stroke="#FFC9A6" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>`);
-    o.push(`<path class="ln" d="${d}" fill="none" stroke="${mark && l.bau ? BAU[l.bau].color : t.color}" stroke-width="${t.r > 1 ? 3 : 2}" stroke-linejoin="round"${mark && l.bau === 'weg' ? ' stroke-dasharray="3 5"' : t.dash ? ` stroke-dasharray="${t.dash}"` : ''}/>`);
+    const c = mark && l.bau ? BAU[l.bau].color : t.color; if (mark && l.bau === 'weg') { art[2].push(`<path class="ln" d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-dasharray="3 5"/>`); continue; }
+    lineArt(d, l, { c, w: t.r > 1 ? 3 : 2, dash: t.dash, attr: 'class="ln"' }).forEach((h, i) => art[i].push(h));
   }
+  o.push(...art.flat());
   o.push(...items.filter(i => !i.t.real).map(draw));
   if (print) for (const it of items) if (circuitOf(it.d)) o.push(`<text x="${it.x + it.p.n.x * S * .75}" y="${it.y + it.p.n.y * S * .75}" font-size="${Math.max(9, 1.9 * mm)}" font-weight="600" fill="${INK}">${esc(circuitOf(it.d))}</text>`);
   // Deckendurchbrüche: wohin sie führen

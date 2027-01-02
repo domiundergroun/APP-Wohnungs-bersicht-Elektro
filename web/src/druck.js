@@ -6,7 +6,7 @@ import { drawFloor, layout, symbolSvg, visible, CSS } from './plan2d.js';
 import { wallData, fitWall, wallKey, wallName, nearText, cm } from './wand.js';
 import { viewOf, unknown, VIEWS } from './umbau.js';
 import { isFlush } from './verteiler.js';
-import { riserNames } from './etagen.js';
+import { artLegend } from './verlegeart.js'; import { riserNames } from './etagen.js';
 import { esc, m2 } from './util.js';
 
 export const TRADES = { alles: { name: 'Alles' }, elektro: { name: 'Nur Elektro, Licht und Netzwerk', cats: ['strom', 'licht', 'daten'] }, wasser: { name: 'Nur Wasser und Heizung', cats: ['wasser', 'heizung'] } };
@@ -41,7 +41,7 @@ function legend(f, rooms, layers) {
   const lin = layers.lines ? [...new Set(f.lines.filter(l => visible(layers, LINES[l.type].cat)).map(l => l.type))] : [];
   const key = (c, t) => `<li><svg width="22" height="22"><rect x="3" y="5" width="16" height="12" rx="2" fill="${c}"/></svg><span>${t}</span></li>`, dark = unknown(f);
   const marks = [...(f.phase === 'alles' ? Object.values(BAU).map(b => key(b.color, b === BAU.neu ? 'Neu, Türen und Wände rot' : b.name)) : []), ...(f.devices.some(d => dark.has(d.id) && (ids.has(d.room) || !d.room) && visible(layers, DEV[d.type].cat)) ? ['<li><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="#17424D"/><text x="11" y="11" font-size="12" fill="#fff">?</text></svg><span>Leitungsverlauf unbekannt</span></li>'] : [])];
-  return [...marks, ...dev.map(t => `<li>${symbolSvg(t, CATS[DEV[t].cat].color, 22)}<span>${DEV[t].name}</span></li>`), ...lin.map(t => `<li><svg width="22" height="22"><path d="M1 11H21" stroke="${LINES[t].color}" stroke-width="2.5" stroke-dasharray="${LINES[t].dash || ''}"/></svg><span>${LINES[t].name}</span></li>`)];
+  return [...marks, ...dev.map(t => `<li>${symbolSvg(t, CATS[DEV[t].cat].color, 22)}<span>${DEV[t].name}</span></li>`), ...lin.map(t => `<li><svg width="22" height="22"><path d="M1 11H21" stroke="${LINES[t].color}" stroke-width="2.5" stroke-dasharray="${LINES[t].dash || ''}"/></svg><span>${LINES[t].name}</span></li>`), ...(lin.length ? artLegend(f, f.lines.filter(l => visible(layers, LINES[l.type].cat))).map(([i, t]) => `<li>${i}<span>${t}</span></li>`) : [])];
 }
 function table(D, two) {
   if (!D.items.length) return '<p class="no">An dieser Wand sind keine Bauteile eingezeichnet.</p>';

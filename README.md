@@ -111,6 +111,11 @@ Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mi
 
 `blind: 1` an einem Bauteil heißt: Verlauf der Leitung unbekannt. Die App verlegt dorthin nichts, und die Prüfung meldet die fehlende Leitung nicht. Hängt später eine Leitung daran, gilt das Feld nicht mehr. Die Materialliste zählt nur neue Teile. Ob eine Wand trägt, weiß die App nicht.
 
+## Verlegeart und Kabelschlitze
+Strom- und Netzwerkleitungen haben drei freiwillige Felder: `lage` (`"ap"` Aufputz, `"kanal"`, ohne Feld unterputz), `rohr: 1` (Kabel im Rohr) und `schlitz: 1` (Kabelschlitz nötig). Ein leeres Rohr ist die Leitungsart `rohr`. Passt etwas nicht zusammen, gilt zuerst `lage`: im Kanal zählen `rohr` und `schlitz` nicht, auf Putz nicht `schlitz`. Rechnen und Zeichnen stehen in `verlegeart.js`, das Eigenschaftenfeld in `verlegeartui.js`.
+
+Schlitze werden nicht gespeichert, sondern aus den Leitungen berechnet (`slits`): Nebeneinander liegende Leitungen teilen sich einen, Türen und Fenster bleiben frei. Breite mindestens 3 cm, Tiefe Leitung plus 5 mm, ohne Putz. Beim Umbau bekommt jede neue Leitung unter Putz von selbst einen, Bestand nie. Die Hinweise in der Wandansicht folgen den Grenzen für nachträgliche Schlitze ohne statischen Nachweis (DIN EN 1996-1-1/NA, Mauerwerk). Die Stärke einer Außenwand kennt die App nicht und prüft dort keine Tiefe. Die Materialliste zählt Rohre, Kanäle und Schellen.
+
 ## Stockwerke
 
 - Tippe oben auf den Namen des Stockwerks. Dort legst du Stockwerke an (ganz oben oder ganz unten), änderst die Reihenfolge und übernimmst den Grundriss eines anderen Stockwerks, entweder mit allen Räumen oder nur mit den Außenwänden.

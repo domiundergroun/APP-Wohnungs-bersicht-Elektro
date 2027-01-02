@@ -245,7 +245,7 @@ test('Messwerte: Server ohne diese Art nimmt sie der App nicht weg, ausgenommen 
 // ---- Bestand und Umbau ----
 // RS_ALT=<Ordner mit Stand 2.7.2> nimmt für die ältere Seite den echten alten Code, sonst einen Nachbau mit denselben Regeln.
 const ALT = process.env.RS_ALT, oldSync = ALT ? (await import(ALT + '/server/src/sync.js')).runSync : (db, who, body, t) => {
-  const LATE = ['bau', 'blind', 'umbau', 'teile', 'farbe', 'platte', 'griff', 'form', 'stair', 'ord', 'steig', 'kabel'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
+  const LATE = ['bau', 'blind', 'umbau', 'teile', 'farbe', 'platte', 'griff', 'form', 'stair', 'ord', 'steig', 'kabel', 'lage', 'rohr', 'schlitz'], bad = o => o.k === 'opening' && o.set?.type === 'wand', { can, ...res } = runSync(db, who, { ...body, ops: body.ops.filter(o => !bad(o)).map(o => (o.g ? { ...o, g: o.g.filter(g => !LATE.includes(g)) } : o)) }, t); void can;
   return { ...res, results: [...res.results, ...body.ops.filter(bad).map(o => ({ id: o.id, k: o.k, r: 'invalid', message: 'Eine Änderung war ungültig und wurde verworfen.' }))] };
 };
 const wand = (id, more = {}) => ({ id, type: 'wand', room: 'bad', edge: 1, off: 150, w: 300, h: 250, sill: 0, hinge: 0, side: 0, ...more });
@@ -322,4 +322,11 @@ test('Garten: Form kommt an, wartet bei älterem Server, Rechte wie Geräte und 
   a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.deepEqual(get(b), get(a)); assert.equal(get(b).room, null); assert.equal(A.stamp(a.state, a.p), 0);
   const g = w.mk('gina', { ...A.fullPerms(0), geraet: 2 }), s = w.mk('sven', { ...A.fullPerms(0), strom: 2 }); g.sync(); s.sync(); assert.ok(g.dev('g1')); assert.equal(g.line('e1'), undefined); assert.equal(s.dev('g1'), undefined); assert.ok(s.line('e1')); g.edit(() => (g.dev('g1').form[0].x = -250)); g.sync(); assert.equal(g.last.results.length, 0); b.sync(); assert.equal(get(b).form[0].x, -250);
   assert.deepEqual(A.clean('device', { type: 'rasen', x: 1, y: 1, form: form.map(q => ({ ...q, z: 1 })) }).form, form); for (const x of [[], form.slice(1), [1, 2, 3], [{ x: 1 }, ...form]]) assert.equal(A.clean('device', { type: 'rasen', x: 1, y: 1, form: x }), null);
+});
+
+test('Verlegeart: kommt an, lässt sich zurücknehmen, wartet bei älterem Server, Unsinn wird verworfen', () => {
+  const w = world(), a = phone(w, 'anna'), b = phone(w, 'ben'), get = c => (({ lage, rohr, schlitz }) => [lage, rohr, schlitz])(c.f.lines[0]); a.server = b.server = oldSync; a.sync(); b.sync();
+  a.edit(f => Object.assign(f.lines[0], { lage: 'ap', rohr: 1 })).sync(); b.sync(); assert.equal(a.last.results.length, 0); assert.deepEqual(get(a), ['ap', 1, undefined]); assert.deepEqual(get(b), [undefined, undefined, undefined]);
+  a.server = b.server = runSync; a.sync().sync(); b.sync(); assert.deepEqual(get(b), ['ap', 1, undefined]); b.edit(f => delete f.lines[0].lage); a.edit(f => (f.lines[0].schlitz = 1)); b.sync(); a.sync(); b.sync(); for (const c of [a, b]) assert.deepEqual(get(c), [undefined, 1, 1]); assert.equal(A.stamp(a.state, a.p), 0);
+  const l = { type: 'nym315', pts: [{ x: 1, y: 1 }, { x: 2, y: 1 }] }; for (const x of [{ lage: 'up' }, { lage: 1 }, { rohr: 2 }, { schlitz: true }]) assert.equal(A.clean('line', { ...l, ...x }), null); assert.equal(A.clean('line', { ...l, lage: 'kanal' }).lage, 'kanal');
 });

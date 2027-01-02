@@ -115,6 +115,16 @@ Die Antwort enthält in `can` auch `"moebel"`. Alle Felder gehören zum Bauteil 
 
 Jedes Stück gehört weiter zu genau einer Etage, `pts[].dev` zeigt nur auf Bauteile derselben Etage. Der Server prüft nicht, ob es das Gegenstück gibt: Wird eine Etage, ein Durchbruch oder ein Leitungsstück gelöscht, bleibt das andere Ende stehen. Die App muss damit umgehen, auch weil jemand vielleicht nur eine der beiden Seiten bearbeiten darf.
 
+### Verlegeart (ab Server 2.6.0)
+`can` enthält `"verlegung"`. Die Felder gehören zur Leitung:
+| Feld | Werte |
+|---|---|
+| `lage` | `"ap"` auf Putz, `"kanal"` im Kabelkanal, fehlt = unter Putz |
+| `rohr` | `1` = Kabel liegt im Rohr |
+| `schlitz` | `1` = Kabelschlitz nötig |
+
+Der Server prüft nur die einzelnen Werte. Passen sie nach gleichzeitigem Bearbeiten nicht zusammen, zählt `lage`: Im Kanal gelten `rohr` und `schlitz` nicht, auf Putz gilt `schlitz` nicht.
+
 ### Fotos (ab Server 2.2.0)
 Das Foto ist ein Objekt der Art `photo` in `floors[].photos` (`room`, `edge`, `note`, `at`, `w`, `h`) und läuft über den Abgleich. Es gehört zum Raum wie eine Tür. Sehen dürfen es alle im Projekt, bearbeiten alle mit mindestens einem Bereich auf „bearbeiten“: `canEdit(perms, 'photo')`. Kennt eine App `photo` nicht, kann sie einen Raum mit Fotos nicht löschen und bekommt einen Hinweis.
 

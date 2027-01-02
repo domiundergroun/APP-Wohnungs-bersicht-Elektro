@@ -16,6 +16,8 @@ export const riserFor = line => (['wasser', 'heizung'].includes(LINES[line].cat)
 
 // ---------- Reihenfolge ----------
 export const number = p => p.floors.forEach((f, i) => { f.ord = i; });
+/** Nummer des ebenerdigen Stockwerks: das unterste, das nicht nach Keller klingt. Gibt es nur Keller, das oberste. */
+export function groundFloor(p) { const i = p.floors.findIndex(f => !/keller|untergescho|souterrain|tiefgarage|\bug\b|\bkg\b/i.test(f.name)); return i < 0 ? p.floors.length - 1 : i; }
 /** Stockwerk um eine Stelle verschieben. dir: 1 = weiter nach oben. */
 export function moveFloor(p, i, dir) { const j = i + dir; if (!p.floors[j]) return false; [p.floors[i], p.floors[j]] = [p.floors[j], p.floors[i]]; number(p); return true; }
 export function addFloor(p, name, below = false) { const f = newFloor(name); below ? p.floors.unshift(f) : p.floors.push(f); number(p); return f; }

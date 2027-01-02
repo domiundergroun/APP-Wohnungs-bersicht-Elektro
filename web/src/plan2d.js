@@ -184,7 +184,7 @@ export class Plan {
   resized() {
     const W = this.host.clientWidth, H = this.host.clientHeight; if (!W || !H) return;
     const o = this.size, win = innerWidth !== this.win, kb = this.typing(), was = this.kb; this.kb = kb; this.size = [W, H]; this.win = innerWidth; if (!o) return this.render();
-    if (this.fitted && (win || (was && !kb && this.small))) return this.fit();
+    if (this.fitted && (win || (was && !kb && this.small))) return this.fit(this.nurHaus);
     if (kb && !was) this.back = { ...this.v }; else if (!kb && was && this.back) { this.v = this.back; this.back = null; } // Tastatur wieder zu: Ausschnitt wie vor dem Tippen
     if (win) { this.v.x += (W - o[0]) / 2; this.v.y += (H - o[1]) / 2; } this.reveal(); this.render();
   }
@@ -196,12 +196,15 @@ export class Plan {
     const p = k === 'rooms' ? centroid(o.pts) : k === 'lines' ? linePts(f, o)[0] : k === 'openings' ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off, 40 / v.s) : o.edge != null ? onEdge(edge(byId(f.rooms, o.room).pts, o.edge), o.off, 45 / v.s) : devPos(f, o); // mit den Maßlinien davor
     const x = v.x + p.x * v.s, y = v.y + p.y * v.s; v.x += clamp(x, 48, Math.max(48, W - 48)) - x; v.y += clamp(y, 84, Math.max(84, H - 72)) - y;
   }
-  fit() {
+  /** Ganze Ansicht einpassen. haus: ohne Garten, damit die Räume groß bleiben. */
+  fit(haus = false) {
     const f = this.app.floor, W = this.host.clientWidth, H = this.host.clientHeight; if (!W) return;
-    const all = Ga.alles(f, this.app.layers.garten !== false), b = all.length ? bbox(all) : { x0: 0, y0: 0, w: 600, h: 600 };
-    const s = clamp(Math.min((W - 40) / (b.w + 60), (H - 84) / (b.h + 60)), 0.12, 3);
-    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.small = this.typing(); this.back = null; this.size = [W, H]; this.win = innerWidth; this.render();
+    const ga = !haus && this.app.layers.garten !== false && Ga.umfeld(f).length > 0, all = Ga.alles(f, ga), b = all.length ? bbox(all) : { x0: 0, y0: 0, w: 600, h: 600 };
+    const s = clamp(Math.min((W - 40 - (ga ? 60 : 0)) / (b.w + 60), (H - 84 - (ga ? 40 : 0)) / (b.h + 60)), 0.12, 3);
+    this.v = { s, x: W / 2 - (b.x0 + b.w / 2) * s, y: H / 2 + 26 - (b.y0 + b.h / 2) * s }; this.fitted = true; this.nurHaus = haus; this.small = this.typing(); this.back = null; this.size = [W, H]; this.win = innerWidth; this.render();
   }
+  /** Der Knopf „Einpassen“: erst alles, beim nächsten Tippen nur das Haus. */
+  fitNext() { this.fit(!!this.fitted && !this.nurHaus && this.app.floor.rooms.length > 0 && Ga.umfeld(this.app.floor).length > 0); }
   render() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
     const { app, v } = this, f = app.vis; if (!f) return;

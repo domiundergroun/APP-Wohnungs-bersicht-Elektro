@@ -125,6 +125,14 @@ Wände ergeben sich aus den Räumen. Ein Eintrag `type: "wand"` in `openings` mi
 - Technik (`web/src/gehen.js`, ohne three): `buildWorld` sammelt Böden, Treppenstufen, Gelände und Wände aller Stockwerke, `stand` sagt, worauf man an einer Stelle steht oder dass es dort nicht weitergeht (Stufe über 32 cm, Abgrund über 45 cm, zu wenig Kopfhöhe), `walk` macht einen Schritt und gleitet an Hindernissen entlang, `stairWay` liefert den Weg über eine Treppe.
 - Ebenerdig ist das unterste Stockwerk, das nicht Keller oder Untergeschoss heißt (`groundFloor` in `etagen.js`).
 
+## Garten und Außenbereich
+Der Garten gehört zu dem Stockwerk, auf dem er angelegt wird. „Garten anlegen“ unter Räume setzt in einem Schritt Rasen, Haussockel und eine Terrasse vor jede Terrassen- und Balkontür.
+
+- Höhen: Der Haussockel bestimmt, wie weit das Gelände unter dem Fußboden liegt, ohne Sockel sind es 30 cm. Terrassen, Beete und Pools haben eine eigene Anhöhung darüber. Was darauf steht, kommt mit. Die Außentreppe übernimmt Höhe und Richtung von der nächsten Kante.
+- Flächen haben im Feld `form` ihre Ecken um die Mitte, vor der Drehung. Fehlt es, ist die Fläche ein Rechteck aus `w` und `d`. Belag oder Art steht in `platte`.
+- Draußen gehen auch Steckdosensäule, Wegleuchte, Gartenstrahler und Wasserzapfstelle. Erdkabel (NYY-J) liegen dort 60 cm tief. Strom- und Wasserteile stehen in der Materialliste, Gartenteile nicht.
+- Technik: `garten.js` rechnet (Höhen, Formen, Hindernisse, Zeichnung), `gartenui.js` ist das Eigenschaftenfeld, `garten3d.js` baut die Modelle. Beim Begehen kommen Höhe und Hindernisse aus `bodenHoehe` und `hindernisse`.
+
 ## Ansichtsmodus
 Im Ansichtsmodus lässt sich nichts ändern. Ein angetippter Schalter oder eine Steckdose lässt alles leuchten, was über Leitungen damit verbunden ist (`connected` in `verbund.js`). Die Suche endet am Verteiler, sonst leuchtete die ganze Wohnung. Der Modus gilt nur auf dem Gerät und wird nicht gespeichert.
 

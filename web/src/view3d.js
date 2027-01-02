@@ -9,7 +9,7 @@ import { viewOf } from './umbau.js'; import { groundFloor } from './etagen.js';
 import { buildWorld, facadeHoles, isDoor, stand, walk, floorOf, roomIn, stairWay } from './gehen.js';
 import { wells, without, shape, toPlan } from './treppe.js';
 import { GLOW } from './verbund.js';
-import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js';
+import { buildDevice, box, MAT } from './meshes3d.js'; import './moebel3d.js'; import { buildGarten } from './garten3d.js'; import { hatGarten, gartenEtage, gelaende, loecher, standHoehe, umfeld, bodenHoehe, hindernisse } from './garten.js';
 import { floorMat } from './textures.js';
 
 const V = (x, y, z) => new THREE.Vector3(x / 100, y / 100, z / 100);
@@ -94,7 +94,7 @@ export class View3D {
   dispose() { this.root.traverse(o => { if (o.userData.own) { o.geometry?.dispose(); if (o.material && o.userData.mat) o.material.dispose(); } }); this.root.clear(); }
   build() {
     this.dispose(); this.anims = []; this.roomMats = {}; this.lamps = []; this.groups = [];
-    const p = this.app.project, ai = p.floors.indexOf(this.app.floor), fs = p.floors.map(f => viewOf(p, f, this.app.stand === 'alt' ? 'alt' : 'neu')), gi = (this.gi = groundFloor(p)); let base = 0, below = []; this.bases = []; // „Alles“ zeigt in 3D den Stand nach dem Umbau
+    const p = this.app.project, ai = p.floors.indexOf(this.app.floor), fs = p.floors.map(f => viewOf(p, f, this.app.stand === 'alt' ? 'alt' : 'neu')), ga = gartenEtage(p), gi = (this.gi = ga < 0 ? groundFloor(p) : ga); let base = 0, below = []; this.bases = []; // „Alles“ zeigt in 3D den Stand nach dem Umbau
     fs.forEach((f, i) => {
       this.bases.push(base); const last = i === fs.length - 1, up = last ? [] : wells(f);
       if (this.whole || i <= ai) { const g = new THREE.Group(); g.position.y = base / 100; this.root.add(g); this.groups[i] = g; this.buildFloor(f, g, i, below, up, last ? [] : outerRings(fs[i + 1].rooms, OUTER)); }
@@ -104,12 +104,13 @@ export class View3D {
     this.light();
   }
   /** Gelände für das Begehen: Höhe an einer Stelle und Hindernisse, in cm zum Fußboden des ebenerdigen Stockwerks. */
-  outdoor() { return { z: () => -SLAB, segs: [] }; }
+  outdoor(f) { return this.garten(f) ? { z: p => bodenHoehe(f, p), segs: hindernisse(f) } : { z: () => -SLAB, segs: [] }; }
+  garten(f) { return !!f && this.app.layers.garten !== false && hatGarten(f); }
   /** Bodenscheibe in Geländehöhe, mit Loch unter dem Haus. Wird ein Keller für sich angesehen, liegt sie unter ihm. */
   soil(fs, ai) {
-    const g = this.whole || ai >= this.gi ? this.gi : 0, rings = outerRings(fs[g].rooms, OUTER), b = rings.length ? bbox(rings.flat()) : { x0: 0, y0: 0, w: 0, h: 0 }, c = { x: b.x0 + b.w / 2, y: b.y0 + b.h / 2 }, Q = new Quads();
-    for (const a of without(Array.from({ length: 48 }, (_, i) => ({ x: c.x + 9000 * Math.cos(i * Math.PI / 24), y: c.y + 9000 * Math.sin(i * Math.PI / 24) })), g ? rings : [])) Q.poly(a.outer, a.holes, 0, true);
-    const old = this.ground.geometry; this.ground.geometry = Q.geo(); old.dispose(); this.ground.position.y = this.bases[g] / 100 - (SLAB + .6) / 100;
+    const g = this.whole || ai >= this.gi ? this.gi : 0, rings = outerRings(fs[g].rooms, OUTER), b = rings.length ? bbox(rings.flat()) : { x0: 0, y0: 0, w: 0, h: 0 }, c = { x: b.x0 + b.w / 2, y: b.y0 + b.h / 2 }, Q = new Quads(), ga = g === this.gi && this.garten(fs[g]);
+    for (const a of without(Array.from({ length: 48 }, (_, i) => ({ x: c.x + 9000 * Math.cos(i * Math.PI / 24), y: c.y + 9000 * Math.sin(i * Math.PI / 24) })), ga ? [...rings, ...loecher(fs[g])] : g ? rings : [])) Q.poly(a.outer, a.holes, 0, true);
+    const old = this.ground.geometry; this.ground.geometry = Q.geo(); old.dispose(); this.ground.position.y = (this.bases[g] + (ga ? gelaende(fs[g]) : -SLAB) - .6) / 100;
     if (this.mode === 'walk') for (let i = 0; i < g; i++) { // Erdreich vor den Kellerfenstern
       const E = new Quads(); for (const r of outerRings(fs[i].rooms, OUTER)) { const o = offsetPoly(r, 45); o.forEach((_, k) => { const e = edge(o, k); wallQuad(E, e, { x0: 0, x1: e.len, z0: -SLAB, z1: floorHeight(fs[i]) - 1 }); }); }
       if (E.i.length) this.own(E.geo(), this.earthMat ??= new THREE.MeshStandardMaterial({ color: '#7A6350', roughness: 1 }), this.groups[i], { cast: false });
@@ -137,7 +138,7 @@ export class View3D {
     }
     if (!walk) { const cap = new Quads(); wallArea(f.rooms, OUTER, f.openings.filter(o => o.type === 'wand').map(o => this.gap(f, o))).forEach(a => cap.poly(a.outer, a.holes, H, true)); if (cap.i.length) this.own(cap.geo(), this.capMat ??= new THREE.MeshStandardMaterial({ color: '#33474F', roughness: .8 }), g, { cast: false }); }
     // Bodenplatte unter den Wänden, damit Türschwellen und Außenkanten sauber schließen
-    const band = new Quads(), skin = walk && i !== this.gi; outerRings(f.rooms, OUTER).forEach(r => { for (const a of without(walk ? offsetPoly(r, -1) : r, below)) base.poly(a.outer, a.holes, -1, true); r.forEach((_, i) => { const e = edge(r, i); wallQuad(skin ? band : base, e, { x0: 0, x1: e.len, z0: skin ? -SLAB - 1 : -SLAB, z1: skin ? .5 : walk ? 0 : -1 }, 0, { x: -e.n.x, y: -e.n.y }); }); });
+    const band = new Quads(), skin = walk && i !== this.gi, fuss = i === this.gi && this.garten(f) ? Math.min(-SLAB, gelaende(f) - 5) : -SLAB; outerRings(f.rooms, OUTER).forEach(r => { for (const a of without(walk ? offsetPoly(r, -1) : r, below)) base.poly(a.outer, a.holes, -1, true); r.forEach((_, i) => { const e = edge(r, i); wallQuad(skin ? band : base, e, { x0: 0, x1: e.len, z0: skin ? -SLAB - 1 : fuss, z1: skin ? .5 : walk ? 0 : -1 }, 0, { x: -e.n.x, y: -e.n.y }); }); });
     for (const w of below) w.forEach((_, i) => { const e = edge(w, i); wallQuad(base, e, { x0: 0, x1: e.len, z0: -SLAB, z1: 0 }); }); // Rand des Treppenlochs
     if (base.i.length) this.own(base.geo(), this.baseMat ??= new THREE.MeshStandardMaterial({ color: '#8C8A82', roughness: .8 }), g); if (band.i.length) this.own(band.geo(), this.shellMat ??= new THREE.MeshStandardMaterial({ color: '#E8E2D4', roughness: .95 }), g);
     if (walk) { // Dach nur als Schattenwerfer, sonst scheint die Sonne durch die Fugen
@@ -151,11 +152,12 @@ export class View3D {
     this.revMat ??= new THREE.MeshStandardMaterial({ color: '#F3F1EA', roughness: .85, side: THREE.DoubleSide });
     if (trim.i.length) this.own(trim.geo(), this.trimMat, g, { cast: false }); if (rev.i.length) this.own(rev.geo(), this.revMat, g);
     const L = this.app.layers;
+    if (this.garten(f)) buildGarten(f, g, { walk, sel: active && !this.app.glow ? this.app.sel?.id : null, glow: active ? this.app.glow : null });
     for (const d of f.devices) {
       const t = DEV[d.type]; if (L[t.cat] === false || t.garten) continue;
-      const glow = active && this.app.glow?.has(d.id), lm = t.light ? this.lampOff.clone() : null, o = buildDevice(d, lm), p = devPos(f, d), rm = byId(f.rooms, d.room), h = rm?.height ?? H;
-      o.position.copy(V(p.x, t.mount === 'ceiling' ? h : t.riser ? (d.z > 0 ? h - .8 : 0) : t.mount === 'floor' ? 0 : d.z, p.y)); o.rotation.y = -p.rot; o.userData.pick = { kind: 'devices', id: d.id }; g.add(o);
-      if (t.light) this.lamps.push({ glow, room: d.room, floor: active, i, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
+      const glow = active && this.app.glow?.has(d.id), lm = t.light ? this.lampOff.clone() : null, o = buildDevice(d, lm), p = devPos(f, d), rm = byId(f.rooms, d.room), h = rm?.height ?? H, y0 = d.room || d.edge != null || t.mount !== 'floor' ? 0 : this.garten(f) ? standHoehe(f, d) : 0;
+      o.position.copy(V(p.x, t.mount === 'ceiling' ? h : t.riser ? (d.z > 0 ? h - .8 : 0) : t.mount === 'floor' ? y0 : d.z, p.y)); o.rotation.y = -p.rot; o.userData.pick = { kind: 'devices', id: d.id }; g.add(o);
+      if (t.light) this.lamps.push({ glow, room: d.room, floor: active, i, mat: lm, at: V(p.x + (t.mount === 'wall' ? p.n.x * 25 : 0), (t.mount === 'ceiling' ? h - (d.type === 'pendel' ? 95 : 25) : t.mount === 'floor' && t.aussen ? y0 + t.h + 12 : d.z) + (g.position.y * 100), p.y + (t.mount === 'wall' ? p.n.y * 25 : 0)) });
       if (glow) this.mark(o, g, GLOW); else if (active && this.app.sel?.id === d.id) this.mark(o, g);
     }
     if (this.showLines && L.lines !== false) this.lines(f, g);
@@ -226,7 +228,7 @@ export class View3D {
   isOpen(f, o) { return neighbor(f, o) && OPEN[o.type].kind === 'door' ? !this.closed.has(o.id) : this.open.has(o.id); }
   swing(f, o, on) { if (neighbor(f, o) && OPEN[o.type].kind === 'door') on ? this.closed.delete(o.id) : this.closed.add(o.id); else on ? this.open.add(o.id) : this.open.delete(o.id); for (const a of this.anims) if (a.id === o.id) a.to = on ? a.ang : a.rest; this.wake(); }
   // ---- Licht ----
-  isLit(id) { return this.lit ? this.lit.has(id) : this.night; }
+  isLit(id) { return id == null ? this.night : this.lit ? this.lit.has(id) : this.night; }
   toggleRoom(id) { this.lit ??= new Set(this.night ? this.app.project.floors.flatMap(f => f.rooms.map(r => r.id)) : []); this.lit.has(id) ? this.lit.delete(id) : this.lit.add(id); this.light(); this.wake(); return this.lit.has(id); }
   setNight(n) { this.night = n; this.lit = null; this.light(); this.wake(); }
   light() {
@@ -237,14 +239,14 @@ export class View3D {
     const sky = n ? (walk ? '#101A2C' : '#1A2630') : walk ? '#BFDDF0' : '#EEF3F1'; this.scene.background = new THREE.Color(sky); this.groundMat.color.set(n ? '#1B2830' : walk ? '#9DB38C' : '#EEF3F1'); this.scene.fog = new THREE.Fog(sky, walk ? 25 : R * 5, walk ? 85 : R * 14);
     for (const [id, m] of Object.entries(this.roomMats)) { const on = this.isLit(id) && this.lamps.some(l => l.room === id); for (const k of ['wall', 'floor', 'ceil']) { m[k].emissive.set(on ? '#FFC98A' : '#000'); m[k].emissiveIntensity = on ? (n ? (k === 'floor' ? .1 : .2) : .04) : 0; } }
     const lit = this.lamps.filter(l => { const on = l.glow || this.isLit(l.room); const s = on ? this.lampOn : this.lampOff; l.mat.color.copy(s.color); l.mat.emissive.copy(s.emissive); l.mat.emissiveIntensity = on ? s.emissiveIntensity : 0; return on && l.floor; });
-    const here = walk && this.curRoom?.id, one = lit.filter((l, i) => lit.findIndex(m => m.room === l.room) === i), near = l => l.at.distanceToSquared(this.cam.position), pick = here ? lit.filter(l => l.room === here) : walk ? one.sort((a, b) => near(a) - near(b)) : one;
+    const here = walk && this.curRoom?.id, one = lit.filter((l, i) => l.room == null || lit.findIndex(m => m.room === l.room) === i).sort((a, b) => (this.whole ? (a.room != null) - (b.room != null) : 0)), near = l => l.at.distanceToSquared(this.cam.position), pick = here ? lit.filter(l => l.room === here) : walk ? one.sort((a, b) => near(a) - near(b)) : one;
     this.pool.forEach((p, i) => { const l = pick[i]; p.intensity = l ? (n ? 7 : 2.5) / Math.max(1, here ? Math.min(pick.length, 4) * .7 : 1) : 0; if (l) p.position.copy(l.at); });
     this.r.shadowMap.needsUpdate = true;
   }
   // ---- Kamera ----
   /** Ausdehnung dessen, was zu sehen ist: Grundfläche und Höhen in cm. */
   bounds() {
-    const fs = this.app.project.floors, own = this.app.floor, pts = (this.whole ? fs : [own]).flatMap(f => f.rooms.flatMap(r => r.pts)), top = fs.length - 1;
+    const fs = this.app.project.floors, own = this.app.floor, pts = (this.whole ? fs : [own]).flatMap(f => [...f.rooms.flatMap(r => r.pts), ...(this.garten(f) ? umfeld(f, 500) : [])]), top = fs.length - 1;
     return { b: pts.length ? bbox(pts) : { x0: 0, y0: 0, x1: 500, y1: 500, w: 500, h: 500 }, z0: this.whole ? this.bases[this.gi] : this.base, z1: this.whole ? this.bases[top] + floorHeight(fs[top]) + 26 : this.base + floorHeight(own), any: pts.length > 0 };
   }
   frame() {

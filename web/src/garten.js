@@ -29,7 +29,7 @@ export const ARTEN = {
 };
 const T = d => DEV[d.type];
 export const W = d => d.w ?? T(d).w, D = d => d.d ?? T(d).d, H = d => d.h ?? T(d).h;
-export const istFlaeche = d => T(d).garten === 'flaeche', istSockel = d => T(d).garten === 'sockel', istReihe = d => T(d).garten === 'reihe', istGarten = d => !!T(d).garten;
+export const istFlaeche = d => T(d)?.garten === 'flaeche', istSockel = d => T(d)?.garten === 'sockel', istReihe = d => T(d)?.garten === 'reihe', istGarten = d => !!T(d)?.garten;
 export const artVon = d => { const a = ARTEN[d.type]; return a ? (d.platte !== 'name' && Object.hasOwn(a, d.platte ?? '') ? d.platte : T(d).platte) : null; };
 export const farbe = d => { const a = artVon(d); return a ? ARTEN[d.type][a][1] : d.farbe ?? T(d).farbe; };
 /** Darf dieses Bauteil im Freien stehen? Auch Möbel, Auto und Wärmepumpe. */

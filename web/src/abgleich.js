@@ -31,7 +31,7 @@ const GROUPS = {
 export const groupsOf = k => GROUPS[k];
 // Später dazugekommene Felder (Gruppe und Feld heißen gleich) und wie sie in der Antwort des Servers unter can heißen. Ein älterer Server nennt sie nicht und verwirft sie.
 // Bis dahin schickt die App sie nicht und behält sie auf dem Handy. Dasselbe gilt für die Öffnungsart „wand“.
-const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen', lage: 'verlegung', rohr: 'verlegung', schlitz: 'verlegung', form: 'garten' };
+const LATE = { bau: 'umbau', blind: 'umbau', umbau: 'umbau', teile: 'moebel', farbe: 'moebel', platte: 'moebel', griff: 'moebel', stair: 'treppe', ord: 'etagen', steig: 'etagen', kabel: 'etagen', form: 'garten', lage: 'verlegung', rohr: 'verlegung', schlitz: 'verlegung' };
 export const CAN = [...new Set(Object.values(LATE))];
 const isWall = (k, d) => k === 'opening' && d?.type === 'wand';
 const DEFAULTS = { floor: { name: 'Etage' }, room: { name: 'Raum' }, device: { circuit: '', note: '' }, line: { note: '' }, part: { name: '', text: '', cable: '', note: '' }, photo: { note: '' } };

@@ -41,3 +41,10 @@ test('Erdkabel liegen draußen 60 cm tief, im Haus nicht', () => {
 test('Der Garten bekommt beim Drucken ein eigenes Blatt', () => {
   const { p, f } = haus(), a = JSON.stringify(printPlans(p)); G.anlegen(f); const b = JSON.stringify(printPlans(p)); assert.ok(!/Außenbereich und Garten/.test(a)); assert.ok(/Außenbereich und Garten/.test(b));
 });
+
+test('Türen, Fenster und Räume sind nie Gartenteile, auch wenn ihre Art nicht im Gerätekatalog steht', () => {
+  for (const o of [{ type: 'fenster' }, { type: 'terrasse' }, { name: 'Flur', pts: [] }]) for (const ist of [G.istFlaeche, G.istSockel, G.istReihe, G.istGarten]) assert.equal(ist(o), false);
+});
+test('Erdkabel bekommen weder Verlegeart noch Kabelschlitz', async () => {
+  const { canLay, hasSlit } = await import('../src/verlegeart.js'); assert.equal(canLay({ type: 'nyy315' }), false); assert.equal(hasSlit({ type: 'nyy315', schlitz: 1 }), false); assert.equal(hasSlit({ type: 'nym315', schlitz: 1 }), true);
+});

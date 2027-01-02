@@ -447,7 +447,7 @@ export function parseProject(text) {
       return o;
     });
     g.lines = arr(f.lines).filter(l => ID.test(l?.id) && Object.hasOwn(LINES, l.type) && Array.isArray(l.pts) && l.pts.length > 1 && l.pts.every(q => num(q?.x) && num(q?.y)))
-      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...bau(l), ...(num(l.z) ? { z: l.z } : {}), ...(ID.test(l.kabel) ? { kabel: l.kabel } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
+      .map(l => ({ id: once(l.id), type: l.type, note: str(l.note), ...bau(l), ...(num(l.z) ? { z: l.z } : {}), ...(ID.test(l.kabel) ? { kabel: l.kabel } : {}), ...(l.lage === 'ap' || l.lage === 'kanal' ? { lage: l.lage } : {}), ...(l.rohr ? { rohr: 1 } : {}), ...(l.schlitz ? { schlitz: 1 } : {}), pts: l.pts.map(q => ({ x: q.x, y: q.y, ...(byId(g.devices, q.dev) ? { dev: q.dev } : {}) })) }));
     g.photos = arr(f.photos).filter(o => ID.test(o?.id) && !seen.has(o.id) && byId(g.rooms, o.room) && Number.isInteger(o.edge) && o.edge >= 0 && o.edge < byId(g.rooms, o.room).pts.length && [o.at, o.w, o.h].every(v => Number.isSafeInteger(v) && v >= 0) && o.w > 0 && o.h > 0 && Math.max(o.w, o.h) <= 20000 && !!seen.add(o.id))
       .map(o => ({ id: o.id, room: o.room, edge: o.edge, note: str(o.note), at: o.at, w: o.w, h: o.h }));
     return Object.assign(g, sane({ ...f, devices: g.devices }, clean, once));

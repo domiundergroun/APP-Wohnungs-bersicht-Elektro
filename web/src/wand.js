@@ -5,7 +5,7 @@ import { DEV, OPEN, LINES, CATS, BAU } from './catalog.js';
 import { wallHoles, halfGang, measure, devZ, linePath3 } from './model.js';
 import { NORM, bands, workRoom } from './norm.js';
 import { unknown } from './umbau.js';
-import { GLOW } from './verbund.js';
+import { slits, lineArt, SLIT } from './verlegeart.js'; import { GLOW } from './verbund.js';
 import { isFlush } from './verteiler.js'; import { frontSvg } from './moebel.js';
 import { esc, fmt } from './util.js';
 
@@ -30,7 +30,7 @@ export function wallData(f, room, i, { layers = {}, holes = wallHoles(f), glow =
     path.forEach((p, k) => { const q = path[k - 1], ok = p => p.dn > -8 && p.dn < NEAR && p.off > -8 && p.off < e.len + 8; if (!q || !ok(p) || !ok(q)) return void (cur = null);
       if (Math.hypot(p.off - q.off, p.z - q.z) < 1) return; if (!cur) lines.push(cur = { l, t, bau: mark ? l.bau : undefined, lit: glow?.has(l.id), pts: [q] }); cur.pts.push(p); }); }
   const long = l => l.pts.some(p => Math.hypot(p.off - l.pts[0].off, p.z - l.pts[0].z) > 6); // Stummel von Leitungen der Nachbarwand weglassen
-  return { room, i, e, len: e.len, H: room.height, items, work: workRoom(room, f.devices), holes: [...holes[`${room.id}:${i}`] ?? []].sort((a, b) => a.x0 - b.x0), lines: lines.filter(long) };
+  return { room, i, e, len: e.len, H: room.height, items, work: workRoom(room, f.devices), holes: [...holes[`${room.id}:${i}`] ?? []].sort((a, b) => a.x0 - b.x0), lines: lines.filter(long), slits: on('lines') && layers.schlitze !== false ? slits({ ...f, lines: f.lines.filter(l => on(LINES[l.type].cat)) }, holes).filter(q => q.r.id === room.id && q.i === i) : [] };
 }
 const uniq = a => [...new Set(a.map(v => Math.round(v * 10) / 10))].sort((a, b) => a - b);
 const inner = (a, L) => uniq(a.filter(v => v > .5 && v < L - .5));
@@ -122,7 +122,10 @@ export function wallSvg(D, { scale = 25, s = 0, sel = null, zones = false, chain
   const real = D.items.filter(q => q.t.real), small = D.items.filter(q => !q.t.real), dim = D.items.filter(q => q.t.cat !== 'geraet' || !q.t.real), lev = uniq(dim.filter(q => q.z > .5).map(q => q.z));
   const lead = lev.map(z => `<path d="M0 ${H - z}H${Math.max(...dim.filter(q => Math.abs(q.z - z) < .06).map(q => q.at[0]))}"/>`).join('');
   o.push(...real.map(q => g(q.d.id, q, device(q, H, u, C))), chains ? `<g stroke="${C.mut}" stroke-width="${.1 * u}" stroke-dasharray="${.8 * u} ${.8 * u}" opacity=".7">${lead}</g>` : '');
-  for (const l of D.lines) o.push(`<path d="${l.pts.map((p, k) => `${k ? 'L' : 'M'}${p.off.toFixed(1)} ${(H - p.z).toFixed(1)}`).join('')}" fill="none" stroke="${l.lit ? GLOW : l.bau ? BAU[l.bau].color : l.t.color}" stroke-width="${(l.lit ? .8 : l.t.r > 1 ? .5 : .35) * u}" stroke-linejoin="round" pointer-events="none"${l.t.dash ? ` stroke-dasharray="${l.t.dash.split(' ').map(v => (v * .15 * u).toFixed(2)).join(' ')}"` : ''}/>`);
+  // Schlitze mindestens so breit zeichnen, dass sie neben der Leitung zu sehen sind, sonst maßstäblich
+  if (D.slits.length) o.push(`<g fill="#F9CFC9" stroke="${SLIT}" stroke-width="${.18 * u}" stroke-dasharray="${.9 * u} ${.5 * u}" pointer-events="none">${[...D.slits].sort((a, b) => a.up - b.up).map(q => { const w = Math.max(q.w, 1.9 * u), m = (q.c0 + q.c1) / 2; return q.up ? `<rect x="${m - w / 2}" y="${H - q.b}" width="${w}" height="${q.b - q.a}"/>` : `<rect x="${q.a}" y="${H - m - w / 2}" width="${q.b - q.a}" height="${w}"/>`; }).join('')}</g>`);
+  const art = [[], [], []]; for (const l of D.lines) lineArt(l.pts.map((p, k) => `${k ? 'L' : 'M'}${p.off.toFixed(1)} ${(H - p.z).toFixed(1)}`).join(''), l.bau === 'weg' ? { type: 'nym315' } : l.l, { c: l.lit ? GLOW : l.bau ? BAU[l.bau].color : l.t.color, w: (l.lit ? .8 : l.t.r > 1 ? .5 : .35) * u, k: .2 * u, dash: l.t.dash ? l.t.dash.split(' ').map(v => (v * .15 * u).toFixed(2)).join(' ') : '', attr: 'pointer-events="none"' }).forEach((h, n) => art[n].push(h));
+  o.push(...art.flat());
   o.push(...small.map(q => g(q.d.id, q, device(q, H, u, C))), `<path d="M0 ${H}V0H${L}V${H}" fill="none" stroke="${C.ink}" stroke-width="${.35 * u}"/><path d="M${-2 * u} ${H}H${L + 2 * u}" stroke="${C.ink}" stroke-width="${.7 * u}"/>`);
   o.push(`<g pointer-events="none">${nos ? numbers(D, u, C) : ''}${sel ? selected(D, sel, u, C) : ''}</g>`);
   let y = H + 5 * u;

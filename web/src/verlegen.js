@@ -3,6 +3,7 @@
 // Welche Installationszone eine Leitung an der Wand benutzt, entscheidet wallLeg in model.js.
 import { DEV, LINES, OPEN } from './catalog.js';
 import { edge, onEdge, project, inside, dist } from './geom.js';
+import { keepArt } from './verlegeart.js';
 import { byId, uid, devPos, nearestWall, wallHoles, wallLeg, OUTER } from './model.js';
 
 const FIRST = 3, LANE = 3; // Abstand der ersten Leitung zur Wand und der Leitungen untereinander im Plan
@@ -97,8 +98,8 @@ export function layBetween(f, type, a, b, note = '') {
 /** Verlegt in den Räumen alles, was noch keinen Strom hat. fresh: vorher die vorhandenen Stromleitungen dieser Räume entfernen. Ergebnis: {lines: Anzahl, lost: Räume ohne Weg zum Verteiler} oder null ohne Verteiler. */
 export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true, from = null } = {}) { // from: Durchbruch zum Stockwerk mit dem Verteiler
   const box = from ?? sourceOf(f); if (!box || !f.rooms.length) return null; const inRoom = new Set(rooms.map(r => r.id)), todo = [...rooms], before = f.lines.length;
-  let gone = 0; if (fresh) {
-    const at = new Map(f.devices.map(d => [d.id, d])), hit = l => isPower(l) && !l.bau && may(l) && l.pts.some(p => p.dev && p.dev !== box.id && inRoom.has(at.get(p.dev)?.room)), old = f.lines.filter(hit); gone = old.length;
+  let gone = 0; let old = []; if (fresh) {
+    const at = new Map(f.devices.map(d => [d.id, d])), hit = l => isPower(l) && !l.bau && may(l) && l.pts.some(p => p.dev && p.dev !== box.id && inRoom.has(at.get(p.dev)?.room)); old = f.lines.filter(hit); gone = old.length;
     f.lines = f.lines.filter(l => !old.includes(l));
     for (const l of old) for (const p of l.pts) { const r = byId(f.rooms, at.get(p.dev)?.room); if (r && p.dev !== box.id && !todo.includes(r)) todo.push(r); } // Räume, deren Leitung mit wegfiel
   }
@@ -145,6 +146,6 @@ export function layPower(f, rooms = f.rooms, { fresh = false, may = () => true, 
     }
   }
   // Kurze Zuleitungen zuerst: sie liegen innen an der Wand und biegen ab, ohne die anderen zu kreuzen
-  draw(f, [...feeds.sort((a, b) => a.d - b.d), ...local], lanes(f, new Set()));
+  draw(f, [...feeds.sort((a, b) => a.d - b.d), ...local], lanes(f, new Set())); keepArt(old, f.lines.slice(before - gone));
   return { lines: f.lines.length - before + gone, gone, lost };
 }
